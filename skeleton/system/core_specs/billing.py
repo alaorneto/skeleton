@@ -96,6 +96,12 @@ TABLES = (
         scope="organization",
     ),
     CoreTable(
+        "sk_billing.accountstanding",
+        gettext_lazy("Situação de pagamento das organizações"),
+        gettext_lazy("O que cada organização deve agora e desde quando, para as listas da plataforma."),
+        scope="global",
+    ),
+    CoreTable(
         "sk_billing.provideraccount",
         gettext_lazy("Contas de provedor de pagamento"),
         gettext_lazy("Credenciais da plataforma num provedor de pagamento; chave e segredo cifrados."),

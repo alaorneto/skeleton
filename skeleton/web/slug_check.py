@@ -31,10 +31,14 @@ def slug_check_attrs(field: Any, *, url: str, current: str = "") -> None:
         attrs["data-slug-current"] = current
 
 
-def slug_check_response(request: Any, *, organization_id: Any = None) -> JsonResponse:
-    """``{"status", "message"}`` for ``?slug=``; ``current`` when it is ``organization_id``'s own slug."""
+def slug_check_response(request: Any, *, organization_id: Any = None, with_address: bool = False) -> JsonResponse:
+    """``{"status", "message"}`` for ``?slug=``; ``current`` when it is ``organization_id``'s own slug.
+
+    ``with_address`` completes the answer of a free slug with the address it would give the organization.
+    """
     from skeleton.common.ratelimit import hit
-    from skeleton.tenancy.slugs import availability_message, slug_availability
+    from skeleton.tenancy.site import organization_origin
+    from skeleton.tenancy.slugs import AVAILABLE, availability_message, slug_availability
 
     if not hit(f"slug-check:{request.user.pk}", limit=RATE_LIMIT, window_s=RATE_WINDOW_S).allowed:
         response = JsonResponse(
@@ -43,6 +47,10 @@ def slug_check_response(request: Any, *, organization_id: Any = None) -> JsonRes
     else:
         slug = request.GET.get("slug", "")
         status = "format" if len(slug) > MAX_LENGTH else slug_availability(slug, organization_id=organization_id)
-        response = JsonResponse({"status": status, "message": availability_message(status)})
+        message = availability_message(status)
+        address = organization_origin(slug) if with_address and status == AVAILABLE else None
+        if address:
+            message = gettext("Livre. O endereço fica %(address)s") % {"address": address}
+        response = JsonResponse({"status": status, "message": message})
     response["Cache-Control"] = "no-store"
     return response

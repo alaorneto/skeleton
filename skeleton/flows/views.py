@@ -10,10 +10,12 @@ import re
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.utils.translation import gettext, gettext_lazy
+from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
@@ -318,7 +320,7 @@ def global_tasks(request, fragment=False, approvals=False):
     with user_context(request, source="flows:inbox"):
         deferred = not fragment and len(memberships_for_user(request.user)) > 4
     rows = [] if deferred else across_organizations(request, approvals)
-    context = dict(rows=rows, deferred=deferred, approvals=approvals)
+    context = dict(rows=rows, deferred=deferred, approvals=approvals, kind_chips=_kind_chips(approvals, ""))
     with user_context(request, source="flows:inbox"):
         if fragment:
             return render_fragment(
@@ -331,8 +333,22 @@ def global_tasks(request, fragment=False, approvals=False):
         return render(request, TEMPLATES + "global_tasks.html", context)
 
 
+def _scope_counts(user, *, approvals):
+    """How many open tasks each of the first two scopes holds, in one statement."""
+    from skeleton.common.db import count_together
+
+    from .policies import actionable_tasks
+
+    rows = actionable_tasks(user)
+    if approvals:
+        rows = rows.filter(kind="approval")
+    mine, available = count_together(rows.filter(assignee__isnull=False), rows.filter(assignee__isnull=True))
+    return {"mine": mine, "available": available}
+
+
 @tenant_page()
 def task_list(request, organization_id):
+    """What waits for the person here (#1484): her own tasks, or the queues of her groups, late first."""
     scope = request.GET.get("scope", "mine")
     if scope not in SCOPES:
         scope = "mine"
@@ -341,12 +357,23 @@ def task_list(request, organization_id):
     approvals = request.GET.get("approvals") == "1"
     page = _cursor_page(
         request,
-        lambda cursor: FlowService().tasks(actor=request.user, scope=scope, cursor=cursor, approvals_only=approvals),
+        lambda cursor: FlowService().tasks(
+            actor=request.user,
+            scope=scope,
+            cursor=cursor,
+            approvals_only=approvals,
+            order="recent" if scope == "all" else "due",
+        ),
     )
     rows = task_rows(request.user, items=page["items"])
+    counts = _scope_counts(request.user, approvals=approvals)
     # One selector for the scope: links with a single current option (#472).
     scope_options = [
-        {"label": label, "url": "?scope=" + key + ("&approvals=1" if approvals else ""), "current": key == scope}
+        {
+            "label": f"{label} · {counts[key]}" if key in counts else label,
+            "url": "?scope=" + key + ("&approvals=1" if approvals else ""),
+            "current": key == scope,
+        }
         for key, label in SCOPES.items()
     ]
     return render(
@@ -357,12 +384,22 @@ def task_list(request, organization_id):
             "scope": scope,
             "scopes": SCOPES,
             "scope_options": scope_options,
+            "kind_chips": _kind_chips(approvals, "?scope=" + scope),
             "rows": rows,
             "approvals": approvals,
             "page": page,
             **_section(request, "tasks"),
         },
     )
+
+
+def _kind_chips(approvals, base):
+    """The filter of the task lists: every task, or only the ones that ask for a decision."""
+    joiner = "&" if base else "?"
+    return [
+        {"label": gettext("Todas"), "url": base or "?approvals=0", "current": not approvals},
+        {"label": gettext("Só aprovações"), "url": f"{base}{joiner}approvals=1", "current": approvals},
+    ]
 
 
 def _people_labels(request, user_ids):
@@ -413,34 +450,73 @@ def _task_layout(detail):
     return [*common, *(field for _, fields in by_actions.values() for field in fields)], groups
 
 
-def _declared_fields(instance_id):
-    """The fields the instance's frozen flow declares, by name, for an instance already read through
-    ``FlowService`` (labels only: no value comes from here)."""
+def _task_facts(user, detail):
+    """What the task page says beyond ``TaskDetail``, for a task already read through ``FlowService``:
+    its step, the declared fields (labels only), who asked and when, and the name of its queue."""
+    from . import presentation
     from .engine import specification_of
-    from .models import FlowInstance
+    from .models import FlowTask
 
-    instance = FlowInstance.objects.select_related("definition").filter(pk=instance_id).first()
-    return specification_of(instance.definition).data_fields() if instance is not None else {}
+    row = (
+        FlowTask.objects.select_related("instance__definition", "candidate_group", "candidate_role")
+        .defer("instance__sensitive_data")
+        .get(pk=detail.task.sysid)
+    )
+    spec = specification_of(row.instance.definition)
+    queue = row.candidate_group or row.candidate_role
+    return {
+        "row": row,
+        "spec": spec,
+        "fields": spec.data_fields(),
+        "queue": queue.name if queue is not None and row.assignee_id is None else "",
+        "state": presentation.task_state(row, user_id=user.pk),
+        "due": presentation.due_words(row.due_at) if row.status == "open" else "",
+        "asks": presentation.required_words(spec.step(row.step_key)),
+        "description": spec.step(row.step_key).description,
+        "starter_id": row.instance.starter_id,
+        "started_at": row.instance.created_at,
+    }
 
 
-def _data_rows(detail):
+def _data_rows(values, known):
     """The process data with the labels the flow declares; an undeclared name stays as stored."""
-    if not detail.data:
-        return []
-    known = _declared_fields(detail.task.instance_id)
+    from .presentation import value_text
+
     rows = []
-    for item in detail.data:
+    for item in values:
         field = known.get(item.name)
-        value = item.value
-        if field is not None and field.type == "choice" and field.choice_labels:
-            value = dict(zip(field.choices, field.choice_labels, strict=False)).get(value, value)
-        elif isinstance(value, bool):
-            value = gettext("Sim") if value else gettext("Não")
+        person = field is not None and field.type == "user" and bool(item.value)
         rows.append(
             {
                 "label": (field.label or item.name) if field is not None else item.name,
-                "value": value,
-                "person": field is not None and field.type == "user" and bool(value),
+                "value": item.value if person else value_text(field, item.value),
+                "person": person,
+            }
+        )
+    return rows
+
+
+def _step_rows(page, starter):
+    """The steps of a process with who did each one, for the short list beside the task."""
+    from .presentation import day_words, joined
+
+    rows = []
+    for entry in page.items:
+        if entry.kind not in ("start", "task", "approval", "service", "wait", "subflow"):
+            continue  # Gateways, timers and joins only route the process.
+        people = [action.person for action in entry.tasks if action.person]
+        if entry.kind == "start":
+            people = [starter] if starter else []
+        elif not people and entry.status == "active" and entry.tasks:
+            people = [gettext("Sem responsável")]
+        when = day_words(entry.finished_at) if entry.finished_at else ""
+        queued = entry.status == "active" and entry.tasks and not any(action.person for action in entry.tasks)
+        rows.append(
+            {
+                "title": entry.label,
+                "detail": joined([", ".join(dict.fromkeys(people)), when]),
+                "badge": "queued" if queued else entry.status,
+                "badge_domain": "tasks" if queued else "flows",
             }
         )
     return rows
@@ -476,9 +552,12 @@ def task_detail(request, organization_id, sysid):
     service = FlowService()
     detail = service.task(actor=request.user, task_id=sysid)
     infos, groups = _task_layout(detail)
+    task_kind = detail.task.kind
     operation = request.POST.get("operation", "") if request.method == "POST" else ""
     reassigning = operation == "reassign"
-    wants_people = detail.can_reassign or (detail.can_act and any(info.type == "user" for info in infos))
+    # The reassignment opens from "Mais ações": in the side panel, or on this page without JavaScript.
+    show_reassign = detail.can_reassign and request.GET.get("reassign") == "1"
+    wants_people = show_reassign or reassigning or (detail.can_act and any(info.type == "user" for info in infos))
     people = _people(request.user) if wants_people else None  # One lookup for the page.
     form = TaskForm(
         request.POST if request.method == "POST" and not reassigning else None,
@@ -487,7 +566,7 @@ def task_detail(request, organization_id, sysid):
         groups=groups if detail.can_act else None,
     )
     reassign_form = None
-    if detail.can_reassign or reassigning:
+    if show_reassign or reassigning:
         reassign_form = ReassignForm(
             request.POST if reassigning else None, people=people, assignee_id=detail.task.assignee_id
         )
@@ -553,43 +632,35 @@ def task_detail(request, organization_id, sysid):
             (reassign_form if reassigning else form).add_error(None, message)
             status = 409
         else:
-            if operation in ("approved", "rejected", "claim") and request.POST.get("inbox") in ("global", "local"):
-                messages.success(
-                    request,
-                    {
-                        "approved": gettext("Aprovação registrada."),
-                        "rejected": gettext("Rejeição registrada."),
-                        "claim": gettext("Tarefa assumida."),
-                    }[operation],
-                )
-                from urllib.parse import urlencode
-
-                global_list = request.POST["inbox"] == "global"
-                url = reverse("flows:global-tasks") if global_list else reverse("flows:tasks", args=[organization_id])
-                params = {}
-                if not global_list and request.POST.get("scope") in SCOPES:
-                    params["scope"] = request.POST["scope"]
-                if request.POST.get("approvals") == "1":
-                    params["approvals"] = "1"
-                return redirect(url + ("?" + urlencode(params) if params else ""))
-            messages.success(request, gettext("Tarefa atualizada."))
+            messages.success(request, _outcome_message(operation))
+            back = _list_url(request, organization_id)
+            # A task taken from a list opens at once; an approval stays there, with its buttons on the row.
+            if back and (operation in ("approved", "rejected") or operation == "claim" and task_kind == "approval"):
+                return redirect(back)
             if operation in ("claim", "release", "reassign"):
                 return redirect("flows:task", organization_id=organization_id, sysid=sysid)
             return redirect("flows:tasks", organization_id=organization_id)
-    data_rows = _data_rows(detail)
+    facts = _task_facts(request.user, detail)
+    data_rows = _data_rows(detail.data, facts["fields"])
+    steps_page = service.steps(
+        actor=request.user, instance_id=detail.task.instance_id, cursor=request.GET.get("steps") or None
+    )
+    people_names = _people_labels(
+        request, (detail.task.assignee_id, facts["starter_id"], *(row["value"] for row in data_rows if row["person"]))
+    )
+    starter = people_names.get(str(facts["starter_id"]), "")
     return render(
         request,
         TEMPLATES + "task.html",
         {
-            "steps_page": service.steps(
-                actor=request.user, instance_id=detail.task.instance_id, cursor=request.GET.get("steps") or None
-            ),
+            "steps_page": steps_page,
+            "step_rows": _step_rows(steps_page, starter),
             "organization_id": organization_id,
             "detail": detail,
             "task": detail.task,
-            "people": _people_labels(
-                request, (detail.task.assignee_id, *(row["value"] for row in data_rows if row["person"]))
-            ),
+            "facts": facts,
+            "starter": starter,
+            "people": people_names,
             "form": form,
             "reassign_form": reassign_form,
             "data_rows": data_rows,
@@ -597,9 +668,39 @@ def task_detail(request, organization_id, sysid):
             "primary_action": next((action.key for action in detail.actions if not action.danger), ""),
             "has_danger": any(action.danger for action in detail.actions),
             "subject_comments": _subject_comments(request, detail.subject_table, detail.subject_id),
+            "flow_section": "tasks",
         },
         status=status,
     )
+
+
+def _outcome_message(operation):
+    """What the person did, in words; any other operation is one of the task's own actions."""
+    return {
+        "approved": gettext("Aprovação registrada."),
+        "rejected": gettext("Rejeição registrada."),
+        "claim": gettext("Tarefa assumida. Ela saiu da fila e agora está com você."),
+        "release": gettext("Tarefa devolvida à fila."),
+        "reassign": gettext("Tarefa passada a outra pessoa. Ela foi avisada."),
+    }.get(operation, gettext("Tarefa concluída."))
+
+
+def _list_url(request, organization_id):
+    """The list the action came from (``inbox``): a closed set of names, never an address."""
+    from urllib.parse import urlencode
+
+    inbox = request.POST.get("inbox")
+    if inbox == "home":
+        return reverse("web:dashboard", args=[organization_id])
+    if inbox not in ("global", "local"):
+        return ""
+    params = {}
+    if inbox == "local" and request.POST.get("scope") in SCOPES:
+        params["scope"] = request.POST["scope"]
+    if request.POST.get("approvals") == "1":
+        params["approvals"] = "1"
+    url = reverse("flows:global-tasks") if inbox == "global" else reverse("flows:tasks", args=[organization_id])
+    return url + ("?" + urlencode(params) if params else "")
 
 
 def _subject_comments(request, subject_table, subject_id):
@@ -639,56 +740,172 @@ def _version(value):
     return number if number > 0 else None
 
 
+class HandOverForm(forms.Form):
+    """Who takes a stopped task (#1487); ``reassign_task`` decides whether the person can."""
+
+    sections = ((None, ("to_user_id", "comment")),)
+
+    def __init__(self, *args, organization_id, **kwargs):
+        from skeleton.web.form_widgets import LiveChoiceField
+
+        from .catalog_views import options
+
+        super().__init__(*args, **kwargs)
+        self.fields["to_user_id"] = LiveChoiceField(
+            label=gettext_lazy("Quem vai fazer"),
+            source=reverse("flows:search", args=[organization_id, "people"]),
+            resolve=lambda values: options("people", values),
+        )
+        self.fields["comment"] = forms.CharField(
+            label=gettext_lazy("Recado"),
+            required=False,
+            max_length=MAX_COMMENT,
+            widget=forms.Textarea(attrs={"rows": 3}),
+            help_text=gettext_lazy("Fica no histórico do processo."),
+        )
+
+
+def _stopped(panel):
+    """One list of what is stopped: without an assignee first, then failed and late, each item once."""
+    late = {row.sysid for row in panel.overdue}
+    rows = [
+        {"task": row, "reasons": ["unassigned", *(["overdue"] if row.sysid in late else [])]}
+        for row in panel.unassigned
+    ]
+    rows += [{"instance": row, "reasons": ["failed"]} for row in panel.failed]
+    seen = {row.sysid for row in panel.unassigned}
+    return rows + [{"task": row, "reasons": ["overdue"]} for row in panel.overdue if row.sysid not in seen]
+
+
+def _reassign(request, organization_id, panel):
+    """The assignment of the task in ``?task=``: ``(task, form, status, response)``."""
+    wanted = request.GET.get("task")
+    if not wanted:
+        if request.method == "POST":
+            raise Http404
+        return None, None, 200, None
+    listed = {str(row.sysid): row for row in (*panel.unassigned, *panel.overdue, *panel.due_soon)}
+    task = listed.get(wanted)
+    if task is None:  # Decided or handed over since the list was drawn.
+        messages.info(request, gettext("Esta tarefa não está mais parada."))
+        return None, None, 200, redirect("flows:operations", organization_id=organization_id)
+    if request.method != "POST":
+        return task, HandOverForm(organization_id=organization_id), 200, None
+    form = HandOverForm(request.POST, organization_id=organization_id)
+    if not form.is_valid():
+        return task, form, 400, None
+    try:
+        with transaction.atomic():
+            FlowService().reassign_task(
+                actor=request.user,
+                task_id=task.sysid,
+                expected_revision=_revision(request),
+                to_user_id=form.cleaned_data["to_user_id"],
+                comment=form.cleaned_data["comment"],
+            )
+    except errors.Conflict as conflict:
+        form.add_error(None, STALE if conflict.code == "stale_revision" else conflict.detail)
+        return task, form, 409, None
+    except errors.InvalidInput as error:
+        form.add_error("to_user_id", error.detail)
+        return task, form, 400, None
+    messages.success(request, gettext("Tarefa entregue. A pessoa foi avisada."))
+    return task, form, 302, redirect("flows:operations", organization_id=organization_id)
+
+
 @tenant_page()
+@require_http_methods(["GET", "POST"])
 def operations(request, organization_id):
-    """Operations panel (#408): failed instances and the open tasks that need someone."""
-    from .operations import overview
+    """Operations panel (#408, #1487): what is stopped, and the action that moves each item."""
+    from .operations import LIST_LIMIT, overview
 
     flow_key = (request.GET.get("flow_key") or "").strip()[:100]
     flow_version = _version(request.GET.get("version"))
     panel = overview(request.user, flow_key=flow_key, flow_version=flow_version)
+    task, form, status, response = _reassign(request, organization_id, panel)
+    if response is not None:
+        return response
+    labels = {row.flow_key: row.flow_label for rows in (panel.failed, panel.unassigned, panel.overdue, panel.due_soon) for row in rows}  # fmt: skip
+    counts = panel.counts
     return render(
         request,
         TEMPLATES + "operations.html",
         {
             "organization_id": organization_id,
             "panel": panel,
+            "stopped": _stopped(panel),
+            "truncated": max(counts.failed, counts.unassigned, counts.overdue, counts.due_soon) > LIST_LIMIT,
+            "limit": LIST_LIMIT,
+            "task": task,
+            "form": form,
+            "revision": _revision(request) if request.method == "POST" else getattr(task, "revision", 0),
             "people": _people_labels(
                 request, (row.assignee_id for rows in (panel.unassigned, panel.overdue, panel.due_soon) for row in rows)
             ),
+            "flows": [(key, labels.get(key) or _flow_label(key)) for key in panel.flow_keys],
             "flow_key": flow_key,
             "flow_version": flow_version or "",
-            **_section(request, "operations"),
         },
+        status=status,
     )
 
 
-def _draft_steps(specification):
-    """Rows for the editor's tables; tolerant of a half-written specification."""
-    steps = specification.get("steps") if isinstance(specification, dict) else None
-    transitions = specification.get("transitions") if isinstance(specification, dict) else None
-    keep = lambda rows: [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []  # noqa: E731
-    return keep(steps), keep(transitions)
+def _flow_label(key):
+    """The name of a flow nothing listed names: a code flow by its registration, else its key."""
+    from .registry import all_flows
+
+    return next((spec.label for spec in all_flows() if spec.key == key), key)
 
 
-def _draft_page(request, organization_id, *, item=None, text="", errors=(), status=200):
+def _draft_paths(specification):
+    """What was read of the paths, for the JSON editor; tolerant of a half-written specification."""
+    from . import wording
+    from .spec import FlowSpec
+
+    try:
+        spec = FlowSpec.from_json({**specification, "version": 1})
+        names = {step.key: wording.step_name(step) for step in spec.steps}
+        return [
+            {
+                "source": item.source,
+                "source_name": names.get(item.source, ""),
+                "target": item.target,
+                "target_name": names.get(item.target, ""),
+                "when": wording.when_words(item, spec),
+            }
+            for item in spec.transitions
+        ]
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+        return []
+
+
+def _draft_page(request, organization_id, *, item, text="", errors=(), status=200):
     import json
 
+    from . import wording
     from .registry import registered_names
 
-    specification = item.specification if item is not None else {}
-    steps, transitions = _draft_steps(specification)
+    names = registered_names()
+    titles = {
+        "handlers": gettext("Etapas automáticas"),
+        "conditions": gettext("Condições"),
+        "assignments": gettext("Regras de quem faz"),
+    }
     return render(
         request,
         TEMPLATES + "draft.html",
         {
             "organization_id": organization_id,
             "draft": item,
-            "text": text or (json.dumps(specification, indent=2, ensure_ascii=False) if item is not None else ""),
+            "text": text or json.dumps(item.specification, indent=2, ensure_ascii=False),
             "errors": list(errors),
-            "steps": steps,
-            "transitions": transitions,
-            "registered": registered_names(),
+            "missing": wording.missing(item.problems, item.specification),
+            "paths": _draft_paths(item.specification),
+            "next_version": (item.published_version or 0) + 1,
+            "registered": [
+                {"title": title, "names": [name for name, owner in names[kind] if owner == item.app_label]}
+                for kind, title in titles.items()
+            ],
         },
         status=status,
     )
@@ -721,8 +938,10 @@ def draft_list(request, organization_id):
 
     from . import definitions
 
+    errors, text = [], ""
     if request.method == "POST":
-        specification, errors = _parse_specification(request.POST.get("specification"))
+        text = request.POST.get("specification", "")
+        specification, errors = _parse_specification(text)
         if not errors:
             try:
                 with transaction.atomic():  # A refused write rolls back to here; the page still renders.
@@ -731,28 +950,35 @@ def draft_list(request, organization_id):
                 errors = _draft_messages(error)
             else:
                 return redirect("flows:draft", organization_id=organization_id, sysid=created.sysid)
-        rows = definitions.drafts(request.user)
-        return render(
-            request,
-            TEMPLATES + "drafts.html",
-            {
-                "organization_id": organization_id,
-                "rows": rows,
-                "errors": errors,
-                "text": request.POST.get("specification", ""),
-                **_section(request, "drafts"),
-            },
-            status=400,
-        )
-    rows = definitions.drafts(request.user)
-    context = {
-        "organization_id": organization_id,
-        "rows": rows,
-        "errors": [],
-        "text": "",
-        **_section(request, "drafts"),
-    }
-    return render(request, TEMPLATES + "drafts.html", context)
+    drafts = definitions.drafts(request.user)
+    published = definitions.unchanged(drafts)
+    return render(
+        request,
+        TEMPLATES + "drafts.html",
+        {
+            "organization_id": organization_id,
+            "rows": [_draft_row(item, published=item.sysid in published) for item in drafts],
+            "errors": errors,
+            "text": text,
+        },
+        status=400 if request.method == "POST" else 200,
+    )
+
+
+def _draft_row(item, *, published):
+    """A draft in the list: what it lacks, in plain words, and what can be done with it now."""
+    from skeleton.system.app_registry import get_app
+
+    from . import wording
+
+    try:
+        app = str(get_app(item.app_label).label)
+    except KeyError:
+        app = item.app_label
+    missing = wording.missing(item.problems, item.specification)
+    count = ngettext("Falta %(count)s coisa", "Faltam %(count)s coisas", len(missing)) % {"count": len(missing)}
+    state = "incomplete" if missing else "published" if published else "ready"
+    return {"draft": item, "app": app, "missing": missing, "count": count, "state": state}
 
 
 @tenant_page()
@@ -807,26 +1033,242 @@ def draft_detail(request, organization_id, sysid):
     return redirect("flows:draft", organization_id=organization_id, sysid=sysid)
 
 
-@tenant_page()
-def instance_list(request, organization_id):
+class AbsenceForm(forms.Form):
+    """The person's own absence (#1484): from when, until when and who covers; the service decides."""
 
-    page = _cursor_page(request, lambda cursor: FlowService().instances(actor=request.user, cursor=cursor))
+    sections = ((None, (("starts_at", 6), ("ends_at", 6), "substitute")),)
+
+    def __init__(self, *args, people=None, actor_id=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name, label in (("starts_at", gettext("De")), ("ends_at", gettext("Até"))):
+            self.fields[name] = forms.DateTimeField(
+                label=label,
+                widget=forms.DateTimeInput(attrs={"type": "datetime-local"}, format=DATETIME_INPUT),
+                input_formats=[DATETIME_INPUT, DATETIME_INPUT + ":%S"],
+            )
+        if people is not None:
+            people = [(key, name) for key, name in people if key != str(actor_id)]
+        self.fields["substitute"] = _person_field(
+            gettext("Quem cobre"), gettext("As tarefas novas vão para esta pessoa durante o período."), people
+        )
+        self.fields["substitute"].required = True
+
+    def apply(self, error):
+        known = {"starts_at": "starts_at", "ends_at": "ends_at", "substitute": "substitute"}
+        for name, problems in getattr(error, "message_dict", {None: error.messages}).items():
+            self.add_error(known.get(name), problems)
+
+
+@tenant_page()
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def my_absences(request, organization_id):
+    """The person's own absences (#1484): only hers, whoever she is; everyone's are in Configuração › Fluxos."""
+    from django.core.exceptions import ValidationError
+    from django.utils import timezone
+
+    from .absences import absences, register_absence
+
+    posted = request.method == "POST"
+    form = AbsenceForm(request.POST if posted else None, people=_people(request.user), actor_id=request.user.pk)
+    if posted and form.is_valid():
+        try:
+            with transaction.atomic():
+                register_absence(
+                    request.user,
+                    user_id=request.user.pk,
+                    substitute_id=form.cleaned_data["substitute"],
+                    starts_at=form.cleaned_data["starts_at"],
+                    ends_at=form.cleaned_data["ends_at"],
+                )
+        except ValidationError as error:
+            form.apply(error)
+        else:
+            messages.success(request, gettext("Ausência registrada. As tarefas novas do período vão para quem cobre."))
+            return redirect("flows:my-absences", organization_id=organization_id)
+    now = timezone.now()
+    own = [row for row in absences(request.user) if row.user_id == request.user.pk and row.ends_at > now]
     return render(
         request,
-        TEMPLATES + "instances.html",
-        {"organization_id": organization_id, "page": page, **_section(request, "instances")},
+        TEMPLATES + "my_absences.html",
+        {
+            "organization_id": organization_id,
+            "form": form,
+            "rows": [(row, "scheduled" if row.starts_at > now else "current") for row in own],
+            "people": _people_labels(request, [row.substitute_id for row in own]),
+            **_section(request, "tasks"),
+        },
+        status=400 if posted else 200,
     )
 
 
 @tenant_page()
+@require_POST
+def my_absence_remove(request, organization_id, sysid):
+    from skeleton.common.exceptions import ConcurrentUpdate
+
+    from .absences import absences, remove_absence
+    from .models import FlowAbsence
+
+    if not any(row.sysid == sysid and row.user_id == request.user.pk for row in absences(request.user)):
+        raise Http404  # Another person's, another organization's or already removed: the same answer.
+    try:
+        remove_absence(request.user, absence_id=sysid, expected_revision=_revision(request))
+    except FlowAbsence.DoesNotExist:
+        raise Http404 from None
+    except ConcurrentUpdate:
+        messages.error(request, STALE)
+    else:
+        messages.success(request, gettext("Ausência removida. As tarefas novas voltam a chegar a você."))
+    return redirect("flows:my-absences", organization_id=organization_id)
+
+
+def _instance_rows(items):
+    """The rows of the list of processes, with what tells one from another; no query per row."""
+    from .engine import specification_of
+    from .models import FlowDefinition
+    from .presentation import summary
+
+    versions = {(item.flow_key, item.flow_version) for item in items}
+    specs = {
+        (row.key, row.version): specification_of(row)
+        for row in FlowDefinition.objects.filter(key__in={key for key, _ in versions})
+        if (row.key, row.version) in versions
+    }
+    return [
+        {
+            "instance": item,
+            "summary": summary(
+                specs[(item.flow_key, item.flow_version)], {value.name: value.value for value in item.data}
+            ),
+            "steps": [step.label for step in item.active_steps],
+        }
+        for item in items
+    ]
+
+
+@tenant_page()
+def instance_list(request, organization_id):
+    """The processes the person follows: the ones she reads, started or takes part in."""
+    page = _cursor_page(request, lambda cursor: FlowService().instances(actor=request.user, cursor=cursor))
+    return render(
+        request,
+        TEMPLATES + "instances.html",
+        {
+            "organization_id": organization_id,
+            "page": page,
+            "rows": _instance_rows(page["items"]),
+            **_section(request, "instances"),
+        },
+    )
+
+
+def _current_steps(user, instance_id, spec, *, admin):
+    """Where the process is, with whom and since when (#1484), for an instance already read."""
+    from skeleton.service_api.flows import LIVE_RUNS, _names
+
+    from .models import FlowStepRun, FlowTask
+    from .presentation import due_words
+    from .responsibilities import occupied_queues
+
+    runs = list(FlowStepRun.objects.filter(instance_id=instance_id, status__in=LIVE_RUNS).order_by("sequence"))
+    if not runs:
+        return []
+    opened = list(
+        FlowTask.objects.filter(step_run__in=runs, status="open")
+        .select_related("candidate_group", "candidate_role")
+        .order_by("slot")
+    )
+    names = _names(user, [task.assignee_id for task in opened])
+    occupied = occupied_queues(opened)
+    found = []
+    for run in runs:
+        who, missing = [], None
+        for task in (item for item in opened if item.step_run_id == run.pk):
+            queue = task.candidate_group or task.candidate_role
+            if task.assignee_id in names:
+                who.append(names[task.assignee_id])
+            elif queue is not None and queue.pk in occupied:
+                who.append(gettext("a fila de %(queue)s") % {"queue": queue.name})
+            else:
+                missing = task.pk
+        due = min((task.due_at for task in opened if task.step_run_id == run.pk and task.due_at), default=None)
+        found.append(
+            {
+                "label": spec.step(run.step_key).title if spec.has_step(run.step_key) else gettext("Etapa"),
+                "who": ", ".join(dict.fromkeys(who)),
+                "since": run.created_at,
+                "due": due_words(due) if due else "",
+                "missing": missing,
+                "reassign": missing if admin else None,
+            }
+        )
+    return found
+
+
+def _subject_link(request, organization_id, table_key, sysid):
+    """The business record of the process, only for who reads it now: its name and its page."""
+    from skeleton.access.policies import authorized_queryset
+    from skeleton.system.registry import get_spec
+
+    try:
+        spec = get_spec(table_key)
+        if not spec.expose_api:
+            return None
+        record = authorized_queryset(spec.model, user=request.user, action="read").filter(pk=sysid).first()
+    except (KeyError, LookupError, PermissionDenied):
+        return None
+    if record is None:
+        return None
+    return {"label": str(record), "url": reverse("web:record", args=[organization_id, table_key, sysid])}
+
+
+def _history_rows(items):
+    """The history in words, the newest first; codes and identifiers stay in the API."""
+    from . import presentation
+
+    routing = {"gateway", "join", "step_completed"}  # The step that follows already tells it.
+    rows = []
+    for entry in reversed(items):
+        if entry.kind in routing:
+            continue
+        details = {item.name: item.value for item in entry.detail}
+        result = presentation.RESULTS.get(str(details.get("decision", "")), "")
+        rows.append(
+            {
+                "title": presentation.history_title(entry.kind, entry.step_label),
+                "at": entry.occurred_at,
+                "actor_id": entry.actor_id,
+                "detail": presentation.joined([result, entry.comment]),
+            }
+        )
+    return rows
+
+
+@tenant_page()
 def instance_detail(request, organization_id, sysid):
+    """One process: where it is, with whom and since when, then its steps, data and history."""
     service = FlowService()
     instance = service.instance(actor=request.user, instance_id=sysid)
     history = service.history(actor=request.user, instance_id=sysid, page_size=100)
     steps_page = service.steps(actor=request.user, instance_id=sysid, cursor=request.GET.get("steps") or None)
     from .diagram import for_instance
+    from .engine import specification_of
+    from .models import FlowDefinition
     from .policies import is_flow_admin
 
+    admin = is_flow_admin(request.user)
+    # Read through FlowService above: the instance, and so its frozen flow, is visible to the person.
+    spec = specification_of(FlowDefinition.objects.get(key=instance.flow_key, version=instance.flow_version))
+    data_rows = _data_rows(instance.data, spec.data_fields())
+    people = _people_labels(
+        request,
+        (
+            instance.starter_id,
+            *(entry.actor_id for entry in history.items),
+            *(row["value"] for row in data_rows if row["person"]),
+        ),
+    )
     return render(
         request,
         TEMPLATES + "instance.html",
@@ -834,14 +1276,19 @@ def instance_detail(request, organization_id, sysid):
             "steps_page": steps_page,
             "organization_id": organization_id,
             "instance": instance,
-            "history": history.items,
-            "people": _people_labels(request, (entry.actor_id for entry in history.items)),
+            "current_steps": _current_steps(request.user, sysid, spec, admin=admin),
+            "data_rows": data_rows,
+            "starter": people.get(str(instance.starter_id), ""),
+            "history": _history_rows(history.items),
+            "people": people,
             "more_history": history.next_cursor is not None,
-            "is_admin": is_flow_admin(request.user),
-            "is_starter": instance.starter_id == request.user.pk,
-            # Read through FlowService above: the instance is visible to the person (#419).
+            "is_admin": admin,
+            "can_cancel": not instance.finished_at
+            and (admin or (instance.starter_id == request.user.pk and spec.starter_can_cancel)),
             "diagram": for_instance(instance.sysid, page_size=steps_page.page_size),
+            "subject": _subject_link(request, organization_id, instance.subject_table, instance.subject_id),
             "subject_comments": _subject_comments(request, instance.subject_table, instance.subject_id),
+            "flow_section": "instances",
         },
     )
 
@@ -882,4 +1329,6 @@ def instance_action(request, organization_id, sysid, action):
         messages.error(request, STALE if conflict.code == "stale_revision" else conflict.detail)
     else:
         messages.success(request, gettext("Instância atualizada."))
+    if request.POST.get("next") == "operations":  # "Tentar de novo" in the operations list (#1487).
+        return redirect("flows:operations", organization_id=organization_id)
     return redirect("flows:instance", organization_id=organization_id, sysid=sysid)

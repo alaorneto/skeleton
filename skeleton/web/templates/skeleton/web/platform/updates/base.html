@@ -1,16 +1,16 @@
 {% extends "skeleton/web/platform/base.html" %}
-{% load i18n skeleton_format %}{% comment %}Área de atualizações (#822): plataforma ou aplicativos. Abas sem número entre telas irmãs; as telas de um plano mostram as etapas dele (#823), a única sequência da área.{% endcomment %}{% block page_title %}{% block step_title %}{{ area_meta.title }}{% endblock %}{% endblock %}
+{% load i18n skeleton_format %}{% comment %}Área de atualizações (#822): plataforma ou aplicativos. Abas sem número entre telas irmãs; as telas de um plano mostram as etapas dele (#823), a única sequência da área. Cada tela tem o próprio título e o caminho de volta (#1492).{% endcomment %}{% block page_title %}{% block step_title %}{{ page_name|default:area_meta.title }}{% endblock %}{% endblock %}
 {% block content %}
 <div class="page-header mb-4! sm:mb-5!">
   <div class="min-w-0">
-    {% if flow_steps or updates_crumb %}<nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{{ area_meta.url }}">{{ area_meta.title }}</a></li><li><span aria-current="page">{% block crumb %}{% endblock %}</span></li></ol></nav>{% else %}<p class="page-eyebrow">{{ area_meta.eyebrow }}</p>{% endif %}
-    <h1>{% block heading %}{{ area_meta.title }}{% endblock %}</h1>
-    <p class="page-description">{% block description %}{{ area_meta.description }}{% endblock %}</p>
+    {% if flow_steps or page_name or updates_crumb %}<nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{{ area_meta.url }}">{{ area_meta.title }}</a></li>{% for item in trail %}<li><a href="{{ item.url }}">{{ item.label }}</a></li>{% endfor %}<li><span aria-current="page">{% block crumb %}{{ page_name }}{% endblock %}</span></li></ol></nav>{% else %}<p class="page-eyebrow">{{ area_meta.eyebrow }}</p>{% endif %}
+    <h1>{% block heading %}{{ page_name|default:area_meta.title }}{% endblock %}</h1>
+    <p class="page-description">{% block description %}{{ page_description|default:area_meta.description }}{% endblock %}</p>
   </div>
-  <nav class="toolbar" aria-label="{% translate "Ações" %}">{% block toolbar %}{% endblock %}<a class="btn btn-ghost" href="{{ updates_help }}" rel="noopener noreferrer">{% include "skeleton/web/components/icon.html" with name="documentation"|concept_icon %}{% translate "Como funciona" %}</a></nav>
+  <nav class="toolbar" aria-label="{% translate "Ações" %}">{% block toolbar %}{% endblock %}{% block help_link %}<a class="btn btn-ghost" href="{{ updates_help }}" rel="noopener noreferrer">{% include "skeleton/web/components/icon.html" with name="documentation"|concept_icon %}{% translate "Como funciona" %}</a>{% endblock %}</nav>
 </div>
 {% include "skeleton/web/platform/area-tabs.html" %}
 {# Subvisões da aba (#1277): segmentado de nível 2 abaixo das abas da área. #}
-{% if flow_steps %}{% include "skeleton/web/components/flow-steps.html" with steps=flow_steps %}{% elif area_meta.tabs|length > 1 %}<div class="mb-6">{% include "skeleton/web/components/segmented.html" with options=area_meta.tabs label=area_meta.title %}</div>{% endif %}
+{% if flow_steps %}{% include "skeleton/web/components/flow-steps.html" with steps=flow_steps %}{% elif area_tabs_shown %}<div class="mb-6">{% include "skeleton/web/components/segmented.html" with options=area_meta.tabs label=area_meta.title %}</div>{% endif %}
 {% block step %}{% endblock %}
 {% endblock %}

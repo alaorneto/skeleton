@@ -6,7 +6,7 @@
   "package_name": "helpcenter",
   "app_config": "skeleton.contrib.helpcenter.apps.HelpCenterConfig",
   "name": "Suporte",
-  "description": "Ajuda no cabeçalho de todas as telas: os artigos que as apps publicam, com categorias, busca e ajuda sobre a página em que a pessoa está",
+  "description": "Artigos de ajuda em todas as telas, com busca e a ajuda da página em que a pessoa está",
   "version": "0.41.0",
   "publisher": "skeleton-core",
   "compatibility": {"skeleton": ">=0.41.0,<0.42.0", "python": ">=3.12,<3.15", "django": ">=6.1,<6.2"},
@@ -15,10 +15,15 @@
   "runtime": {
     "default_enabled": false,
     "activation": "default_on",
-    "configuration_fields": [],
+    "configuration_fields": [{"name": "show_administrators", "type": "bool", "default": false, "label": "Mostrar quem administra a organização", "help_text": "No fim da Ajuda, quem não pode abrir chamado vê com quem falar: o nome de quem administra. O email aparece só para quem já pode ver os membros.", "section_id": "contact"}],
     "navigation": [],
     "documentation_root": "docs",
     "help": {"root": "help"},
+    "administration": {
+      "configuration_sections": [{"id": "contact", "label": "Com quem falar", "order": 10}],
+      "sections": [{"id": "parameters", "label": "Parâmetros", "order": 10}],
+      "screens": [{"id": "configuration", "section_id": "parameters", "label": "Ajuda", "order": 10, "scope": "organization", "kind": "configuration", "organization_admin_only": true}]
+    },
     "service_api": {"module": "skeleton.contrib.helpcenter.service_api", "classes": ["HelpService"]}
   },
   "migrations": {"leaves": [], "from_versions": ">=0.0.0"},

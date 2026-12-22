@@ -89,8 +89,9 @@ def test_audit_page_shows_changes_as_a_table():
     assert response.status_code == 200
     html = response.content.decode()
     assert "&#x27;old&#x27;" not in html and "None," not in html and "False}" not in html
-    assert "<code>title</code>" in html and "&lt;b&gt;x&lt;/b&gt;" in html and "<b>x</b>" not in html
-    assert "[redigido]" in html and "segredo-do-corpo" not in html
+    assert "<td>Título</td>" in html and "&lt;b&gt;x&lt;/b&gt;" in html and "<b>x</b>" not in html
+    # A hidden field says only that it changed (#1488).
+    assert "Mudou. O conteúdo não é mostrado." in html and "segredo-do-corpo" not in html
 
 
 def test_platform_audit_page_uses_the_same_table():

@@ -610,6 +610,12 @@ class DeploymentService:
         )
         result = {key: operation.get(key) for key in keys}
         if include_plan:
+            # When each stage happened (#1492): the stage and its moment only, never the log's name.
+            result["steps"] = [
+                {"stage": event["stage"], "at": event["at"]}
+                for event in operation.get("events") or ()
+                if isinstance(event.get("stage"), str) and isinstance(event.get("at"), str)
+            ]
             result["plan"] = operation["plan"]
         return result
 

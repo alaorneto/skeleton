@@ -2,7 +2,7 @@
 
 O livro contábil (`skeleton_ledger`, `org.skeleton.ledger`) é uma app first-party do núcleo ([extensão](../../../../docs/extending.md#apps-first-party-do-núcleo-skeletoncontrib)). Trata-se de uma **biblioteca** (`kind: "bundled_library"`): ela é instalada junto com a app que depende dela ou via `SKELETON_BUNDLED_APPS=ledger`, não possui disponibilidade nem ativação próprias e fica efetiva em uma organização enquanto houver uma app ativa ali que a utilize.
 
-Como toda biblioteca, o livro **não entrega telas ao usuário** ([#1112](https://github.com/alaorneto/skeleton/issues/1112)): não aparece no menu e não tem páginas de membro. Ele provê as tabelas, o `LedgerService`, as regras de lançamento e os relatórios; lançamentos, títulos, recorrências e relatórios são desenhados pelas apps construídas sobre ele. Suas únicas telas são as de configuração da organização (em Configurações → Apps, para quem tem `apps.manage`).
+Como toda biblioteca, o livro **não entrega telas ao usuário** ([#1112](https://github.com/alaorneto/skeleton/issues/1112)): não aparece no menu e não tem páginas de membro. Ele provê as tabelas, o `LedgerService`, as regras de lançamento e os relatórios; lançamentos, títulos, recorrências e relatórios são desenhados pelas apps construídas sobre ele. Suas únicas telas são as de configuração da organização (em Configuração › Aplicativos, para quem tem `apps.manage`).
 
 O livro contábil não se confunde com a cobrança da plataforma (`skeleton/billing`, usada para cobrar as organizações): ele nunca importa `skeleton.billing` e representa todos os valores monetários com `skeleton.common.money` (inteiros da menor unidade da moeda, nunca `float`).
 
@@ -78,7 +78,7 @@ Todos os números são calculados diretamente das partidas de lançamentos selad
 ### Telas de configuração (#549, #1112)
 O livro tem apenas duas telas, ambas de configuração da organização (`administration.screens`, `organization_admin_only`), renderizadas no servidor e sem JavaScript, sobre o livro padrão:
 
-- **Livro contábil** (`settings/`): livros da organização, criação do livro padrão (regime de caixa ou competência), trava de período e concessão de leitura aos membros, com a linha "Usado por <apps>".
+- **Livro contábil** (`settings/`): livros da organização, criação do livro padrão (regime de caixa ou competência), trava de período, quem pode ler os livros (com **Liberar para os membros** enquanto eles não leem) e a linha "Usado por <apps>". Um pedido que não pode ser atendido diz o motivo e o que fazer, sem gravar nada.
 - **Plano de contas** (`settings/accounts/`): contas, ativação e desativação, vínculos das chaves, centros de custo e aplicação do modelo inicial.
 
 Regras transversais:

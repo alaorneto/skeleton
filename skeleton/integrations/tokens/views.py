@@ -64,6 +64,27 @@ def scope_choices(*, feed: bool = False):
     return choices
 
 
+def scope_labels(scopes) -> list[str]:
+    """The scopes of a token as the form names them: "Projetos: ler, alterar"; an unknown one keeps its code."""
+    from skeleton.system.registry import all_specs
+
+    specs = {spec.model._meta.label_lower: spec for spec in all_specs()}
+    named = {scope.name: str(scope.description) for scope in named_scopes()}
+    tables: dict[str, list[str]] = {}
+    labels = []
+    for scope in scopes:
+        table, _, action = scope.rpartition(":")
+        spec = specs.get(table) if scope not in named else None
+        if spec is None or action not in ACTION_LABELS:
+            labels.append(named.get(scope, scope))
+            continue
+        name = str(spec.label or spec.model._meta.verbose_name_plural)
+        if name not in tables:
+            labels.append(name)
+        tables.setdefault(name, []).append(str(ACTION_LABELS[action]).lower())
+    return [f"{label}: {', '.join(tables[label])}" if label in tables else label for label in labels]
+
+
 class TokenForm(forms.Form):
     name = forms.CharField(
         label=gettext_lazy("Nome"),
@@ -106,10 +127,16 @@ def _apply_error(form, error):
     return 400
 
 
-def _token_page(request, issued, *, done_url):
-    response = render(
-        request, TEMPLATES + "issued.html", {"token": issued.token, "text": issued.text, "done_url": done_url}
-    )
+def _token_page(request, issued, *, done_url, origin):
+    """The only page that ever shows a token: never cached, with what it is good for beside it."""
+    context = {
+        "token": issued.token,
+        "text": issued.text,
+        "scopes": scope_labels(issued.token.scopes),
+        "done_url": done_url,
+        "breadcrumbs": [{"label": origin, "url": done_url}, {"label": gettext("Token criado"), "url": ""}],
+    }
+    response = render(request, TEMPLATES + "issued.html", context)
     response.status_code = 201
     add_never_cache_headers(response)
     return response
@@ -125,6 +152,7 @@ def _rows(tokens, revoke_url):
     for token in rows:
         token.revoke_url = revoke_url(token)
         token.last_used_at = used.get(token.pk)
+        token.scope_labels = scope_labels(token.scopes)
         token.usable = services.is_usable(token, now=now)  # Shown as "Inválido" when it no longer authenticates.
     return rows
 
@@ -159,7 +187,9 @@ def personal_tokens(request):
             else:
                 from django.urls import reverse
 
-                return _token_page(request, issued, done_url=reverse("integrations:personal-tokens"))
+                return _token_page(
+                    request, issued, done_url=reverse("integrations:personal-tokens"), origin=gettext("Tokens de API")
+                )
         else:
             status = 400
     from django.urls import reverse
@@ -304,7 +334,7 @@ def service_account(request, organization_id, sysid):
                 done = reverse(
                     "integrations:service-account", kwargs={"organization_id": organization_id, "sysid": sysid}
                 )
-                return _token_page(request, issued, done_url=done)
+                return _token_page(request, issued, done_url=done, origin=account.first_name or account.email)
         else:
             status = 400
     tokens = _rows(

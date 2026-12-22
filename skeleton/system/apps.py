@@ -53,12 +53,14 @@ class SystemConfig(AppConfig):
 
         register_suite_setting_provider()  # suite.<suite_id>.<field> (#1141).
         from .dashboard_widgets import DASHBOARD_SLOT
+        from .people_slots import MEMBER_LEAVING_SLOT
         from .shell_slots import HEADER_SLOT, USER_MENU_SLOT
         from .slots import declare_slot
 
         declare_slot(DASHBOARD_SLOT)  # The organization dashboard is a panel slot of the core (#1055).
         declare_slot(HEADER_SLOT)  # Header icon shortcuts declared by apps (#1289).
         declare_slot(USER_MENU_SLOT)  # Account menu shortcuts declared by apps (#1289).
+        declare_slot(MEMBER_LEAVING_SLOT)  # What each app has pending for a person who leaves (#1485).
         from .synchronization import post_migrate_catalog
 
         post_migrate.connect(post_migrate_catalog, sender=self, dispatch_uid="skeleton.sync.catalog")

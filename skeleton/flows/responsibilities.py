@@ -1,5 +1,6 @@
 """Responsáveis da organização, aplicados somente na entrada da etapa."""
 
+from dataclasses import dataclass
 from uuid import UUID
 
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -44,6 +45,56 @@ def occupied_queues(tasks):
     return occupied
 
 
+def queued_tasks():
+    """Open tasks of running processes that nobody took yet, in the current organization."""
+    from .models import FlowTask
+    from .policies import enabled_flow_apps
+
+    return FlowTask.objects.filter(
+        status="open",
+        assignee__isnull=True,
+        instance__status="running",
+        instance__definition__app_label__in=enabled_flow_apps(),
+    )
+
+
+def unanswered_tasks(limit=50):
+    """Open tasks of running processes nobody can take now (#1484): ``(task, step title, flow label)``.
+
+    Of the current organization, the oldest first: no assignee and a queue without any active person.
+    The queues are read once, by group and role, so the cost does not follow the number of tasks. Only
+    for who administers the flows: the caller checks ``is_flow_admin``.
+    """
+    from .engine import specification_of
+
+    waiting = queued_tasks()
+    queues = list(waiting.order_by().values_list("candidate_group_id", "candidate_role_id").distinct())
+    if not queues:
+        return []
+    occupied = occupied_queues([_Queue(group, role) for group, role in queues])
+    rows = (
+        waiting.exclude(candidate_group_id__in=occupied)
+        .exclude(candidate_role_id__in=occupied)
+        .select_related("instance__definition")
+        .defer("instance__data", "instance__sensitive_data")
+        .order_by("created_at", "sysid")[:limit]
+    )
+    found = []
+    for row in rows:
+        spec = specification_of(row.instance.definition)
+        found.append((row, spec.step(row.step_key).title if spec.has_step(row.step_key) else "", spec.label))
+    return found
+
+
+@dataclass(frozen=True)
+class _Queue:
+    """What ``occupied_queues`` reads of a task, for a queue without any task at hand."""
+
+    candidate_group_id: UUID | None
+    candidate_role_id: UUID | None
+    assignee_id: None = None
+
+
 def configurable(spec, step):
     return step.kind in ("task", "approval") and (
         step.assignees_configurable or FlowDraft.objects.filter(key=spec.key, published_version__isnull=False).exists()
@@ -66,6 +117,22 @@ def recipients(groups, people, mode):
         elif ids:
             slots.append(Slot(group=UUID(str(group))))
     return list(dict.fromkeys(slots)), len(unique)
+
+
+def reach(groups, people):
+    """Who a choice of groups and people reaches today: ``{user_id: group name or ""}``, in order.
+
+    A person chosen directly comes first and keeps the empty origin, even when also in a group.
+    """
+    found = dict.fromkeys(active_people(people), "")
+    members = (
+        GroupMember.objects.filter(group_id__in=groups, group__deleted_at__isnull=True, membership__in=humans())
+        .order_by("group__name", "membership__user__first_name", "membership__user_id")
+        .values_list("membership__user_id", "group__name")
+    )
+    for user, group in members:
+        found.setdefault(user, group)
+    return found
 
 
 def configured_slots(spec, step):

@@ -17,6 +17,8 @@ from django.db import transaction
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
@@ -26,7 +28,7 @@ from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.tenancy.context import current_context
 from skeleton.web.confirm import Confirmation, confirmation_step
 
-from . import services
+from . import presentation, services
 
 TEMPLATES = "skeleton/integrations/webhooks/"
 
@@ -65,7 +67,7 @@ def _event_choices():
         except (KeyError, LookupError):
             spec = None
         label = str(spec.label or spec.model._meta.verbose_name_plural) if spec is not None else event_type.table_key
-        groups.setdefault(label, []).append((event_type.code, event_type.code))
+        groups.setdefault(label, []).append((event_type.code, str(event_type.label or event_type.code)))
     return [(label, options) for label, options in sorted(groups.items())]
 
 
@@ -78,7 +80,7 @@ class EndpointForm(forms.Form):
     url = forms.CharField(
         label=gettext_lazy("URL de entrega"),
         max_length=2000,
-        help_text=gettext_lazy("Endereço HTTPS que recebe os eventos; nunca interno."),
+        help_text=gettext_lazy("Endereço HTTPS que recebe os eventos."),
         widget=forms.URLInput(attrs={"placeholder": "https://sistema.empresa.com.br/webhooks", "autocomplete": "off"}),
     )
     principal = forms.ChoiceField(
@@ -94,10 +96,13 @@ class EndpointForm(forms.Form):
         label=gettext_lazy("Ativo"),
         required=False,
         initial=True,
-        help_text=gettext_lazy("Desmarcado, o webhook para de receber entregas até ser ativado de novo."),
+        help_text=gettext_lazy("Desmarcado, para de receber entregas."),
     )
     revision = forms.IntegerField(widget=forms.HiddenInput, required=False)
-    sections = ((None, (("name", 4), ("url", 8), "principal", "event_types", "is_enabled")),)
+    sections = (
+        (gettext_lazy("Destino"), (("name", 4), ("url", 8), "principal")),
+        (gettext_lazy("Eventos e funcionamento"), ("event_types", "is_enabled")),
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -136,21 +141,84 @@ def _endpoint(sysid):
     return endpoint
 
 
+def _crumbs(organization_id, *trail):
+    """The path of a webhook page: settings, webhooks and ``(label, url)`` of what comes after."""
+    kwargs = {"organization_id": organization_id}
+    return [
+        {"label": gettext("Configuração"), "url": reverse("web:organization-admin", kwargs=kwargs)},
+        {"label": gettext("Webhooks"), "url": reverse("integrations:webhooks", kwargs=kwargs)},
+        *({"label": label, "url": url} for label, url in trail),
+    ]
+
+
+def _endpoint_url(organization_id, endpoint):
+    return reverse("integrations:webhook", kwargs={"organization_id": organization_id, "sysid": endpoint.pk})
+
+
+def _form_page(request, organization_id, form, endpoint, status):
+    context = {
+        "organization_id": organization_id,
+        "form": form,
+        "endpoint": endpoint,
+        "breadcrumbs": _crumbs(organization_id, (endpoint.name if endpoint else gettext("Novo webhook"), "")),
+    }
+    if endpoint is not None:
+        from .models import WebhookEndpointHealth
+
+        health = WebhookEndpointHealth.objects.filter(endpoint=endpoint).first()
+        until = endpoint.previous_valid_until
+        context |= {
+            "situation": presentation.situation(endpoint, health.consecutive_failures if health else 0),
+            "disabled_by_failures": endpoint.disabled_reason == services.CONSECUTIVE_FAILURES,
+            "failures": health.consecutive_failures if health else 0,
+            "secret_rows": [
+                {
+                    "title": gettext("Segredo de assinatura"),
+                    "detail": gettext("O segredo anterior ainda vale até %(moment)s.")
+                    % {"moment": date_format(timezone.localtime(until), "SHORT_DATETIME_FORMAT")}
+                    if until is not None and until > timezone.now()
+                    else gettext("Ao trocar, o anterior continua valendo por 24 horas."),
+                    "action": {
+                        "label": gettext("Rotacionar segredo"),
+                        "url": reverse(
+                            "integrations:webhook-rotate",
+                            kwargs={"organization_id": organization_id, "sysid": endpoint.pk},
+                        ),
+                        "icon": "restore",
+                    },
+                }
+            ],
+        }
+    return render(request, TEMPLATES + "form.html", context, status=status)
+
+
 def _secret_page(request, organization_id, issued, *, created):
+    endpoint = issued.endpoint
+    title = gettext("Webhook criado") if created else gettext("Segredo rotacionado")
     return render(
         request,
         TEMPLATES + "secret.html",
-        {"organization_id": organization_id, "endpoint": issued.endpoint, "secret": issued.secret, "created": created},
+        {
+            "organization_id": organization_id,
+            "endpoint": endpoint,
+            "secret": issued.secret,
+            "created": created,
+            "title": title,
+            "breadcrumbs": _crumbs(
+                organization_id, (endpoint.name, _endpoint_url(organization_id, endpoint)), (title, "")
+            ),
+        },
         status=201 if created else 200,
     )
 
 
 @integrations_page
 def endpoint_list(request, organization_id):
-    from .models import WebhookEndpoint
-
-    endpoints = WebhookEndpoint.objects.select_related("principal").order_by("name", "sysid")
-    return render(request, TEMPLATES + "list.html", {"organization_id": organization_id, "endpoints": endpoints})
+    rows = [
+        {"endpoint": endpoint, "situation": presentation.situation(endpoint, endpoint.failures)}
+        for endpoint in presentation.endpoints_with_health()
+    ]
+    return render(request, TEMPLATES + "list.html", {"organization_id": organization_id, "rows": rows})
 
 
 @integrations_page
@@ -171,12 +239,7 @@ def endpoint_create(request, organization_id):
                 return _secret_page(request, organization_id, issued, created=True)
         else:
             status = 400
-    return render(
-        request,
-        TEMPLATES + "form.html",
-        {"organization_id": organization_id, "form": form, "endpoint": None},
-        status=status,
-    )
+    return _form_page(request, organization_id, form, None, status)
 
 
 @integrations_page
@@ -212,12 +275,7 @@ def endpoint_detail(request, organization_id, sysid):
                 return redirect("integrations:webhook", organization_id=organization_id, sysid=endpoint.pk)
         else:
             status = 400
-    return render(
-        request,
-        TEMPLATES + "form.html",
-        {"organization_id": organization_id, "form": form, "endpoint": endpoint},
-        status=status,
-    )
+    return _form_page(request, organization_id, form, endpoint, status)
 
 
 def _revision(request):
@@ -228,11 +286,15 @@ def _revision(request):
 
 
 def _endpoint_confirmation(organization_id, endpoint, **texts):
+    url = _endpoint_url(organization_id, endpoint)
     return Confirmation(
         subject=endpoint.name,
-        cancel_url=reverse("integrations:webhook", kwargs={"organization_id": organization_id, "sysid": endpoint.pk}),
+        cancel_url=url,
         hidden={"revision": endpoint.revision},
-        context={"organization_id": organization_id},
+        context={
+            "organization_id": organization_id,
+            "breadcrumbs": _crumbs(organization_id, (endpoint.name, url), (texts["title"], "")),
+        },
         **texts,
     )
 
@@ -305,7 +367,15 @@ def delivery_list(request, organization_id, sysid):
     return render(
         request,
         TEMPLATES + "deliveries.html",
-        {"organization_id": organization_id, "endpoint": endpoint, "rows": rows},
+        {
+            "organization_id": organization_id,
+            "endpoint": endpoint,
+            "rows": rows,
+            "deliveries": presentation.delivery_rows(rows),
+            "breadcrumbs": _crumbs(
+                organization_id, (endpoint.name, _endpoint_url(organization_id, endpoint)), (gettext("Entregas"), "")
+            ),
+        },
     )
 
 
@@ -318,9 +388,9 @@ def _log_action(request, organization_id, endpoint, action):
     except ConcurrentUpdate:
         messages.error(request, gettext("O webhook mudou. Atualize a página antes de tentar novamente."))
     except ValidationError:
-        messages.error(request, gettext("O webhook está desativado: reative-o antes de reenviar ou testar."))
+        messages.error(request, gettext("O webhook está desligado: marque Ativo e salve antes de reenviar ou testar."))
     else:
-        messages.success(request, gettext("Entrega enfileirada."))
+        messages.success(request, gettext("Envio pedido. O resultado aparece aqui em instantes; atualize a página."))
     return redirect("integrations:webhook-deliveries", organization_id=organization_id, sysid=endpoint.pk)
 
 

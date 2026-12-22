@@ -1,0 +1,12 @@
+{% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header mb-4! sm:mb-5!">
+  <div class="min-w-0">{% include "skeleton/web/components/settings-eyebrow.html" %}<h1>{{ title }}</h1><p class="page-description">{% translate "Pessoas que recebem o mesmo acesso. Quem entra no grupo ganha os papéis dele." %}</p></div>
+  <nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'web:access-create' organization_id 'groups' %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Novo grupo" %}</a></nav>
+</div>
+{% include "skeleton/web/components/settings-tabs.html" %}
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Grupo" %}</th><th scope="col" class="col-num">{% translate "Pessoas" %}</th><th scope="col">{% translate "Papéis" %}</th><th scope="col">{% translate "Origem" %}</th></tr></thead><tbody>
+{% for row in rows %}<tr><td data-label="{% translate "Grupo" %}"><a class="cell-primary" href="{% url 'web:access-edit' organization_id 'groups' row.record.pk %}">{{ row.record.name }}</a>{% if row.record.description %}<span class="cell-secondary">{{ row.record.description }}</span>{% endif %}</td><td data-label="{% translate "Pessoas" %}" class="col-num">{{ row.record.people }}</td><td data-label="{% translate "Papéis" %}">{{ row.roles|default:_("Nenhum") }}</td><td data-label="{% translate "Origem" %}">{{ row.origin }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum grupo ainda.") hint=_("Crie um grupo para dar o mesmo acesso a várias pessoas.") icon="groups"|concept_icon %}{% endfor %}</tbody></table></div>
+{% include 'skeleton/web/pagination.html' %}
+{% endblock %}

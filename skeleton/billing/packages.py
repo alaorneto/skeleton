@@ -87,6 +87,20 @@ def current_price(bundle: Any, currency: str) -> Any:
     )
 
 
+def active_amounts(bundle_ids: Any, currency: str) -> dict[Any, int]:
+    """The monthly amount new contracts pay in ``currency``, by package; one without a price is left out."""
+    from .models import Price
+
+    return dict(
+        Price.objects.filter(
+            product__bundle_id__in=list(bundle_ids),
+            product__deleted_at__isnull=True,
+            currency=currency,
+            is_active=True,
+        ).values_list("product__bundle_id", "unit_amount")
+    )
+
+
 def package_prices(bundle: Any) -> list[Any]:
     """Every price version of ``bundle``, newest first (active and inactive, every currency)."""
     from .models import Price

@@ -23,7 +23,7 @@ class PortalPolicyForm(forms.Form):
     enabled = forms.BooleanField(
         label=gettext_lazy("Portal ligado"),
         required=False,
-        help_text=gettext_lazy("Desligado, as pessoas externas não entram no portal e as apps não enviam convites."),
+        help_text=gettext_lazy("Desligado, ninguém entra no portal e nenhum convite sai."),
     )
     invitation_ttl_hours = forms.IntegerField(
         label=gettext_lazy("Validade dos convites"),
@@ -68,16 +68,16 @@ def external_admin(request, organization_id):
                         expected_revision=data["revision"],
                     )
             except ConcurrentUpdate:
-                form.add_error(
-                    None, gettext("A política mudou desde que a página foi aberta. Atualize e tente de novo.")
-                )
+                form.add_error(None, gettext("O portal mudou desde que a página foi aberta. Atualize e tente de novo."))
                 status = 409
             else:
-                messages.success(request, gettext("Política do portal salva."))
+                messages.success(request, gettext("Portal salvo."))
                 return redirect("web:external", organization_id=organization_id)
         else:
             status = 400
+    from skeleton.access.profiles import managed_label
     from skeleton.tenancy import external_signup
+    from skeleton.web.people_views import trail
 
     service = ExternalAccessService()
     return render(
@@ -87,11 +87,23 @@ def external_admin(request, organization_id):
             "organization_id": organization_id,
             "form": form,
             "signups": [
-                service.signup_policy(actor=request.user, app_label=policy.app_label)
+                {
+                    "item": service.signup_policy(actor=request.user, app_label=policy.app_label),
+                    "app": managed_label(policy.app_label),
+                    "url": request.build_absolute_uri(
+                        reverse("external-signup", args=[organization_id, policy.app_label])
+                    ),
+                }
                 for policy in external_signup.signup_policies()
             ],
-            "accesses": service.accesses(actor=request.user, page_size=100).items,
-            "invitations": service.invitations(actor=request.user),
+            "accesses": [
+                {"item": item, "app": managed_label(item.app_label)}
+                for item in service.accesses(actor=request.user, page_size=100).items
+            ],
+            "invitations": [
+                {"item": item, "app": managed_label(item.app_label)} for item in service.invitations(actor=request.user)
+            ],
+            "breadcrumbs": trail(organization_id, "memberships", gettext("Membros"), gettext("Pessoas externas")),
         },
         status=status,
     )
@@ -121,10 +133,10 @@ def _describe_access_revoke(request, organization_id, sysid):
     access = _access(request, sysid)
     return Confirmation(
         title=gettext("Revogar o acesso ao portal"),
-        subject=access.display_name or str(access.user_id),
+        subject=access.display_name or gettext("Pessoa sem nome"),
         message=gettext(
-            "A pessoa deixa de ver o registro da app no portal na próxima página que abrir. Para voltar a ter"
-            " acesso, ela precisa de um convite novo."
+            "A pessoa deixa de ver o registro no portal na próxima página que abrir. Para voltar a ter acesso, ela"
+            " precisa de um convite novo."
         ),
         submit_label=gettext("Revogar acesso"),
         cancel_url=reverse("web:external", kwargs={"organization_id": organization_id}),
@@ -139,8 +151,8 @@ def _describe_invitation_revoke(request, organization_id, sysid):
         title=gettext("Revogar o convite"),
         subject=invitation.email or invitation.phone,
         message=gettext(
-            "O link enviado deixa de funcionar na hora. Para convidar a pessoa de novo, a app precisa enviar outro"
-            " convite."
+            "O link enviado deixa de funcionar na hora. Para convidar a pessoa de novo, envie outro convite pelo"
+            " aplicativo."
         ),
         submit_label=gettext("Revogar convite"),
         cancel_url=reverse("web:external", kwargs={"organization_id": organization_id}),

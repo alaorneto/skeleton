@@ -59,6 +59,10 @@ def home(request: Any, organization_id: Any = None) -> Any:
         {
             "groups": content.by_category(catalog),
             "contextual": content.contextual(catalog, route),
+            "start": content.start(catalog),
+            "start_outside": content.start(catalog, joined=False),
+            # Read by the page only when the person has no ticket to open.
+            "administrators": lambda: () if values["account"] else content.administrators(actor=request.user),
             "sources": () if values["account"] else content.source_groups(actor=request.user),
         }
     )
@@ -71,10 +75,12 @@ def category(request: Any, category_id: str, organization_id: Any = None) -> Any
     found = values["catalog"].category(category_id)
     if found is None:
         raise Http404
+    articles = tuple(item for item in values["catalog"].articles if item.category == found.id)
     values.update(
         {
             "category": found,
-            "articles": tuple(item for item in values["catalog"].articles if item.category == found.id),
+            "description": content.description(articles),
+            "articles": articles,
             "groups": content.by_category(values["catalog"]),
         }
     )

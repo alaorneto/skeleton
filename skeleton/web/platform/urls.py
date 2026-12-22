@@ -15,6 +15,7 @@ from . import (
     native_clients_views,
     nodes_views,
     notifications_views,
+    overview_views,
     packages_views,
     privacy_views,
     remote_instances_views,
@@ -27,7 +28,8 @@ from . import (
 
 app_name = "platform"
 urlpatterns = [
-    path("", views.overview, name="overview"),
+    path("", overview_views.overview, name="overview"),
+    path("overview/state/", overview_views.overview_state, name="overview-state"),
     path("instance/", instance_views.instance, name="instance"),
     path("insights/", insights_views.insights, name="insights"),
     path("nodes/", nodes_views.nodes, name="nodes"),
@@ -348,6 +350,11 @@ urlpatterns = [
     path("updates/logs/<uuid:run_id>/panel/<str:step>/", updates.logs_panel, name="updates-logs-step"),
     path("updates/cluster/restart/", updates.cluster_restart, name="updates-cluster-restart"),
     path("updates/operations/<uuid:operation_id>/", updates.operation, name="updates-operation"),
+    path(
+        "updates/operations/<uuid:operation_id>/status/<slug:step>/",
+        updates.operation_state,
+        name="updates-operation-state",
+    ),
     path("updates/operations/<uuid:operation_id>/discard/", updates.discard, name="updates-discard"),
     path("updates/operations/<uuid:operation_id>/recover/", updates.recover, name="updates-recover"),
     path("updates/operations/<uuid:operation_id>/status-link/", updates.status_link, name="updates-status-link"),

@@ -1,7 +1,7 @@
 {% extends "skeleton/web/base.html" %}
 {% load i18n skeleton_format skeleton_deferred %}{% block title %}{% translate "Minhas tarefas" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Fluxos de processo" %}</p><h1>{% translate "Minhas tarefas" %}</h1><p class="page-description">{% translate "Tarefas atribuídas a você e filas disponíveis nas suas organizações." %}</p></div></div>
-<a href="{% if approvals %}?approvals=0{% else %}?approvals=1{% endif %}">{% if approvals %}{% translate "Todas as tarefas" %}{% else %}{% translate "Só aprovações" %}{% endif %}</a>
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Minhas tarefas" %}</h1><p class="page-description">{% translate "Tarefas atribuídas a você e filas das suas organizações." %}</p></div></div>
+{% include "skeleton/web/components/filter-chips.html" with chips=kind_chips label=_("Filtro") %}
 {% if deferred %}{% if approvals %}{% deferred_region "flows:approvals" title=_("Ver aprovações") %}{% else %}{% deferred_region "flows:inbox" title=_("Ver tarefas e filas") %}{% endif %}
 {% else %}{% include "skeleton/flows/global_rows.html" %}{% endif %}{% endblock %}

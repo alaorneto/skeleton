@@ -1,4 +1,4 @@
-{% load static i18n %}{% get_current_language as CURRENT_LANGUAGE %}<!doctype html>
+{% load static i18n skeleton_format %}{% get_current_language as CURRENT_LANGUAGE %}<!doctype html>
 <html lang="{{ CURRENT_LANGUAGE }}"{% if color_scheme %} data-color-scheme="{{ color_scheme }}"{% endif %}>
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -30,7 +30,10 @@
       <a class="btn btn-secondary btn-sm" href="{% url 'account_logout' %}">{% include "skeleton/web/components/icon.html" with name="logout" %}{% translate "Sair" %}</a>
     </nav>
     {% elif user.is_authenticated %}
-    <button type="button" class="group header-account-toggle ms-auto md:hidden noscript:hidden" data-collapse-toggle="primary-nav" aria-controls="primary-nav" aria-expanded="false">
+    {# On the phone the bell and its number stay in the header (#1484); without JavaScript the open menu has them. #}
+    {% if site_mode %}{% url 'notifications:organization' organization_site.organization_id as bell_url %}{% else %}{% url 'notifications:global' as bell_url %}{% endif %}
+    <a class="drawer-quick-link ms-auto md:hidden noscript:hidden" href="{{ bell_url }}"{% if request.path == bell_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="notifications"|concept_icon class="size-5" %}<span class="sr-only">{% translate "Notificações" %} — {{ notifications_unread|default:0 }} {% translate "não lidas" %}</span><span class="counter{% if not notifications_unread %} counter-empty{% endif %}" aria-hidden="true">{{ notifications_label }}</span></a>
+    <button type="button" class="group header-account-toggle md:hidden noscript:hidden" data-collapse-toggle="primary-nav" aria-controls="primary-nav" aria-expanded="false">
       <span class="sr-only">{% translate "Menu principal" %}</span><span class="group-aria-expanded:hidden">{% include "skeleton/web/components/avatar.html" with name=user.profile.display_name|default:user.email %}</span>{% include "skeleton/web/components/icon.html" with name="close" class="hidden size-5 group-aria-expanded:block!" %}
     </button>
     <nav id="primary-nav" aria-label="{% translate "Principal" %}" class="primary-nav hidden md:flex!">

@@ -18,7 +18,9 @@ never points at a URL written in the template or sent by the client. The other o
 
 It draws the "em andamento" box with ``message`` and ``site.js`` asks the status route (an
 ``operation_status_response``) at growing intervals, writing each new message in place, until the
-operation ends: then it opens ``next_url`` or reloads the page. Without JavaScript, the page keeps
+operation ends: then it opens ``next_url`` or reloads the page. ``maintenance`` is what the box says
+while the site itself answers 503 in maintenance (#1492): an operation that stops the site is still
+going on, so the box waits for it instead of giving up. Without JavaScript, the page keeps
 its ``<noscript>`` refresh and the box offers a link to reload it.
 """
 
@@ -80,10 +82,16 @@ def deferred_region(context: template.Context, route: str, *args: Any, **kwargs:
 def operation_status(context: template.Context, route: str, *args: Any, **kwargs: Any) -> SafeString:
     """The box that follows a long operation through its status route (#1163)."""
     message = kwargs.pop("message", None)
+    maintenance = kwargs.pop("maintenance", None)
     url = _reverse("operation_status", route, args, kwargs)
     request = context.get("request")
     return render_to_string(
         "skeleton/web/components/operation-status.html",
-        {"url": url, "message": message, "page_url": request.get_full_path() if request is not None else ""},
+        {
+            "url": url,
+            "message": message,
+            "maintenance": maintenance,
+            "page_url": request.get_full_path() if request is not None else "",
+        },
         request=request,
     )

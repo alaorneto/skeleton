@@ -517,7 +517,13 @@ def update_group(record: AccessGroup, *, user: User | None, data: Mapping[str, A
 
 
 def delete_group(record: AccessGroup, *, user: User | None) -> None:
-    return _delete(record, user=user, allowed=_groups())
+    from skeleton.tenancy.models import InvitationGroup
+
+    _require_type(record, _groups())
+    with organization_lock(user, capability=ACCESS_MANAGE):
+        # An invitation still open goes on without the group (#1485); its role does not change.
+        InvitationGroup.objects.filter(group_id=record.pk).delete()
+        return _delete(record, user=user, allowed=_groups())
 
 
 def assign_member_role(*, user: User | None, data: Mapping[str, Any]) -> MemberRole:

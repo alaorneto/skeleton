@@ -107,39 +107,56 @@ def test_get_forms_take_no_row_lock(records):
 
 
 def test_post_forms_still_lock_the_row(records):
-    """A stale POST still locks the row before comparing the revision, and answers 409."""
+    """A stale POST still takes its lock before comparing the revision, and answers 409.
+
+    The roles and groups of a person change under the lock of the organization, like every
+    administrative change, and not under the lock of the membership (#1485).
+    """
+    from skeleton.tenancy.models import Organization
+
     note = records.private
     access = {"organization_id": records.a.pk, "resource": "memberships", "sysid": records.bob_membership.pk}
-    for url, data in (
+    organization_lock = f'FROM "{Organization._meta.db_table}"', "FOR NO KEY UPDATE"
+    for url, data, lock in (
         (
             record_url(records, "web:record-edit", note),
             {"code": note.code, "title": "x", "revision": note.revision + 99},
+            ("FOR UPDATE",),
         ),
-        (reverse("web:access-edit", kwargs=access), {"revision": records.bob_membership.revision + 99}),
+        (reverse("web:access-edit", kwargs=access), {"version": "stale", "roles": [], "groups": []}, organization_lock),
+        (
+            reverse("web:access-delete", kwargs=access),
+            {"revision": records.bob_membership.revision + 99},
+            ("FOR UPDATE",),
+        ),
     ):
         with CaptureQueriesContext(connection) as captured:
             response = records.client.post(url, data)
         assert response.status_code == 409, url
-        assert [query["sql"] for query in captured if "FOR UPDATE" in query["sql"]], url
+        assert [query["sql"] for query in captured if all(part in query["sql"] for part in lock)], url
 
 
 def test_access_delete_confirms_with_a_danger_button(records):
-    """Removing an access resource shows the consequence and a red button, never "Salvar" (#771)."""
-    cases = (
-        ("memberships", records.bob_membership.pk, "A pessoa perde o acesso"),
-        ("roles", records.member_role.pk, "Quem recebia acesso por este papel"),
-        ("groups", records.group.pk, "Os membros do grupo deixam de receber"),
-    )
-    for resource, sysid, consequence in cases:
-        url = reverse(
-            "web:access-delete", kwargs={"organization_id": records.a.pk, "resource": resource, "sysid": sysid}
-        )
-        response = records.client.get(url)
-        html = response.content.decode()
+    """Taking a person out shows what changes and a red button, never "Salvar" (#771, #1485)."""
+
+    def confirmation(resource, sysid):
+        kwargs = {"organization_id": records.a.pk, "resource": resource, "sysid": sysid}
+        response = records.client.get(reverse("web:access-delete", kwargs=kwargs))
         assert response.status_code == 200, resource
-        assert 'class="btn btn-danger"' in html, resource
-        assert '<p class="confirmation">' in html and consequence in html, resource
+        html = response.content.decode()
         assert ">Salvar<" not in html, resource
+        return html
+
+    html = confirmation("memberships", records.bob_membership.pk)
+    assert 'class="btn btn-danger"' in html and 'class="consequences"' in html
+    assert "fica sem acesso a esta organização na hora" in html
+    # A role or a group still in use says what to do first and has no button to press.
+    for resource, sysid, reason in (
+        ("roles", records.member_role.pk, "Este papel faz parte do sistema"),
+        ("groups", records.group.pk, "Tire todas as pessoas do grupo"),
+    ):
+        html = confirmation(resource, sysid)
+        assert reason in html and 'class="btn btn-danger"' not in html, resource
 
 
 def test_access_delete_of_another_organization_stays_not_found(records):

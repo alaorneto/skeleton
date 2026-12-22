@@ -114,14 +114,23 @@ def test_scenes_in_both_modes_and_popup_origin(document, nodes):
             assert panel.get("transform", [0, 0])[-2:] == [0, 0]
 
 
+def _goes_back(label):
+    """ "Voltar" and "Voltar para/ao/à …" leave the screen; "Voltar o agente para 3.0.0" is an action on it."""
+    return label == "Voltar" or label.startswith(("Voltar para", "Voltar ao", "Voltar à"))
+
+
 def test_back_navigation_includes_breadcrumbs(nodes):
     crumbs = {_master(nodes, name)["id"] for name in ("Navegação/Trilha", "Navegação/Trilha curta")}
+    entrance = _master(nodes, "Casco/Cabeçalho público")["id"]
     for page in nodes.values():
-        if page.get("type") != "page":
+        # The sheet of screen blocks is a catalogue, not a screen: its settings rail goes back on its own.
+        if page.get("type") != "page" or page["name"] == "Blocos de tela":
             continue
         for frame in _children(nodes, page):
             parts = list(_tree(nodes, frame))
-            if any(str(n.get("kind", {}).get("props", {}).get("Rótulo", "")).startswith("Voltar") for n in parts):
+            if any(n.get("source") == entrance for n in parts):
+                continue  # an entrance, setup or portal page has no level above it
+            if any(_goes_back(str(n.get("kind", {}).get("props", {}).get("Rótulo", ""))) for n in parts):
                 assert any(n.get("source") in crumbs for n in parts), frame["name"]
 
 

@@ -104,7 +104,7 @@ def test_html_invitation_says_who_and_refuses_a_duplicate(fixture):
     listing = client.get(sent["Location"])
     html = listing.content.decode()
     assert "Convite enviado para ana@example.test." in html
-    assert "Ana Souza (ana@example.test)" in html
+    assert ">Ana Souza</span>" in html and "ana@example.test" in html
     again = _post(client, fixture.a, "invitations", {**data, "name": ""})
     assert again.status_code == 400
     assert again.context["form"].errors["email"] == ["Já existe um convite pendente para este e-mail."]
@@ -150,7 +150,8 @@ def test_invitation_name_fills_the_new_account_and_stays_out_of_the_audit(fixtur
     members = _client(fixture.admin).get(
         reverse("web:access-list", kwargs={"organization_id": fixture.a.pk, "resource": "memberships"})
     )
-    assert "Bruno de Lima (bruno@example.test)" in members.content.decode()
+    html = members.content.decode()
+    assert ">Bruno de Lima</a>" in html and "bruno@example.test" in html
 
 
 def test_signup_keeps_the_name_the_person_typed(fixture):
@@ -181,7 +182,6 @@ def test_add_person_by_email_never_tells_whether_an_account_exists(fixture, subt
         inactive = create_identity(email="inactive@example.test", password=PASSWORD)
         inactive.is_active = False
         inactive.save(update_fields=["is_active"])
-    client = _client(fixture.admin)
     refusals = {}
     cases = {
         "no account": "nobody@example.test",
@@ -190,39 +190,26 @@ def test_add_person_by_email_never_tells_whether_an_account_exists(fixture, subt
         "not an e-mail": "not-an-address",
     }
     for case, email in cases.items():
-        with subtests.test(case):
-            response = _post(client, fixture.a, "memberships", {"user": email})
-            assert response.status_code == 400
-            refusals[case] = (response.context["form"].errors.as_data()["user"][0].message, response.status_code)
-            assert email not in response.context["form"].errors.as_text() or case == "not an e-mail"
+        with subtests.test(case), actor_tenant(fixture.admin, fixture.a):
+            with pytest.raises(ValidationError) as refused:
+                member_by_email(email, user=fixture.admin)
+            refusals[case] = refused.value.message_dict["user"][0]
+            assert email not in refusals[case]
     assert len(set(refusals.values())) == 1, refusals
-    assert "envie um convite" in next(iter(refusals.values()))[0]
-    with subtests.test("the page offers the invitation"):
-        page = client.get(
-            reverse("web:access-create", kwargs={"organization_id": fixture.a.pk, "resource": "memberships"})
-        )
-        assert (
-            reverse("web:access-create", kwargs={"organization_id": fixture.a.pk, "resource": "invitations"})
-            in page.content.decode()
-        )
-    with subtests.test("an active member is already here"):
-        response = _post(client, fixture.a, "memberships", {"user": fixture.bob.email})
-        assert response.status_code == 400
-        assert response.context["form"].errors["user"] == ["Esta pessoa já faz parte da organização."]
-    with subtests.test("a former member comes back by e-mail"):
+    assert "envie um convite" in next(iter(refusals.values()))
+    with subtests.test("the page is the invitation, which also brings a former member back (#1485)"):
+        kwargs = {"organization_id": fixture.a.pk, "resource": "memberships"}
+        page = _client(fixture.admin).get(reverse("web:access-create", kwargs=kwargs))
+        assert page.status_code == 302
+        assert page["Location"] == reverse("web:access-create", kwargs={**kwargs, "resource": "invitations"})
+    with subtests.test("a former member is found by e-mail"):
         with actor_tenant(fixture.admin, fixture.a):
             delete_membership(Membership.objects.get(pk=fixture.bob_membership.pk), user=fixture.admin)
-        response = _post(client, fixture.a, "memberships", {"user": fixture.bob.email.upper(), "is_active": "on"})
-        assert response.status_code == 302, response.content
-        listing = client.get(response["Location"]).content.decode()
-        with actor_tenant(fixture.admin, fixture.a):
-            rows = list(Membership.objects.with_deleted().filter(user=fixture.bob).values("is_active", "deleted_at"))
-        assert "agora faz parte da organização" in listing, (response["Location"], rows)
-        assert rows and rows[0]["is_active"] and rows[0]["deleted_at"] is None, rows
+            assert member_by_email(fixture.bob.email.upper(), user=fixture.admin) == fixture.bob
     with subtests.test("organization B's administrator cannot pull A's people either"):
         with actor_tenant(fixture.bob, fixture.b), pytest.raises(ValidationError) as refused:
             member_by_email(fixture.admin.email, user=fixture.bob)
-        assert refused.value.message_dict["user"][0] == refusals["no account"][0]
+        assert refused.value.message_dict["user"][0] == refusals["no account"]
     with subtests.test("default deny: a member without members.manage"):
         from django.core.exceptions import PermissionDenied
 
@@ -251,9 +238,9 @@ def test_lists_and_selectors_show_name_and_email(fixture):
         profile.save(update_fields=["display_name"])
     client = _client(fixture.admin)
     expected = "Bob Silva (bob@security.example.test)"
-    for resource in ("memberships", "group-members"):
+    for resource, shown in (("memberships", ">Bob Silva</a>"), ("group-members", expected)):
         page = client.get(reverse("web:access-list", kwargs={"organization_id": fixture.a.pk, "resource": resource}))
-        assert expected in page.content.decode(), resource
+        assert shown in page.content.decode() and "bob@security.example.test" in page.content.decode(), resource
     form = client.get(
         reverse("web:access-create", kwargs={"organization_id": fixture.a.pk, "resource": "group-members"})
     ).context["form"]

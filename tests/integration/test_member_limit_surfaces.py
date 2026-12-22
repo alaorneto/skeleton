@@ -273,7 +273,7 @@ def test_limits_service_and_api(orgs, settings):
     assert other.json()["results"][0]["used"] == 1  # B sees only its own usage.
 
 
-def test_pages_show_usage_and_disable_invite_when_full(orgs, settings):
+def test_pages_show_usage_and_explain_when_full(orgs, settings):
     owner, a = orgs["owner_a"], orgs["a"]
     client = support.login(owner, password=PASSWORD, csrf=False)
     invitations = reverse("web:access-list", args=[a.pk, "invitations"])
@@ -286,7 +286,10 @@ def test_pages_show_usage_and_disable_invite_when_full(orgs, settings):
     assert "2 de 3 membros" in page.content.decode()
     invite(owner, a, "last@limits.example.test")
     full = client.get(invitations)
-    assert full.context["meter"]["full"] and "disabled" in full.content.decode()
+    assert full.context["meter"]["full"]
+    # The invitation says the two ways out instead of a button that does nothing (#1485).
+    refused = client.get(reverse("web:access-create", args=[a.pk, "invitations"])).content.decode()
+    assert "em uso" in refused and 'name="email"' not in refused
     memberships = client.get(reverse("web:access-list", args=[a.pk, "memberships"]))
     assert memberships.context["meter"]["reserved"] == 1
     settings.SKELETON_ORGANIZATION_MEMBER_LIMIT = 1

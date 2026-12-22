@@ -17,6 +17,8 @@ from typing import Any
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Case, Count, IntegerField, Min, Q, Value, When
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from .models import AWAITING_NOBODY, AWAITING_ORGANIZATION, AWAITING_PLATFORM, SupportTicketIndex
@@ -24,6 +26,9 @@ from .models import AWAITING_NOBODY, AWAITING_ORGANIZATION, AWAITING_PLATFORM, S
 AWAITING = (AWAITING_PLATFORM, AWAITING_ORGANIZATION, AWAITING_NOBODY)
 REASON = "platform:support"
 ALERT_REASON = "support:platform_alert"
+# The most urgent first; a priority the channel app names otherwise counts as normal (#1491).
+PRIORITY_ORDER = {"urgent": 0, "high": 1, "low": 3}
+NORMAL_PRIORITY = 2
 _TEXT = {"code": 40, "title": 200, "status": 40, "priority": 40, "category": 80}
 
 
@@ -92,6 +97,7 @@ def publish(
                 app_label=app_label,
                 ticket_id=ticket_id,
                 last_activity_at=now,
+                awaiting_since=now,
                 **values,
             )
             try:
@@ -104,6 +110,8 @@ def publish(
                     raise PermissionDenied("The ticket belongs to another organization.") from None
                 before = row.awaiting
         if before is not None:
+            if before != values["awaiting"]:
+                row.awaiting_since = now
             for name, value in values.items():
                 if name != "opened_at":
                     setattr(row, name, value)
@@ -138,15 +146,58 @@ def require_platform_admin(user: Any) -> None:
         raise PermissionDenied("The support queue is global.")
 
 
-def queue(*, user: Any, app_label: str, awaiting: str | None = None, include_closed: bool = False) -> Any:
-    """The index rows of the channel app, most recent activity first (an ordered queryset)."""
+def queue(
+    *,
+    user: Any,
+    app_label: str,
+    awaiting: str | None = None,
+    include_closed: bool = False,
+    only_closed: bool = False,
+) -> Any:
+    """The index rows of the channel app, an ordered queryset.
+
+    Who waits decides the order (#1491): the tickets waiting for the platform come by priority and,
+    within it, the oldest wait first; the ones waiting for the organization, the oldest wait first;
+    the closed ones, the last closed first; without a filter, the most recent activity first.
+    """
     require_platform_admin(user)
-    rows = SupportTicketIndex.objects.filter(app_label=app_label)
+    rows = SupportTicketIndex.objects.filter(app_label=app_label).select_related("subject_organization")
     if awaiting is not None:
         rows = rows.filter(awaiting=awaiting)
+    if only_closed:
+        return rows.filter(closed_at__isnull=False).order_by("-closed_at", "sysid")
     if not include_closed:
         rows = rows.filter(closed_at__isnull=True)
-    return rows.select_related("subject_organization").order_by("-last_activity_at", "sysid")
+    if awaiting is None:
+        return rows.order_by("-last_activity_at", "sysid")
+    rows = rows.annotate(waiting_since=_waiting_since())
+    if awaiting == AWAITING_PLATFORM:
+        rows = rows.annotate(
+            priority_order=Case(
+                *(When(priority=code, then=Value(order)) for code, order in PRIORITY_ORDER.items()),
+                default=Value(NORMAL_PRIORITY),
+                output_field=IntegerField(),
+            )
+        )
+        return rows.order_by("priority_order", "waiting_since", "sysid")
+    return rows.order_by("waiting_since", "sysid")
+
+
+def _waiting_since() -> Coalesce:
+    return Coalesce("awaiting_since", "last_activity_at")
+
+
+def queue_totals(*, user: Any, app_label: str) -> dict[str, Any]:
+    """How many open tickets wait for each side, how many are urgent and since when (one query)."""
+    require_platform_admin(user)
+    platform = Q(awaiting=AWAITING_PLATFORM)
+    return SupportTicketIndex.objects.filter(app_label=app_label, closed_at__isnull=True).aggregate(
+        waiting_platform=Count("pk", filter=platform),
+        waiting_organization=Count("pk", filter=Q(awaiting=AWAITING_ORGANIZATION)),
+        urgent=Count("pk", filter=platform & Q(priority="urgent")),
+        oldest_since=Min(_waiting_since(), filter=platform),
+        oldest_urgent_since=Min(_waiting_since(), filter=platform & Q(priority="urgent")),
+    )
 
 
 def indexed(*, app_label: str, organization_id: Any, ticket_id: Any) -> SupportTicketIndex | None:

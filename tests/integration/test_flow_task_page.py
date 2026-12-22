@@ -158,6 +158,10 @@ def test_the_withdrawal_is_confirmed_before_it_runs_and_keeps_its_reason(world):
 def test_reassignment_has_its_own_form_and_shows_its_errors_there(world):
     admin = login(world.admin)
     html = admin.get(page_url(world)).content.decode()
+    # It opens from "Mais ações": in the side panel, or on the page itself without JavaScript (#1484).
+    assert 'href="?reassign=1" data-side-panel' in html and 'id="flow-reassign"' not in html
+    html = admin.get(page_url(world) + "?reassign=1").content.decode()
+    assert "data-side-panel-content" in html
     card = html.split('id="flow-reassign"', 1)[1]
     assert 'name="reassign-to_user"' in card and "data-combobox" in card and "<textarea" in card
     assert "Pessoa (UUID)" not in html

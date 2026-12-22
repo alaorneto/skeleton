@@ -1,6 +1,8 @@
 {
   "categories": [
-    {"id": "primeiros-passos", "label": "Primeiros passos", "order": 10}
+    {"id": "primeiros-passos", "label": "Primeiros passos", "order": 10},
+    {"id": "conta-e-entrada", "label": "Conta e entrada", "order": 20},
+    {"id": "pessoas-e-acesso", "label": "Pessoas e acesso", "order": 30}
   ],
   "articles": [
     {
@@ -46,6 +48,83 @@
       "audience": "member",
       "routes": [],
       "order": 30
+    },
+    {
+      "slug": "aceitar-convite",
+      "title": "Aceitar um convite",
+      "category": "conta-e-entrada",
+      "file": "aceitar-convite.md",
+      "summary": "O link está no e-mail que você recebeu.",
+      "keywords": ["convite", "entrar", "organização"],
+      "audience": "member",
+      "routes": ["web:home"],
+      "order": 10
+    },
+    {
+      "slug": "pedir-para-entrar",
+      "title": "Pedir para entrar em uma organização",
+      "category": "conta-e-entrada",
+      "file": "pedir-para-entrar.md",
+      "summary": "Quem administra a organização decide o pedido.",
+      "keywords": ["pedido", "ingresso", "organização"],
+      "audience": "member",
+      "routes": ["web:join", "web:join-organization"],
+      "order": 20
+    },
+    {
+      "slug": "trocar-a-senha",
+      "title": "Trocar a senha",
+      "category": "conta-e-entrada",
+      "file": "trocar-a-senha.md",
+      "summary": "Em Minha conta, ou por e-mail quando você esqueceu.",
+      "keywords": ["senha", "esqueci", "conta"],
+      "audience": "member",
+      "routes": [],
+      "order": 30
+    },
+    {
+      "slug": "convidar-uma-pessoa",
+      "title": "Como convidar uma pessoa",
+      "category": "pessoas-e-acesso",
+      "file": "convidar-uma-pessoa.md",
+      "summary": "Envie o convite por e-mail e acompanhe quem já entrou.",
+      "keywords": ["convite", "membro", "pessoas"],
+      "audience": "organization_admin",
+      "routes": ["web:access-list", "web:access-create"],
+      "order": 10
+    },
+    {
+      "slug": "retirar-um-convite",
+      "title": "Retirar um convite",
+      "category": "pessoas-e-acesso",
+      "file": "retirar-um-convite.md",
+      "summary": "Quando o e-mail está errado ou a pessoa não vai mais entrar.",
+      "keywords": ["convite", "revogar", "cancelar"],
+      "audience": "organization_admin",
+      "routes": ["web:access-list"],
+      "order": 20
+    },
+    {
+      "slug": "papeis-e-grupos",
+      "title": "Papéis e grupos",
+      "category": "pessoas-e-acesso",
+      "file": "papeis-e-grupos.md",
+      "summary": "O que cada papel permite e quando usar um grupo.",
+      "keywords": ["papel", "grupo", "permissão"],
+      "audience": "organization_admin",
+      "routes": ["web:access-list", "web:access-create"],
+      "order": 30
+    },
+    {
+      "slug": "exigir-dois-fatores",
+      "title": "Exigir dois fatores",
+      "category": "pessoas-e-acesso",
+      "file": "exigir-dois-fatores.md",
+      "summary": "Para quem administra ou para todas as pessoas.",
+      "keywords": ["segurança", "autenticador", "dois fatores"],
+      "audience": "organization_admin",
+      "routes": ["web:organization-security"],
+      "order": 40
     }
   ]
 }

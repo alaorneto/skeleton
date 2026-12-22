@@ -1,28 +1,30 @@
 {% extends "skeleton/web/base.html" %}
 {% load i18n skeleton_format %}{% comment %}
 Você (#1029, #1323): a participação da própria pessoa nesta organização, as páginas dela que valem
-em todas as organizações (links para fora da área, nunca abas) e, por último e à parte, a saída,
-que leva à confirmação em web:leave-organization.
+em todas as organizações (links para fora da área, nunca abas) e a saída, que leva à confirmação em
+web:leave-organization. Quem não administra vê também o que os papéis dela permitem (#1485).
 {% endcomment %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <div class="min-w-0">
     {% include "skeleton/web/components/settings-eyebrow.html" %}
     <h1>{{ title }}</h1>
-    <p class="page-description">{% translate "Sua participação nesta organização. Papéis e grupos são definidos por quem a administra." %}</p>
+    <p class="page-description">{% translate "Sua participação nesta organização. Quem a administra define seus papéis e grupos." %}</p>
   </div>
 </div>
 <div class="space-y-8">
 <section class="card" aria-labelledby="membership-summary">
   <div class="card-heading"><h2 id="membership-summary">{% translate "Participação" %}</h2>{{ "active"|status_badge:_("Vínculo ativo") }}</div>
-  <dl class="meta-list"><div><dt>{% translate "Organização" %}</dt><dd>{{ current_organization.organization_name|default:"—" }}</dd></div><div><dt>{% translate "Membro desde" %}</dt><dd>{{ membership.created_at|moment:"date" }}</dd></div><div><dt>{% translate "Papéis" %}</dt><dd>{% if roles %}{{ roles|join:", " }}{% else %}{% translate "Nenhum papel" %}{% endif %}</dd></div></dl>
+  <dl class="meta-list"><div><dt>{% translate "Organização" %}</dt><dd>{{ current_organization.organization_name|default:"—" }}</dd></div><div><dt>{% translate "Membro desde" %}</dt><dd>{{ membership.created_at|moment:"date" }}</dd></div><div><dt>{% translate "Papéis" %}</dt><dd>{% if roles %}{{ roles|join:", " }}{% else %}{% translate "Nenhum papel" %}{% endif %}</dd></div><div><dt>{% translate "Grupos" %}</dt><dd>{% if groups %}{{ groups|join:", " }}{% else %}{% translate "Nenhum grupo" %}{% endif %}</dd></div></dl>
 </section>
-{% if settings_current.links %}<section aria-labelledby="membership-everywhere">
-  <h2 id="membership-everywhere" class="section-heading">{% translate "Em todas as organizações" %}</h2>
-  <ul class="cards grid gap-3 sm:grid-cols-2">
-    {% for link in settings_current.links %}<li><a class="link-card" href="{{ link.url }}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name=link.icon|concept_icon %}</span><span class="min-w-0"><span class="link-card-title">{{ link.label }}</span>{% if link.description %}<span class="link-card-text">{{ link.description }}</span>{% endif %}</span></a></li>{% endfor %}
+{% if shows_access %}<section aria-labelledby="membership-access"><h2 id="membership-access" class="section-heading">{% translate "O que você pode fazer" %}</h2>
+{% include "skeleton/web/people/access-table.html" with empty_message=_("Você ainda não tem acesso a nenhum aplicativo.") empty_hint=_("Peça a quem administra a organização um papel ou um grupo.") %}</section>{% endif %}
+<section class="card" aria-labelledby="membership-more">
+  <h2 id="membership-more" class="card-heading">{% translate "Você também pode" %}</h2>
+  <ul class="pending-list">
+    {% for link in settings_current.links %}<li class="pending-item"><span class="pending-icon" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name=link.icon|concept_icon class="size-5" only %}</span><span class="pending-text"><span class="pending-title">{{ link.label }}</span><span class="pending-detail">{% translate "Vale em todas as organizações" %}</span></span><a class="btn btn-soft btn-sm" href="{{ link.url }}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Abrir" %}<span class="sr-only"> {{ link.label }}</span></a></li>
+    {% endfor %}<li class="pending-item"><span class="pending-icon" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="logout" class="size-5" only %}</span><span class="pending-text"><span class="pending-title">{% translate "Sair da organização" %}</span><span class="pending-detail">{% translate "Você confirma na próxima tela" %}</span></span><a class="btn btn-soft btn-sm" href="{% url 'web:leave-organization' organization_id %}">{% include "skeleton/web/components/icon.html" with name="logout" class="size-4" only %}{% translate "Sair" %}<span class="sr-only"> {% translate "da organização" %}</span></a></li>
   </ul>
-</section>{% endif %}
-{% url 'web:leave-organization' organization_id as leave_url %}{% include "skeleton/web/components/danger-zone.html" with heading_id="membership-leave" title=_("Sair da organização") text=_("Ao sair, você perde na hora o acesso a esta organização. Quem a administra sozinho precisa antes designar outra pessoa.") url=leave_url label=_("Sair da organização") %}
+</section>
 </div>
 {% endblock %}

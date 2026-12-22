@@ -11,7 +11,9 @@
 <main id="conteudo" class="mx-auto w-full max-w-2xl px-4 py-12 sm:px-6">
 <div class="card">
 <h1>{% translate "Reiniciando o serviço" %}</h1>
-<p class="page-description">{% translate "A configuração foi concluída. O serviço está reiniciando; esta página se atualiza sozinha. Se nada mudar em um minuto, reinicie o serviço:" %}</p>
+<p class="page-description">{% translate "A configuração foi concluída. O serviço está reiniciando e esta página se atualiza sozinha." %}</p>
+<p class="mt-6"><a class="btn btn-primary" href="">{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Atualizar agora" %}</a></p>
+<h2 class="mt-8 text-base/6">{% translate "Se nada mudar em um minuto" %}</h2>
 {% include "skeleton/setup/restart_commands.html" %}
 </div>
 </main>

@@ -35,7 +35,7 @@ Artigos que declaram a rota (`url_name`, por exemplo `minha_app:list`).
 
 ### Encaixes
 
-- `skeleton_helpcenter.help_actions` (`action`, sujeito `organization_id`): botões no cabeçalho da central.
+- `skeleton_helpcenter.help_actions` (`action`, sujeito `organization_id`): botões no fim da página inicial e ao lado dos resultados da busca.
 - `skeleton_helpcenter.article_panels` (`panel`, sujeito `organization_id`): quadros abaixo de cada artigo.
 
 ## DTOs

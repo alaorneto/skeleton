@@ -191,6 +191,14 @@ def _upsert_recent(
         ).update(accessed_at=now, cleared_at=None, updated_at=now)
 
 
+def recent_queryset(user: Any) -> Any:
+    """The non-cleared rows of ``user`` in this organization, to count with others (the home, #1484)."""
+    from .models import RecentAccess
+
+    context = _require_member_context(user)
+    return RecentAccess.objects.using(context.using).filter(user_id=user.pk, cleared_at__isnull=True)
+
+
 def recent_rows(user: Any, *, limit: int = STORED_LIMIT) -> list[tuple[str, UUID, datetime]]:
     """Return up to ``limit`` non-cleared ``(concept, ref, accessed_at)`` rows of ``user`` in this organization."""
     from .models import RecentAccess

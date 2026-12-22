@@ -1,0 +1,4 @@
+{% comment %}Os quadros de uma região do Início (#1483): `boxes=[{name, label, html, bare}]` (`bare`: sem o cartão, para um quadro com tabela) e `region`. O HTML vem do template da app, renderizado com autoescape por skeleton.web.widgets.{% endcomment %}{% for box in boxes %}<section{% if not box.bare %} class="card"{% endif %} aria-labelledby="home-{{ region }}-{{ forloop.counter }}">
+  <h2 id="home-{{ region }}-{{ forloop.counter }}" class="section-heading">{{ box.label }}</h2>
+  {{ box.html }}
+</section>{% endfor %}

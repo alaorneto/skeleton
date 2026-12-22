@@ -16,6 +16,7 @@ from django.views.decorators.http import require_http_methods
 
 from skeleton.common.client_ip import client_ip
 from skeleton.common.exceptions import QuotaLimitExceeded
+from skeleton.tenancy.external import forget_invitation as forget_external_invitation
 from skeleton.tenancy.invitations import InvalidInvitation, accept_invitation, validate_invitation
 
 
@@ -25,6 +26,7 @@ def invitation_view(request, organization_id, token):
         proof = validate_invitation(organization_id, token)
     except (InvalidInvitation, ValidationError):
         return render(request, "account/invitation_invalid.html", status=400)
+    forget_external_invitation(request)  # One invitation at a time: the last link opened (#1490).
     request.session["skeleton_invitation"] = {
         "organization": str(organization_id),
         "invitation": str(proof.sysid),
@@ -48,6 +50,7 @@ def invitation_view(request, organization_id, token):
                 {
                     "invitation_email": proof.email,
                     "organization_name": proof.organization_name,
+                    "own_account": True,
                     "error": " ".join(full.messages),
                 },
                 status=409,
@@ -59,19 +62,51 @@ def invitation_view(request, organization_id, token):
     return render(
         request,
         "account/invitation.html",
-        {"invitation_email": proof.email, "organization_name": proof.organization_name},
+        {
+            "invitation_email": proof.email,
+            "organization_name": proof.organization_name,
+            "own_account": _owns(request.user, proof.email),
+        },
     )
 
 
+def _owns(user, email):
+    """Whether the signed-in account is the invited one; the page tells which account to use when it is not."""
+    from skeleton.accounts.emails import normalize_email
+
+    return bool(user.is_authenticated and email and normalize_email(user.email or "") == email)
+
+
+def _portal_refusal(request, status=400):
+    """The one answer of a portal invitation that cannot be used, whatever the reason."""
+    return render(request, "account/invitation_invalid.html", {"portal": True}, status=status)
+
+
+def _portal_accepted(request, proof):
+    return render(
+        request,
+        "account/external_invitation_accepted.html",
+        {"organization_id": proof.organization_id, "organization_name": proof.organization_name},
+    )
+
+
+@never_cache
 @require_http_methods(["GET", "POST"])
 def external_invitation_view(request, organization_id, token):
-    """Accept an invitation to an organization's portal (#532): sign in (or sign up) with the invited email."""
+    """Accept an invitation to an organization's portal (#532): sign in (or sign up) with the invited email.
+
+    Opened by an anonymous person, an email invitation is also the permission to create the
+    account of that address and only of it (#1490): the session keeps a reference to it, never
+    the token, and the page is the same whether the address already has an account or not.
+    """
     from skeleton.tenancy import external
 
     try:
         proof = external.validate(organization_id, token)
     except ValidationError:
-        return render(request, "account/invitation_invalid.html", status=400)
+        return _portal_refusal(request)
+    if not request.user.is_authenticated:
+        external.remember_invitation(request, proof)
     if proof.phone:
         return _external_phone_invitation(request, organization_id, token, proof)
     if request.method == "POST":
@@ -80,12 +115,27 @@ def external_invitation_view(request, organization_id, token):
         try:
             external.accept(user=request.user, organization_id=organization_id, token=token, ip=client_ip(request))
         except external.TooManyAttempts:
-            return render(request, "account/invitation_invalid.html", status=429)
+            return _portal_refusal(request, status=429)
         except ValidationError:
             # Another email, an unverified one, a plan limit: the same neutral answer.
-            return render(request, "account/invitation_invalid.html", status=400)
-        return render(request, "account/external_invitation_accepted.html", {"organization_id": organization_id})
-    return render(request, "account/external_invitation.html", {"invitation_email": proof.email})
+            return _portal_refusal(request)
+        external.forget_invitation(request)
+        return _portal_accepted(request, proof)
+    return render(
+        request,
+        "account/external_invitation.html",
+        {
+            "invitation_email": proof.email,
+            "organization_name": proof.organization_name,
+            "own_account": _owns(request.user, proof.email),
+        },
+    )
+
+
+def _signup_open(request):
+    from allauth.account.adapter import get_adapter
+
+    return get_adapter(request).is_open_for_signup(request)
 
 
 def _external_phone_invitation(request, organization_id, token, proof):
@@ -93,38 +143,56 @@ def _external_phone_invitation(request, organization_id, token, proof):
 
     The page shows only the last digits of the number. ``send`` asks for a new code (sent by the
     app's channel); ``confirm`` accepts with the code typed. The code travels only in the body of
-    the POST. Every refusal, a wrong code included, is the same neutral page.
+    the POST and is never written back. A refused code asks again with one message for every reason
+    (#1490); the limits of attempts and of codes stay in the service, and an invitation that is no
+    longer live keeps the neutral page.
     """
     from skeleton.accounts.forms import PhoneCodeForm
     from skeleton.tenancy import external
 
-    page = {"phone_hint": external.masked_phone(proof.phone), "code_form": PhoneCodeForm()}
-    if request.method == "POST":
-        if not request.user.is_authenticated:
-            return redirect(reverse_login(request.path))
-        action = request.POST.get("action")
-        try:
-            if action == "send":
-                external.send_phone_code(
-                    user=request.user, organization_id=organization_id, token=token, ip=client_ip(request)
-                )
-                return render(request, "account/external_invitation_phone.html", {**page, "code_sent": True})
-            if action != "confirm":
-                return render(request, "account/invitation_invalid.html", status=400)
-            external.accept_phone(
-                user=request.user,
-                organization_id=organization_id,
-                token=token,
-                code=request.POST.get("code", ""),
-                ip=client_ip(request),
+    def page(*, code_sent, refused=False):
+        context = {
+            "phone_ending": external.masked_phone(proof.phone)[-4:],
+            "organization_name": proof.organization_name,
+            "code_form": PhoneCodeForm(),
+            "code_sent": code_sent,
+            "code_refused": refused,
+            "signup_open": not request.user.is_authenticated and _signup_open(request),
+        }
+        return render(request, "account/external_invitation_phone.html", context)
+
+    if request.method != "POST":
+        return page(
+            code_sent=request.user.is_authenticated and external.phone_code_sent(user=request.user, proof=proof)
+        )
+    if not request.user.is_authenticated:
+        return redirect(reverse_login(request.path))
+    action = request.POST.get("action")
+    try:
+        if action == "send":
+            external.send_phone_code(
+                user=request.user, organization_id=organization_id, token=token, ip=client_ip(request)
             )
-        except external.TooManyAttempts:
-            return render(request, "account/invitation_invalid.html", status=429)
-        except ValidationError:
-            # A wrong, expired or spent code, another account's code, a plan limit: the same answer.
-            return render(request, "account/invitation_invalid.html", status=400)
-        return render(request, "account/external_invitation_accepted.html", {"organization_id": organization_id})
-    return render(request, "account/external_invitation_phone.html", page)
+            return page(code_sent=True)
+        if action != "confirm":
+            return _portal_refusal(request)
+        external.accept_phone(
+            user=request.user,
+            organization_id=organization_id,
+            token=token,
+            code=request.POST.get("code", ""),
+            ip=client_ip(request),
+        )
+    except external.TooManyAttempts:
+        return _portal_refusal(request, status=429)
+    except external.WrongPhoneCode:
+        # 200 on purpose: the middleware rolls back every answer from 400 up, and with it the attempt
+        # that accept_phone counted. A 4xx here would leave the limit of tries per code without effect.
+        return page(code_sent=True, refused=True)
+    except ValidationError:
+        # An invitation that ended meanwhile, a plan limit, the portal turned off: the same answer.
+        return _portal_refusal(request)
+    return _portal_accepted(request, proof)
 
 
 @never_cache
@@ -136,12 +204,12 @@ def external_signup_view(request, organization_id, app_label):
     goes to the app's recognizer and nowhere else; every refusal (not recognized, already admitted,
     a plan limit) is the same neutral page, and too many attempts the same page with 429.
     """
-    from skeleton.tenancy import external_signup
+    from skeleton.tenancy import external, external_signup
 
     spec = external_signup.open_signup(organization_id, app_label)
-    page = {"organization_id": organization_id}
+    page = {"organization_id": organization_id, "organization_name": external.public_name(organization_id)}
     if not request.user.is_authenticated:
-        return render(request, "account/external_signup.html", page)
+        return render(request, "account/external_signup.html", {**page, "signup_open": _signup_open(request)})
     if external_signup.verified_email(request.user) is None:
         return render(request, "account/external_signup.html", {**page, "unverified": True})
     form = spec.form(request.POST if request.method == "POST" else None)
@@ -157,9 +225,9 @@ def external_signup_view(request, organization_id, app_label):
                 ip=client_ip(request),
             )
         except external_signup.TooManyAttempts:
-            return render(request, "account/external_signup_refused.html", status=429)
+            return render(request, "account/external_signup_refused.html", page, status=429)
         except ValidationError:
-            return render(request, "account/external_signup_refused.html", status=400)
+            return render(request, "account/external_signup_refused.html", page, status=400)
         return render(request, "account/external_signup_done.html", page)
     return render(request, "account/external_signup.html", {**page, "form": form})
 
@@ -230,6 +298,22 @@ def confirmation_page(request, *, title, subject, message, submit_label, cancel_
             "hidden": sorted((hidden or {}).items()),
         },
     )
+
+
+@login_not_required
+@never_cache
+def verification_sent(request):
+    """allauth's "verify your email" page with the address the person has just typed (#1490).
+
+    It comes from the login this session left pending, so nobody else sees it, and it is the same
+    whether the address was new or already had an account (allauth keeps the typed one).
+    """
+    from allauth.account.internal.stagekit import unstash_login
+    from allauth.account.views import EmailVerificationSentView
+
+    login = unstash_login(request, peek=True)
+    address = (login.email or getattr(login.user, "email", "")) if login is not None else ""
+    return EmailVerificationSentView.as_view(extra_context={"sent_to": address})(request)
 
 
 # ------------------------------------------------------------------------------ email addresses

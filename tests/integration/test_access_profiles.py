@@ -202,7 +202,7 @@ def test_the_administrators_group_with_the_same_name_is_never_taken(org):
 
 
 def test_managed_records_refuse_every_change_but_membership(org, subtests):
-    from skeleton.access import services
+    from skeleton.access import assignments, services
     from skeleton.access.models import Action
     from skeleton.system.models import TableDefinition
     from skeleton.tenancy.models import Membership
@@ -256,6 +256,27 @@ def test_managed_records_refuse_every_change_but_membership(org, subtests):
         assert response.status_code == 409 and response.json()["code"] == "managed_by_app"
         with acting(admin, organization):
             assert snapshot()[:2] == before[:2]
+    with subtests.test("the pages of the role and of the group save nothing (#1485)"):
+        with acting(admin, organization):  # The current versions: what refuses is the app's ownership.
+            versions = (
+                assignments.role_version(role, assignments.role_tables(role)),
+                assignments.group_version(group),
+            )
+        for resource, record, extra in (
+            ("roles", role, {"permissions": [f"{table.pk}:delete"], "version": versions[0]}),
+            ("groups", group, {"roles": [str(other.pk)], "version": versions[1]}),
+        ):
+            url = reverse(
+                "web:access-edit",
+                kwargs={"organization_id": organization.pk, "resource": resource, "sysid": record.pk},
+            )
+            page = client.get(url)
+            assert page.status_code == 200 and 'name="name"' not in page.content.decode(), resource
+            token = client.cookies["csrftoken"].value
+            data = {"name": "X", "description": "", "csrfmiddlewaretoken": token, **extra}
+            assert client.post(url, data).status_code == 409, resource
+            with acting(admin, organization):
+                assert snapshot()[:2] == before[:2], resource
 
 
 def test_reconciliation_isolates_organizations_and_the_command_is_idempotent(org, capsys):
@@ -300,7 +321,8 @@ def test_profile_group_service_and_the_pages_that_show_profiles(org):
     client = login(admin, password=FIXTURE_PASSWORD)
     for resource in ("roles", "groups", "table-permissions", "group-roles"):
         page = client.get(reverse("web:access-list", kwargs={"organization_id": organization.pk, "resource": resource}))
-        assert page.status_code == 200 and "Oferecido por Anotações" in page.content.decode(), resource
+        origin = "Aplicativo Anotações" if resource in ("roles", "groups") else "Oferecido por Anotações"
+        assert page.status_code == 200 and origin in page.content.decode(), resource
     from skeleton.tenancy.context import system_context
 
     with system_context(reason="test:profiles-platform"):

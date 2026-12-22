@@ -5,7 +5,7 @@
 <div class="page-header"><div class="min-w-0">
 <nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'web:join' %}">{% translate "Entrar numa organização" %}</a></li><li><span aria-current="page">{{ target.name }}</span></li></ol></nav>
 <h1>{% blocktranslate with name=target.name %}Pedir para entrar em {{ name }}{% endblocktranslate %}</h1>
-<p class="page-description">{% translate "Quem administra a organização vê seu nome, seu e-mail e a mensagem. Enquanto o pedido estiver aberto, enviar de novo não cria outro. O pedido expira em 30 dias." %}</p></div></div>
+<p class="page-description">{% translate "Quem administra a organização decide. A resposta chega por e-mail; se for sim, você já pode entrar. O pedido vale por 30 dias." %}</p></div></div>
 <form method="post" class="card">
 {% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}

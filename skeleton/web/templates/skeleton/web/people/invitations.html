@@ -1,0 +1,19 @@
+{% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header mb-4! sm:mb-5!">
+  <div class="min-w-0">{% include "skeleton/web/components/settings-eyebrow.html" %}<h1>{{ title }}</h1><p class="page-description">{% translate "Convites enviados e ainda não aceitos. Cada um vale por 7 dias." %}</p></div>
+  <nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'web:access-create' organization_id 'invitations' %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Convidar pessoa" %}</a></nav>
+</div>
+{% include "skeleton/web/components/settings-tabs.html" %}
+{% include "skeleton/web/components/limit_meter.html" %}
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Pessoa" %}</th><th scope="col">{% translate "Papel" %}</th><th scope="col">{% translate "Grupos" %}</th><th scope="col">{% translate "Enviado em" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+{% for row in rows %}<tr>
+  <td data-label="{% translate "Pessoa" %}"><span class="cell-primary">{{ row.record.name|default:row.record.email }}</span>{% if row.record.name %}<span class="cell-secondary">{{ row.record.email }}</span>{% endif %}</td>
+  <td data-label="{% translate "Papel" %}">{{ row.record.role.name }}</td>
+  <td data-label="{% translate "Grupos" %}">{{ row.groups|default:_("Nenhum") }}</td>
+  <td data-label="{% translate "Enviado em" %}" class="col-date">{{ row.sent_at|moment:"date" }}</td>
+  <td data-label="{% translate "Situação" %}">{{ row.state|status_badge:row.state_text }}</td>
+  <td data-label="" class="col-actions"><div class="row-actions">{% if row.renewable %}<form method="post" action="{% url 'web:invitation-resend' organization_id row.record.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ row.record.revision }}"><button type="submit" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="refresh" %}{% translate "Reenviar" %}<span class="sr-only"> {{ row.record.email }}</span></button></form>{% endif %}<details class="more-menu"><summary class="btn btn-secondary btn-sm btn-icon" aria-label="{% blocktranslate with email=row.record.email %}Mais ações para {{ email }}{% endblocktranslate %}" data-tooltip="{% translate "Mais ações" %}">{% include "skeleton/web/components/icon.html" with name="ellipsis" class="size-4" %}</summary><div class="more-menu-panel">{% if row.renewable %}<a class="nav-link" href="{{ row.again_url }}">{% include "skeleton/web/components/icon.html" with name="roles"|concept_icon class="size-4" only %}{% translate "Convidar com outro papel" %}</a><div class="dropdown-separator" role="separator"></div>{% endif %}<a class="nav-link menu-item-danger" href="{% url 'web:access-delete' organization_id 'invitations' row.record.pk %}">{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Revogar convite" %}</a></div></details></div></td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhum convite aberto.") hint=_("Quem aceita o convite passa para a lista de membros.") icon="email"|concept_icon %}{% endfor %}</tbody></table></div>
+{% include 'skeleton/web/pagination.html' %}
+{% endblock %}

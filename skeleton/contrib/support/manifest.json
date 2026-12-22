@@ -6,7 +6,7 @@
   "package_name": "support",
   "app_config": "skeleton.contrib.support.apps.SupportConfig",
   "name": "Chamados",
-  "description": "Chamados das organizações para a plataforma, com código, conversa e ciclo de vida pelo motor de fluxos; base para filas de atendimento de outras apps",
+  "description": "Peça ajuda a quem cuida do sistema e acompanhe a resposta. Outros aplicativos usam o mesmo lugar para atender a equipe",
   "version": "0.41.0",
   "publisher": "skeleton-core",
   "compatibility": {"skeleton": ">=0.41.0,<0.42.0", "python": ">=3.12,<3.15", "django": ">=6.1,<6.2"},
@@ -16,7 +16,7 @@
     "default_enabled": false,
     "configuration_fields": [],
     "navigation": [
-      {"label": "Chamados", "url_name": "skeleton_support:home", "table_key": "skeleton_support.ticket", "action": "read", "icon": "support"}
+      {"label": "Chamados", "url_name": "skeleton_support:home", "table_key": "skeleton_support.ticket", "action": "read", "icon": "support", "subject": "Trabalho"}
     ],
     "urls": "skeleton.contrib.support.urls",
     "documentation_root": "docs",
@@ -26,19 +26,19 @@
       {
         "id": "skeleton_support.requesters",
         "label": "Solicitantes de atendimento",
-        "description": "Abrem chamados nas filas de atendimento das apps da organização e acompanham os seus",
+        "description": "Pedem ajuda às equipes de atendimento da organização e acompanham os próprios chamados",
         "table_permissions": [{"table_key": "skeleton_support.ticket", "actions": ["read", "create"]}]
       },
       {
         "id": "skeleton_support.agents",
         "label": "Atendentes",
-        "description": "Leem e respondem os chamados das filas de atendimento das apps da organização",
+        "description": "Leem e respondem os chamados que a equipe da organização abre",
         "table_permissions": [{"table_key": "skeleton_support.ticket", "actions": ["read", "update"]}]
       },
       {
         "id": "skeleton_support.platform_requesters",
         "label": "Solicitantes à plataforma",
-        "description": "Abrem chamados para a plataforma e acompanham só os que abriram; a administração da organização vê todos",
+        "description": "Pedem ajuda a quem cuida do sistema e acompanham só os chamados que abriram. A administração da organização vê todos",
         "table_permissions": [{"table_key": "skeleton_support.ticket", "actions": ["read"]}]
       }
     ],

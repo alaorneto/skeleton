@@ -106,9 +106,7 @@ def test_the_calendar_has_only_its_settings_screen_and_b_is_isolated(agenda, log
         assert alice.get(f"/o/{agenda.a.pk}/apps/skeleton_calendar/{old}").status_code == 404
     assert alice.get("/me/apps/skeleton_calendar/").status_code == 404
     assert alice.get("/me/apps/skeleton_calendar/feed-token/").status_code == 404
-    page = login(agenda.admin).get(settings_a)
-    assert page.status_code == 200
-    assert reverse("skeleton_calendar:member-access", kwargs={"organization_id": agenda.a.pk}) in page.content.decode()
+    assert login(agenda.admin).get(settings_a).status_code == 200
     with actor_tenant(agenda.alice, agenda.a):
         personal = services.ensure_personal_calendar(agenda.alice)
     bob = login(agenda.bob)
@@ -128,6 +126,18 @@ def test_member_access_is_an_admin_action(agenda, login):
     assert response["Location"] == reverse("skeleton_calendar:settings", kwargs={"organization_id": agenda.a.pk})
     with actor_tenant(agenda.admin, agenda.a):
         assert services.grant_member_access(actor=agenda.admin) == ()  # Already granted: no change.
+
+
+def test_the_settings_screen_says_whether_the_team_has_access(agenda, login):
+    """The state decides the button (#1486): B was never opened to its members."""
+    bob = login(agenda.bob)
+    page = reverse("skeleton_calendar:settings", kwargs={"organization_id": agenda.b.pk})
+    grant = reverse("skeleton_calendar:member-access", kwargs={"organization_id": agenda.b.pk})
+    before = bob.get(page).content.decode()
+    assert grant in before and "Só quem administra" in before and "Todos os membros" not in before
+    assert bob.post(grant, {"csrfmiddlewaretoken": bob.cookies["csrftoken"].value}).status_code == 302
+    after = bob.get(page).content.decode()
+    assert grant not in after and "Todos os membros" in after
 
 
 def test_capability_holder_without_mfa_is_sent_to_mfa_setup(agenda, login, settings):

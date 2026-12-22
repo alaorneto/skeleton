@@ -1,13 +1,13 @@
 {% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Chamados" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header">
-  <div class="min-w-0"><p class="page-eyebrow">{% translate "Suporte" %}</p><h1>{% translate "Chamados" %}</h1><p class="page-description">{% translate "Pedidos de ajuda à plataforma e às filas de atendimento da organização, com a conversa e o andamento de cada um." %}</p></div>
+  <div class="min-w-0"><h1>{% translate "Chamados" %}</h1><p class="page-description">{% translate "Seus pedidos de ajuda e o que já foi respondido." %}</p></div>
   {% if can_open %}<div class="toolbar"><a class="btn btn-primary" href="{% url 'skeleton_support:new' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Abrir chamado" %}</a></div>{% endif %}
 </div>
 {% include "skeleton/web/components/link-tabs.html" with tabs=tabs label=_("Filtrar chamados") %}
-<p class="mb-4 text-sm"><a href="{{ mine_url }}">{% if mine %}{% translate "Mostrar todos os chamados que posso ver" %}{% else %}{% translate "Mostrar só os abertos por mim" %}{% endif %}</a></p>
+{% include "skeleton/web/components/filter-chips.html" with chips=chips label=_("De quem são") %}
 {# Board 72: the ticket (subject and code), when it was opened, the last activity and the situation; the whole row opens it. #}<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Chamado" %}</th><th scope="col">{% translate "Aberto em" %}</th><th scope="col">{% translate "Última atividade" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead><tbody>
-{% for ticket in tickets %}<tr><td data-label="{% translate "Chamado" %}"><a class="cell-primary" href="{% url 'skeleton_support:ticket' organization_id ticket.sysid %}">{{ ticket.subject }}</a><span class="cell-secondary"><code>{{ ticket.code }}</code></span></td><td data-label="{% translate "Aberto em" %}">{{ ticket.opened_at|date:"SHORT_DATETIME_FORMAT" }}</td><td data-label="{% translate "Última atividade" %}">{{ ticket.last_activity_at|date:"SHORT_DATETIME_FORMAT" }}</td><td data-label="{% translate "Situação" %}">{{ ticket.status|status_badge:"skeleton_support.ticket" }}</td></tr>
+{% for item in tickets %}{% with ticket=item.ticket %}<tr><td data-label="{% translate "Chamado" %}"><a class="cell-primary" href="{% url 'skeleton_support:ticket' organization_id ticket.sysid %}">{{ ticket.subject }}</a><span class="cell-secondary">{{ ticket.code }}</span></td><td data-label="{% translate "Aberto em" %}">{{ ticket.opened_at|moment:"date" }}</td><td data-label="{% translate "Última atividade" %}">{{ ticket.last_activity_at|moment }}</td><td data-label="{% translate "Situação" %}">{{ item.status|status_badge:"skeleton_support.ticket" }}</td></tr>{% endwith %}
 {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum chamado.") hint=_("Os chamados que você abrir ou atender aparecem aqui.") icon="support"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% include "skeleton/web/components/cursor-pagination.html" %}

@@ -167,6 +167,8 @@ def _runtime_fields(m, bundled):
             "secret_fields",
             "inbound_webhooks",
             "public_links",
+            # The steps to connect the app to its provider, shown on the app's page (#1486).
+            "connection_steps",
         )
         if not _core_floor_at_least(m["compatibility"]["skeleton"], MANIFEST_V2_CORE_MINIMUM):
             _fail("Manifest v2 requires a core minimum of " + MANIFEST_V2_CORE_MINIMUM + ".")
@@ -228,10 +230,21 @@ MANY_OUTBOUND_HOSTS_CORE_MINIMUM = "0.40.0"
 MAX_MANY_OUTBOUND_HOSTS = 64
 
 
+# Order, extra gates and variants of a menu entry, and the app's own sections and areas of the
+# organization's settings rail (#1483).
+NAVIGATION_PROFILES_CORE_MINIMUM = "0.42.0"
+SETTINGS_AREAS_CORE_MINIMUM = "0.42.0"
+# The steps to connect an app to its provider, shown on its page in the organization (#1486).
+CONNECTION_STEPS_CORE_MINIMUM = "0.42.0"
+MAX_CONNECTION_STEPS = 8
+MAX_NAVIGATION_VARIANTS = 10
+MAX_NAVIGATION_ORDER = 10_000
+
+
 def _validate_navigation(m, r, label):
     fields = ("label", "url_name", "table_key", "action")
     if m["manifest_version"] == 2:
-        fields += ("icon", "icon_svg", "subject")
+        fields += ("icon", "icon_svg", "subject", "order", "capability", "permission", "variants")
     for entry in r["navigation"]:
         _object(entry, fields, ("label", "url_name", "table_key"))
         _string(entry["label"], 200)
@@ -245,6 +258,59 @@ def _validate_navigation(m, r, label):
             _fail("Invalid navigation ownership/action.")
         _validate_navigation_icon(m, entry)
         _validate_navigation_subject(m, entry)
+        _validate_navigation_profiles(m, entry, label)
+
+
+def _validate_navigation_order(value):
+    if type(value) is not int or not 0 <= value <= MAX_NAVIGATION_ORDER:
+        _fail(f"navigation order must be an integer from 0 to {MAX_NAVIGATION_ORDER}.")
+
+
+def _validate_navigation_gate(entry):
+    """The optional extra gate (#1483): a capability or a table permission. It only hides or renames."""
+    if "capability" in entry and (
+        not isinstance(entry["capability"], str)
+        or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", entry["capability"])
+    ):
+        _fail("navigation capability must be a dotted capability identifier.")
+    if "permission" in entry and (
+        not isinstance(entry["permission"], str)
+        or not re.fullmatch(
+            r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*:(?:read|create|update|delete|restore|manage_access|audit)",
+            entry["permission"],
+        )
+    ):
+        _fail("navigation permission must name a table and action (<app_label>.<model>:<action>).")
+
+
+def _validate_navigation_profiles(m, entry, label):
+    """Order, extra gate and variants of a menu entry (#1483), with their core floor."""
+    if not {"order", "capability", "permission", "variants"} & set(entry):
+        return
+    if "order" in entry:
+        _validate_navigation_order(entry["order"])
+    _validate_navigation_gate(entry)
+    variants = entry.get("variants", [])
+    if not isinstance(variants, list) or len(variants) > MAX_NAVIGATION_VARIANTS:
+        _fail(f"navigation variants must be a list of up to {MAX_NAVIGATION_VARIANTS} items.")
+    for variant in variants:
+        _object(variant, ("capability", "permission", "label", "url_name", "subject", "order"), ())
+        if not {"capability", "permission"} & set(variant):
+            _fail("A navigation variant names the capability or the permission it is for.")
+        _validate_navigation_gate(variant)
+        if "label" in variant:
+            _string(variant["label"], 200)
+        if "url_name" in variant:
+            _string(variant["url_name"], 200)
+            if not variant["url_name"].startswith(label + ":"):
+                _fail("A navigation variant must use a route of the application.")
+        if "order" in variant:
+            _validate_navigation_order(variant["order"])
+        _validate_navigation_subject(m, variant)
+    if not _core_floor_at_least(m["compatibility"]["skeleton"], NAVIGATION_PROFILES_CORE_MINIMUM):
+        _fail(
+            "navigation order, gates and variants require a core minimum of " + NAVIGATION_PROFILES_CORE_MINIMUM + "."
+        )
 
 
 def _validate_navigation_subject(m, entry):
@@ -320,6 +386,13 @@ def _validate_presentation(m, r, label, prefix):
         for screen in screens
     ) and not _core_floor_at_least(m["compatibility"]["skeleton"], ADMIN_SCREEN_SETTINGS_CORE_MINIMUM):
         _fail("Screen routes or custom gates require a core minimum of " + ADMIN_SCREEN_SETTINGS_CORE_MINIMUM + ".")
+    administration = r.get("administration", {})
+    if (
+        administration.get("settings_sections")
+        or administration.get("settings_areas")
+        or any(screen.get("settings_area") is not None for screen in screens)
+    ) and not _core_floor_at_least(m["compatibility"]["skeleton"], SETTINGS_AREAS_CORE_MINIMUM):
+        _fail("Settings sections and areas require a core minimum of " + SETTINGS_AREAS_CORE_MINIMUM + ".")
     if "service_api" in r:
         _validate_service_api(r["service_api"], prefix)
         if not _core_floor_at_least(m["compatibility"]["skeleton"], SERVICE_API_CORE_MINIMUM):
@@ -481,7 +554,7 @@ def _validate_access_profiles(m, r, label):
         _fail("runtime.access_profiles requires a core minimum of " + ACCESS_PROFILES_CORE_MINIMUM + ".")
 
 
-INTEGRATION_KEYS = ("outbound_hosts", "secret_fields", "inbound_webhooks", "public_links")
+INTEGRATION_KEYS = ("outbound_hosts", "secret_fields", "inbound_webhooks", "public_links", "connection_steps")
 
 
 def outbound_host_port(entry):
@@ -541,6 +614,37 @@ def _validate_named_entries(value, key, name_key, maximum, fields, required):
     return names
 
 
+def _validate_connection_steps(r):
+    """runtime.connection_steps (#1486): what who manages the apps does to connect it, in order.
+
+    A step may point to one declared webhook (the page shows its address to copy) or to one secret
+    of the organization (the page says whether it is set). Texts only: never an address or a value.
+    """
+    value = r["connection_steps"]
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_CONNECTION_STEPS:
+        _fail(f"runtime.connection_steps requires 1 to {MAX_CONNECTION_STEPS} steps.")
+    webhooks = {entry["code"] for entry in r.get("inbound_webhooks", ())}
+    secrets = {
+        entry["name"] for entry in r.get("secret_fields", ()) if entry.get("scope", "organization") == "organization"
+    }
+    pointed = set()
+    for step in value:
+        _object(step, ("title", "detail", "webhook", "secret"), ("title",))
+        _string(step["title"], 150)
+        if "detail" in step:
+            _string(step["detail"], 300)
+        if "webhook" in step and "secret" in step:
+            _fail("A step of runtime.connection_steps points to a webhook or to a secret, not both.")
+        for key, declared in (("webhook", webhooks), ("secret", secrets)):
+            if key not in step:
+                continue
+            if not isinstance(step[key], str) or step[key] not in declared:
+                _fail(f"runtime.connection_steps {key} is not declared by the app for the organization.")
+            if (key, step[key]) in pointed:
+                _fail(f"runtime.connection_steps repeats a {key}.")
+            pointed.add((key, step[key]))
+
+
 def _validate_integrations(m, r):
     """Hosts, secrets, inbound webhooks and public links of the app (#1200).
 
@@ -580,6 +684,8 @@ def _validate_integrations(m, r):
             ("code", "label"),
             ("code", "label"),
         )
+    if "connection_steps" in r:
+        _validate_connection_steps(r)
     if "public_links" in r:
         _validate_named_entries(
             r["public_links"],

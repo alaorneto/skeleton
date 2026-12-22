@@ -219,7 +219,14 @@ class HolidaysWidget(forms.Widget):
 def _timezone_choices() -> list[tuple[str, str]]:
     from skeleton.common.timezones import time_zone_choices
 
-    return [("", gettext("Padrão da instância")), *time_zone_choices()]
+    return [("", gettext("Padrão da instalação")), *time_zone_choices()]
+
+
+def _instance_language() -> str:
+    """The language of the installation as people call it, for the option that follows it."""
+    names = dict(settings.LANGUAGES)
+    code = settings.LANGUAGE_CODE
+    return str(gettext(names.get(code) or names.get(code.split("-")[0]) or code)).lower()
 
 
 class OrganizationSettingsForm(forms.Form):
@@ -245,13 +252,13 @@ class OrganizationSettingsForm(forms.Form):
         label=gettext_lazy("Cor da marca"),
         max_length=7,
         required=False,
-        help_text=gettext_lazy("Contraste de 4,5:1 com o branco."),
+        help_text=gettext_lazy("Escura: o texto fica branco."),
         widget=forms.TextInput(attrs={"placeholder": "#1d4ed8", "autocomplete": "off"}),
     )
     business_hours = BusinessHoursField(
-        label=gettext_lazy("Expediente"),
+        label=gettext_lazy("Horário"),
         help_text=gettext_lazy(
-            "Até dois turnos por dia; dia em branco não tem expediente. Usado nos prazos em horas úteis."
+            "Prazos de tarefas contam só o expediente. Até dois turnos por dia; dia em branco não tem expediente."
         ),
     )
     holidays = forms.CharField(
@@ -264,21 +271,21 @@ class OrganizationSettingsForm(forms.Form):
     )
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
     sections = (
-        (gettext_lazy("Identidade e marca"), (("display_name", 8), ("brand_color", 4))),
-        (gettext_lazy("Regionalização"), ("default_language", "default_timezone")),
-        (gettext_lazy("Calendário"), (("business_hours", 12), ("holidays", 12))),
+        (gettext_lazy("Nome e marca"), (("display_name", 8), ("brand_color", 4))),
+        (gettext_lazy("Idioma e fuso"), ("default_language", "default_timezone")),
+        (gettext_lazy("Expediente"), (("business_hours", 12), ("holidays", 12))),
     )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        languages = [("", gettext("Padrão da instância")), *settings.LANGUAGES]
+        languages = [("", gettext("Padrão da instalação")), *settings.LANGUAGES]
         language = self.fields["default_language"]
         language.choices = languages
         if len(languages) <= 5:
             # Few languages: radio cards (#957); a derived project with many keeps the select.
             language.widget = ChoiceCards(
                 choices=languages,
-                descriptions={"": gettext_lazy("Segue o idioma da instância.")},
+                descriptions={"": gettext("Hoje: %(language)s") % {"language": _instance_language()}},
                 icons={code: "globe" for code, _ in languages},
             )
         self.fields["default_timezone"].choices = _timezone_choices()
@@ -294,10 +301,16 @@ class SiteAddressForm(forms.Form):
     """The organization's own address (#480), shown only when the instance and the slug allow it."""
 
     site_enabled = forms.BooleanField(
-        label=gettext_lazy("Ativar endereço próprio"),
+        label=gettext_lazy("Usar um endereço próprio"),
         required=False,
-        help_text=gettext_lazy("Abre a página pública da organização nesse endereço."),
     )
+
+    def __init__(self, *args, origin="", **kwargs):
+        super().__init__(*args, **kwargs)
+        if origin:
+            self.fields["site_enabled"].help_text = gettext(
+                "%(address)s. Nome, cor, logo e ícone ficam visíveis para qualquer pessoa, mesmo sem login."
+            ) % {"address": origin}
 
 
 class OrganizationSlugForm(forms.Form):
@@ -306,7 +319,7 @@ class OrganizationSlugForm(forms.Form):
     slug = forms.SlugField(
         label=gettext_lazy("Identificador"),
         max_length=63,
-        help_text=gettext_lazy("Letras minúsculas, dígitos e hífen. Aparece no endereço próprio da organização."),
+        help_text=gettext_lazy("Letras minúsculas, números e hífen."),
     )
     expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
 
@@ -340,12 +353,6 @@ def _site_address(organization_id):
     if site_refusal(organization):
         return None, gettext("O identificador desta organização não pode ser usado como endereço.")
     return organization_origin(organization.slug), ""
-
-
-def _custom_domains_enabled() -> bool:
-    from skeleton.tenancy.site_domains import custom_domains_enabled
-
-    return custom_domains_enabled()
 
 
 LOCKED_HELP = gettext_lazy("Definido pela plataforma.")
@@ -400,7 +407,9 @@ def _page(
     origin, site_refused = _site_address(organization_id)
     locked = _locked()
     if site_form is None:
-        site_form = SiteAddressForm(initial={"site_enabled": bool(record is not None and record.site_enabled)})
+        site_form = SiteAddressForm(
+            initial={"site_enabled": bool(record is not None and record.site_enabled)}, origin=origin
+        )
     lock_fields(form, locked)
     lock_fields(site_form, locked)
     return render(
@@ -412,7 +421,6 @@ def _page(
             "site_form": site_form if origin else None,
             "site_origin": origin,
             "site_refused": site_refused,
-            "custom_domains": _custom_domains_enabled(),
             "organization_id": organization_id,
             "revision": revision_of(record),
             "has_logo": bool(record is not None and record.logo_key),
@@ -422,20 +430,37 @@ def _page(
             "icon_locked": "icon" in locked,
             "icon_errors": list(icon_errors),
             "cancel_url": dashboard,
-            "breadcrumbs": [{"label": gettext("Início"), "url": dashboard}, {"label": gettext("Configurações")}],
         },
         status=status,
     )
 
 
 def _subpage_breadcrumbs(organization_id, label):
-    dashboard = reverse("web:dashboard", kwargs={"organization_id": organization_id})
     settings_url = reverse("web:organization-settings", kwargs={"organization_id": organization_id})
     return settings_url, [
-        {"label": gettext("Início"), "url": dashboard},
-        {"label": gettext("Configurações"), "url": settings_url},
+        {
+            "label": gettext("Configuração"),
+            "url": reverse("web:organization-admin", kwargs={"organization_id": organization_id}),
+        },
+        {"label": gettext("Geral"), "url": settings_url},
         {"label": label},
     ]
+
+
+def _slug_consequences(organization):
+    """The address of today and what changing the identifier breaks, for its own page (#1489)."""
+    from skeleton.tenancy.site import organization_origin
+
+    record = current_settings()
+    origin = organization_origin(organization.slug) if record is not None and record.site_enabled else None
+    items = [gettext("Outra organização pode pegar o identificador antigo.")]
+    if origin:
+        items = [
+            gettext("O endereço %(address)s para de abrir na hora.") % {"address": origin},
+            gettext("Links antigos precisam ser enviados de novo."),
+            *items,
+        ]
+    return {"current_address": origin or "", "consequences": items}
 
 
 def _initial(record):
@@ -468,7 +493,9 @@ def organization_settings(request, organization_id):
     if request.method == "POST" and origin:
         site_data = request.POST.copy()
         site_form = lock_fields(
-            SiteAddressForm(site_data, initial={"site_enabled": bool(record is not None and record.site_enabled)}),
+            SiteAddressForm(
+                site_data, initial={"site_enabled": bool(record is not None and record.site_enabled)}, origin=origin
+            ),
             _locked(),
             site_data,
         )
@@ -523,6 +550,7 @@ def organization_slug_update(request, organization_id):
                 "slug_form": OrganizationSlugForm(organization=organization),
                 "settings_url": settings_url,
                 "breadcrumbs": breadcrumbs,
+                **_slug_consequences(organization),
             },
         )
     slug_form = OrganizationSlugForm(request.POST, organization=organization)
@@ -551,6 +579,7 @@ def organization_slug_update(request, organization_id):
             "slug_form": slug_form,
             "settings_url": settings_url,
             "breadcrumbs": breadcrumbs,
+            **_slug_consequences(organization),
         },
         status=status,
     )
@@ -575,7 +604,7 @@ def organization_slug_check(request, organization_id):
     """Whether the typed identifier is free for this organization (#765); only for its administrator."""
     from .slug_check import slug_check_response
 
-    return slug_check_response(request, organization_id=organization_id)
+    return slug_check_response(request, organization_id=organization_id, with_address=True)
 
 
 def _describe_image_removal(kind):
@@ -609,7 +638,10 @@ def _describe_image_removal(kind):
             submit_label=title,
             cancel_url=reverse("web:organization-settings", kwargs={"organization_id": organization_id}),
             hidden={"action": "remove", "revision": revision_of(record)},
-            context={"organization_id": organization_id},
+            context={
+                "organization_id": organization_id,
+                "breadcrumbs": _subpage_breadcrumbs(organization_id, title)[1],
+            },
         )
 
     return describe
@@ -867,16 +899,13 @@ class MFAPolicyForm(forms.Form):
     """Who must enrol MFA in the organization (#740); only tightens the platform's rules."""
 
     mfa_policy = forms.ChoiceField(
-        label=gettext_lazy("Autenticação em dois fatores obrigatória para"),
+        label=gettext_lazy("Dois fatores obrigatórios para"),
         required=False,
-        help_text=gettext_lazy(
-            "Quem estiver obrigado e ainda não configurou só vê a página de configuração do MFA ao entrar "
-            "nesta organização. A regra da plataforma continua valendo por cima desta."
-        ),
+        help_text=gettext_lazy("Quem ainda não configurou faz isso na próxima entrada, antes de usar a organização."),
         widget=ChoiceCards(
             descriptions={
-                "": gettext_lazy("Só o que a plataforma já exige."),
-                "admins": gettext_lazy("Quem tem o papel de administrador desta organização."),
+                "": gettext_lazy("Cada pessoa decide."),
+                "admins": gettext_lazy("Quem administra pessoas, aplicativos ou a organização."),
                 "all": gettext_lazy("Todas as pessoas desta organização."),
             },
             icons={"": "globe", "admins": "shield", "all": "users"},
@@ -884,22 +913,39 @@ class MFAPolicyForm(forms.Form):
     )
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, counts=None, **kwargs):
         super().__init__(*args, **kwargs)
-        from skeleton.tenancy.models import MFA_POLICY_CHOICES
+        self.fields["mfa_policy"].choices = [
+            ("", gettext("Ninguém além do que a plataforma exige")),
+            ("admins", gettext("Quem administra")),
+            ("all", gettext("Todas as pessoas")),
+        ]
+        widget = self.fields["mfa_policy"].widget
+        widget.descriptions = {
+            **widget.descriptions,
+            **{code: _enrollment_text(count) for code, count in (counts or {}).items()},
+        }
 
-        self.fields["mfa_policy"].choices = MFA_POLICY_CHOICES
+
+def _enrollment_text(count):
+    """How many people the rule reaches and how many of them still have to set the code up (#1485)."""
+    people = gettext("1 pessoa") if count.people == 1 else gettext("%(count)s pessoas") % {"count": count.people}
+    if not count.missing:
+        return gettext("%(people)s; ninguém falta configurar") % {"people": people}
+    if count.missing == 1:
+        return gettext("%(people)s; 1 ainda não configurou") % {"people": people}
+    return gettext("%(people)s; %(missing)s ainda não configuraram") % {"people": people, "missing": count.missing}
 
 
 def _platform_mfa_rules() -> list[str]:
     """What the platform already demands, shown so the administrator knows the floor."""
     rules = []
     if getattr(settings, "SKELETON_REQUIRE_PLATFORM_ADMIN_MFA", False):
-        rules.append(gettext("O administrador da plataforma sempre configura o MFA."))
+        rules.append(gettext("Quem administra a plataforma sempre usa dois fatores."))
     if getattr(settings, "SKELETON_REQUIRE_MFA", False):
-        rules.append(gettext("A plataforma exige o MFA de todas as pessoas."))
+        rules.append(gettext("A plataforma exige dois fatores de todas as pessoas."))
     elif getattr(settings, "SKELETON_REQUIRE_ADMIN_MFA", False):
-        rules.append(gettext("A plataforma exige o MFA de quem administra uma organização."))
+        rules.append(gettext("A plataforma exige dois fatores de quem administra uma organização."))
     return rules
 
 
@@ -907,12 +953,14 @@ def _platform_mfa_rules() -> list[str]:
 @never_cache
 @require_http_methods(["GET", "POST"])
 def organization_security(request, organization_id):
-    from skeleton.accounts.mfa import has_totp
+    from skeleton.accounts.mfa import enrollment_counts, has_totp
     from skeleton.tenancy.organization_settings import update_mfa_policy
 
     record = current_settings()
     initial = {"mfa_policy": getattr(record, "mfa_policy", ""), "revision": revision_of(record)}
-    form = MFAPolicyForm(request.POST if request.method == "POST" else None, initial=initial)
+    form = MFAPolicyForm(
+        request.POST if request.method == "POST" else None, initial=initial, counts=enrollment_counts()
+    )
     status = 200
     if request.method == "POST":
         if set(request.POST) - {"mfa_policy", "revision", "csrfmiddlewaretoken"}:
@@ -933,7 +981,7 @@ def organization_security(request, organization_id):
                 _apply_error(form, exc)
                 status = 400
             else:
-                messages.success(request, gettext("Configurações salvas."))
+                messages.success(request, gettext("Regra de dois fatores salva."))
                 return redirect("web:organization-security", organization_id=organization_id)
         else:
             status = 400
@@ -947,7 +995,7 @@ def organization_security(request, organization_id):
             "platform_rules": _platform_mfa_rules(),
             "actor_has_totp": has_totp(request.user),
             "cancel_url": dashboard,
-            "breadcrumbs": [{"label": gettext("Início"), "url": dashboard}, {"label": gettext("Segurança")}],
+            "breadcrumbs": [{"label": gettext("Início"), "url": dashboard}, {"label": gettext("Dois fatores")}],
         },
         status=status,
     )

@@ -1,37 +1,52 @@
-{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}
-{% block title %}{% translate "Catálogo de fluxos ·" %} {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}
+{% load i18n skeleton_format %}{% block title %}{{ item.label|default:_("Fluxos") }} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div><p class="page-eyebrow">{% if platform %}{% translate "Plataforma" %}{% else %}{% translate "Configuração" %}{% endif %} {% translate "· Fluxos" %}</p>
-<h1>{{ item.label|default:"Catálogo de fluxos" }}</h1></div>
-{% if item %}<a href="{% if platform %}{% url 'platform:flows' %}{% else %}{% url 'flows:catalog' organization_id %}{% endif %}">{% translate "Todos os fluxos" %}</a>{% endif %}</div>
-{% if not platform %}{% include "skeleton/flows/_nav.html" %}{% endif %}
-{% for problem in problems %}<p role="alert">{{ problem }}</p>{% endfor %}
 {% if not item %}
-<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Fluxo" %}</th><th scope="col">{% translate "Aplicativo" %}</th><th scope="col">{% translate "Versão" %}</th><th scope="col">{% if platform %}{% translate "Disponibilidade" %}{% else %}{% translate "Processos abertos" %}{% endif %}</th></tr></thead><tbody>
-{% for row in rows %}<tr>
-<td data-label="{% translate "Fluxo" %}"><a class="cell-primary" href="{% if platform %}{% url 'platform:flow-detail' row.key %}{% else %}{% url 'flows:catalog-detail' organization_id row.key %}{% endif %}">{{ row.label }}</a><code class="cell-secondary">{{ row.key }}</code>
-{% if row.warning %}<strong>{% translate "Há etapas sem responsável." %}</strong>{% endif %}</td>
-<td data-label="{% translate "Aplicativo" %}">{{ row.app }}<span class="cell-secondary">{% if row.data_flow %}{% translate "Definido pela organização" %}{% else %}{% translate "Mantido pela app" %}{% endif %}</span></td>
-<td data-label="{% translate "Versão" %}">{{ row.version }}{% if row.versions %}<span class="cell-secondary">{% translate "Versões ·" %} {{ row.versions|join:", " }}</span>{% endif %}</td>
-<td data-label="{% translate "Situação" %}">{% if platform %}{{ row.availability }}{% else %}{{ row.open_count }}{% endif %}</td></tr>
+<div class="page-header"><div class="min-w-0">{% if platform %}<p class="page-eyebrow">{% translate "Plataforma" %}</p>{% else %}{% include "skeleton/web/components/settings-eyebrow.html" %}{% endif %}<h1>{% translate "Fluxos" %}</h1><p class="page-description">{% if platform %}{% translate "Fluxos que os aplicativos instalados oferecem às organizações." %}{% else %}{% translate "Pedidos e aprovações que a organização usa." %}{% endif %}</p></div>
+  {% if not platform %}<nav class="toolbar" aria-label="{% translate "Ações dos fluxos" %}"><a class="btn btn-primary" href="{% url 'flows:new' organization_id %}">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Novo fluxo" %}</a></nav>{% endif %}</div>
+{% if not platform %}{% include "skeleton/web/components/settings-tabs.html" %}{% endif %}
+{% for problem in problems %}<div class="message error mb-3" role="alert">{% include "skeleton/web/components/icon.html" with name="warning" %}<p>{{ problem }}</p></div>{% endfor %}
+{% if platform %}<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Fluxo" %}</th><th scope="col">{% translate "Aplicativo" %}</th><th scope="col">{% translate "Versão" %}</th><th scope="col">{% translate "Disponibilidade" %}</th></tr></thead><tbody>
+{% for row in rows %}<tr><td data-label="{% translate "Fluxo" %}"><a class="cell-primary" href="{% url 'platform:flow-detail' row.key %}">{{ row.label }}</a><code class="cell-secondary">{{ row.key }}</code></td>
+<td data-label="{% translate "Aplicativo" %}">{{ row.app }}</td><td data-label="{% translate "Versão" %}">{{ row.version }}</td><td data-label="{% translate "Disponibilidade" %}">{{ row.availability }}</td></tr>
 {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum fluxo disponível.") hint=_("Confira os aplicativos instalados.") icon="flows"|concept_icon %}{% endfor %}
 </tbody></table></div>
+{% else %}<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Fluxo" %}</th><th scope="col">{% translate "Aplicativo" %}</th><th scope="col" class="col-num">{% translate "Abertos" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+{% for row in rows %}<tr><td data-label="{% translate "Fluxo" %}"><a class="cell-primary" href="{% url 'flows:catalog-detail' organization_id row.key %}">{{ row.label }}</a><span class="cell-secondary">{% if row.data_flow %}{% translate "Da organização" %}{% else %}{% translate "Do aplicativo" %}{% endif %}</span></td>
+<td data-label="{% translate "Aplicativo" %}">{{ row.app }}</td><td data-label="{% translate "Abertos" %}" class="col-num">{{ row.open_count }}</td>
+<td data-label="{% translate "Situação" %}">{{ row.setup.state|status_badge:"flow_setup" }}</td>
+<td data-label="" class="col-actions"><div class="row-actions">{% if row.setup.step %}<a class="btn btn-soft btn-sm" href="{% url 'flows:assignments' organization_id row.key row.setup.step %}">{% include "skeleton/web/components/icon.html" with name="people"|concept_icon class="size-4" only %}{% translate "Escolher quem faz" %}<span class="sr-only"> {{ row.label }}</span></a>{% endif %}{% if row.data_flow or row.allow_copy %}{% blocktranslate asvar copy_label with flow=row.label %}Duplicar {{ flow }}{% endblocktranslate %}{% url 'flows:new' organization_id as new_url %}{% with copy_key=row.key|urlencode %}<a class="btn btn-secondary btn-icon btn-sm" href="{{ new_url }}?copy={{ copy_key }}" aria-label="{{ copy_label }}" data-tooltip="{% translate "Duplicar" %}">{% include "skeleton/web/components/icon.html" with name="copy" class="size-4" only %}</a>{% endwith %}{% endif %}</div></td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum fluxo em uso.") hint=_("Crie uma aprovação simples para começar.") icon="flows"|concept_icon %}{% endfor %}
+</tbody></table></div>{% endif %}
 {% else %}
-<p><code>{{ item.key }}</code> · {{ item.app }} {% translate "· v" %}{{ item.version }} · {{ item.subject_table }}</p>
-{% if item.data_flow %}<a href="{% url 'flows:draft' organization_id item.draft_id %}">{% translate "Editar rascunho" %}</a>{% else %}<p>{% translate "Somente leitura · Mantido pela app" %} {{ item.app }}</p>{% endif %}
-<div class="toolbar mt-4">{% if item.allow_copy and not platform and not item.data_flow %}<a href="{% url 'flows:new' organization_id %}?copy={{ item.key|urlencode }}">{% translate "Duplicar como fluxo da organização" %}</a>{% endif %}
-{% for v in item.versions %}<a href="?version={{ v }}">{% translate "Versão" %} {{ v }}</a> {% endfor %}
-</div>{% for m in item.migrations %}<p>{% translate "Migração v" %}{{ m.from_version }} {% translate "→ v" %}{{ m.to_version }}</p>{% endfor %}
+{% if platform %}{% url 'platform:flows' as flows_url %}{% else %}{% url 'flows:catalog' organization_id as flows_url %}{% endif %}
+<div class="page-header"><div class="min-w-0">
+  <nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{{ flows_url }}">{% translate "Fluxos" %}</a></li><li><span aria-current="page">{{ item.label }}</span></li></ol></nav>
+  <h1>{{ item.label }}{% if item.setup %} {{ item.setup.state|status_badge:"flow_setup" }}{% endif %}</h1>
+  <p class="page-description">{% if platform %}{{ item.app }} · {% translate "versão" %} {{ item.version }}{% else %}{{ summary }}{% endif %}</p></div>
+  {% if not platform %}<nav class="toolbar" aria-label="{% translate "Ações do fluxo" %}">{% if item.data_flow %}<a class="btn btn-primary" href="{% url 'flows:editor' organization_id item.draft_id %}">{% include "skeleton/web/components/icon.html" with name="pencil" class="size-4" only %}{% translate "Editar fluxo" %}</a>{% elif item.can_copy %}<a class="btn btn-primary" href="{% url 'flows:new' organization_id %}?copy={{ item.key|urlencode }}">{% include "skeleton/web/components/icon.html" with name="copy" class="size-4" only %}{% translate "Duplicar para mudar" %}</a>{% endif %}
+  {% if item.data_flow or item.versions|length > 1 %}<details class="more-menu"><summary class="btn btn-secondary btn-icon" aria-label="{% translate "Mais ações" %}" data-tooltip="{% translate "Mais ações" %}">{% include "skeleton/web/components/icon.html" with name="ellipsis" class="size-5" %}</summary><div class="more-menu-panel">{% if item.data_flow %}<a class="nav-link" href="{% url 'flows:new' organization_id %}?copy={{ item.key|urlencode }}">{% include "skeleton/web/components/icon.html" with name="copy" %}{% translate "Duplicar" %}</a>{% endif %}{% for v in item.versions %}{% if v != item.version %}<a class="nav-link" href="?version={{ v }}">{% include "skeleton/web/components/icon.html" with name="clock" %}{% translate "Ver a versão" %} {{ v }}</a>{% endif %}{% endfor %}</div></details>{% endif %}</nav>{% endif %}</div>
+{% for problem in item.problems %}<div class="message error mb-3" role="alert">{% include "skeleton/web/components/icon.html" with name="warning" %}<p>{{ problem }}</p></div>{% endfor %}
+{% if not platform and not item.data_flow %}<p class="mb-4 text-sm text-body-subtle">{% if item.can_copy %}{% translate "As etapas são do aplicativo. Para mudar, duplique: a cópia é da organização." %}{% else %}{% translate "As etapas são do aplicativo e só ele muda. Aqui você escolhe quem faz as que permitem." %}{% endif %}</p>{% endif %}
 {% if diagram %}{% include "skeleton/flows/diagram.html" %}{% endif %}
-{% include "skeleton/flows/fields.html" with form=item.start_form heading=_("Formulário inicial") %}
-{% for s in item.steps %}<section class="card mt-4" id="step-{{ s.key }}">
-<h2>{{ s.label|default:s.kind_label }}{% if s.label %} · {{ s.kind_label }}{% endif %}</h2>
-<p>{{ s.key }} · {{ item.app }} {{ s.handler_label }}</p>
-{% if s.standard %}<p>{% translate "Padrão ·" %} {{ s.standard }}</p><p>{% translate "Responsáveis ·" %} {{ s.responsible }}{% if s.warning %} {% translate "· Sem responsável disponível" %}{% endif %}</p>
-<p>{% translate "Delegação ·" %} {{ s.delegable|yesno:"Sim,Não" }}{% if s.kind == "approval" %} {% translate "· Política" %} {{ s.policy_label }} {% if s.quorum %}{{ s.quorum }}{% endif %}{% endif %}{% if s.sla %} {% translate "· Prazo" %} {{ s.sla.due_seconds }} {% translate "s" %}{% endif %}</p>{% endif %}
-{% if s.configurable and not platform %}<a href="{% url 'flows:assignments' organization_id item.key s.key %}">{% translate "Configurar responsáveis" %}</a>{% endif %}
+<h2 class="section-heading mt-6">{% translate "Etapas" %}</h2>
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Etapa" %}</th><th scope="col">{% translate "Quem faz" %}</th><th scope="col">{% translate "Prazo" %}</th><th scope="col">{% translate "O que acontece depois" %}</th>{% if not platform %}<th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th>{% endif %}</tr></thead><tbody>
+{% for s in item.reading %}<tr id="step-{{ s.key }}"><td data-label="{% translate "Etapa" %}"><span class="cell-primary">{{ s.name }}</span><span class="cell-secondary">{{ s.detail }}</span></td>
+<td data-label="{% translate "Quem faz" %}">{% if s.missing %}{{ "unassigned"|status_badge:"flows" }}{% endif %}{% if s.who %}<span class="{% if s.missing %}cell-secondary{% else %}block{% endif %}">{{ s.who }}</span>{% elif not s.missing %}—{% endif %}</td>
+<td data-label="{% translate "Prazo" %}">{{ s.deadline|default:"—" }}</td>
+<td data-label="{% translate "O que acontece depois" %}">{% for path in s.paths %}<span class="block">{{ path.sentence }}</span>{% empty %}{% if s.kind == "end" %}{% translate "O pedido termina aqui" %}{% else %}—{% endif %}{% endfor %}</td>
+{% if not platform %}<td data-label="" class="col-actions">{% if s.configurable %}<div class="row-actions"><a class="btn {% if s.missing %}btn-soft{% else %}btn-secondary{% endif %} btn-sm" href="{% url 'flows:assignments' organization_id item.key s.key %}">{% include "skeleton/web/components/icon.html" with name="people"|concept_icon class="size-4" only %}{% translate "Escolher quem faz" %}<span class="sr-only"> {{ s.name }}</span></a></div>{% endif %}</td>{% endif %}</tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma etapa.") hint=_("O fluxo ainda não tem etapas.") icon="flows"|concept_icon %}{% endfor %}
+</tbody></table></div>
+<details class="card mt-6"><summary>{% translate "Detalhes técnicos" %}</summary><div class="mt-4 text-sm">
+<p><code>{{ item.key }}</code> · {{ item.subject_table }}</p>
+{% for m in item.migrations %}<p>{% translate "Migração da versão" %} {{ m.from_version }} {% translate "para a" %} {{ m.to_version }}</p>{% endfor %}
+{% include "skeleton/flows/fields.html" with form=item.start_form heading=_("Formulário do pedido") %}
+{% for s in item.steps %}<h3 class="mt-4 font-medium text-heading">{{ s.label|default:s.kind_label }}</h3>
+<p><code>{{ s.key }}</code> · {{ s.kind_label }}{% if s.handler_label %} · {{ s.handler_label }}{% endif %}{% if s.standard %} · {% translate "Padrão:" %} {{ s.standard }}{% endif %}</p>
 {% include "skeleton/flows/fields.html" with form=s.form heading=_("Formulário da etapa") %}
 {% include "skeleton/flows/fields.html" with form=s.outputs heading=_("Resultados") %}
-{% for e in item.transitions %}{% if e.source == s.key %}<p>{{ e.label|default:e.key }} {{ e.on }} {{ e.when }} → <a href="#step-{{ e.target }}">{{ e.target }}</a></p>
-{% include "skeleton/flows/fields.html" with form=e.form heading=_("Formulário da transição") %}{% endif %}{% endfor %}
-</section>{% endfor %}{% endif %}{% endblock %}
+{% for e in item.transitions %}{% if e.source == s.key %}<p>{{ e.label|default:e.key }} {{ e.on }} {{ e.when }} → <code>{{ e.target }}</code></p>
+{% include "skeleton/flows/fields.html" with form=e.form heading=_("Formulário do caminho") %}{% endif %}{% endfor %}{% endfor %}
+</div></details>
+{% endif %}{% endblock %}

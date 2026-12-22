@@ -16,7 +16,7 @@ def documents_lock_provider():
 
     yield LockableSetting(
         LOCK_KEY,
-        gettext("Templates de documento"),
+        gettext("Modelos de documento"),
         gettext("Documentos"),
         "frozen",
         lambda value: None,

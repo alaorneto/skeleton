@@ -1,24 +1,22 @@
-{% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}
-{% block title %}{% translate "Privacidade" %} · {{ site_name }}{% endblock %}
+{% extends "account/base_manage.html" %}{% load i18n skeleton_format %}
+{% block head_title %}{% translate "Seus dados" %}{% endblock %}
 {% block content %}
-<div>
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Perfil" %}</p><h1>{% translate "Seus dados" %}</h1><p class="page-description">{% if site_mode %}{% translate "Baixe uma cópia de tudo o que o sistema guarda sobre a sua conta: identidade, perfil, tokens de API, vínculos, notificações recebidas e anexos que você enviou." %}{% else %}{% translate "Baixe uma cópia do que o sistema guarda sobre você: identidade, perfil, tokens de API e, em cada organização, o vínculo, as notificações recebidas e os anexos que você enviou." %}{% endif %}</p></div></div>
-<section class="card">
-  <h2>{% translate "Exportar meus dados" %}</h2>
-  <p class="mt-2 text-sm/6 text-body">{% if site_mode %}{% translate "O arquivo é um ZIP com JSON. Ele não inclui os registros de negócio." %}{% else %}{% translate "O arquivo é um ZIP com JSON. Ele não inclui os registros de negócio das organizações, que pertencem a cada uma delas." %}{% endif %}</p>
+<h1>{% translate "Seus dados" %}</h1>
+<p class="page-description">{% translate "O que o sistema guarda sobre você." %}</p>
+<section aria-labelledby="export-title">
+  <h2 id="export-title" class="section-heading">{% translate "Baixar meus dados" %}</h2>
+  <p class="mt-1 text-sm/6 text-body">{% if site_mode %}{% translate "Seu nome, e-mail, tokens de API, vínculo, avisos recebidos e arquivos que você enviou. Os registros da organização não entram; peça uma cópia a ela." %}{% else %}{% translate "Seu nome, e-mail, tokens de API, vínculos, avisos recebidos e arquivos que você enviou. Os registros das organizações não entram; peça uma cópia a cada uma." %}{% endif %}</p>
   <form method="post" action="{% url 'web:privacy-export' %}" class="mt-4">{% csrf_token %}<button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="transfers"|concept_icon class="size-4" only %}{% translate "Baixar meus dados" %}</button></form>
 </section>
-<section class="card mt-5 border-danger-subtle" aria-labelledby="erasure-title">
-  <h2 id="erasure-title">{% translate "Eliminar minha identidade" %}</h2>
-  <p class="mt-2 text-sm/6 text-body">{% if site_mode %}{% translate "Depois da aprovação de um administrador, seu email e seus nomes são substituídos, os logins, sessões e tokens deixam de funcionar e suas notificações e preferências são apagadas. Os registros de negócio continuam, ligados a uma identidade anônima. Não há como desfazer." %}{% else %}{% translate "Depois da aprovação de um administrador da plataforma, seu email e seus nomes são substituídos, os logins, sessões e tokens deixam de funcionar e suas notificações e preferências são apagadas. Os registros das organizações continuam, ligados a uma identidade anônima. Não há como desfazer." %}{% endif %}</p>
-  {% if erasure %}
-  <p class="mt-4 text-sm/6"><strong>{% translate "Situação:" %}</strong> {{ erasure.get_status_display }} · {{ erasure.created_at|moment }}</p>
+<section class="mt-8 border-t border-default pt-6" aria-labelledby="erasure-title">
+  <div class="flex flex-wrap items-center gap-3"><h2 id="erasure-title" class="section-heading">{% translate "Eliminar minha identidade" %}</h2>{% if erasure.status == "pending" %}{{ "pending"|status_badge:_("Pedido em análise") }}{% endif %}</div>
   {% if erasure.status == "pending" %}
-  <form method="post" action="{% url 'web:privacy-erasure' %}" class="mt-3">{% csrf_token %}<input type="hidden" name="intent" value="withdraw"><input type="hidden" name="request" value="{{ erasure.sysid }}"><input type="hidden" name="revision" value="{{ erasure.revision }}"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Retirar o pedido" %}</button></form>
-  {% endif %}
+  <p class="mt-1 text-sm/6 text-body">{% translate "Você pediu em" %} {{ erasure.created_at|moment }}. {% translate "Quem administra o sistema ainda vai decidir. Até lá, sua conta funciona normalmente." %}</p>
+  <form method="post" action="{% url 'web:privacy-erasure' %}" class="mt-4">{% csrf_token %}<input type="hidden" name="intent" value="withdraw"><input type="hidden" name="request" value="{{ erasure.sysid }}"><input type="hidden" name="revision" value="{{ erasure.revision }}"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Retirar o pedido" %}</button></form>
   {% else %}
-  <a class="btn btn-danger-outline mt-4" href="{% url 'web:privacy-erasure' %}">{% include "skeleton/web/components/icon.html" with name="email"|concept_icon class="size-4" only %}{% translate "Pedir a eliminação" %}</a>
+  <p class="mt-1 text-sm/6 text-body">{% if site_mode %}{% translate "Depois da aprovação de quem administra o sistema, seu nome e seu e-mail são substituídos, seus avisos e preferências são apagados e o acesso deixa de funcionar. Os registros da organização continuam, sem o seu nome. Não há como desfazer." %}{% else %}{% translate "Depois da aprovação de quem administra o sistema, seu nome e seu e-mail são substituídos, seus avisos e preferências são apagados e o acesso deixa de funcionar. Os registros das organizações continuam, sem o seu nome. Não há como desfazer." %}{% endif %}</p>
+  {% if erasure %}<p class="mt-4 text-sm/6"><strong>{% translate "Situação:" %}</strong> {{ erasure.get_status_display }} · {{ erasure.created_at|moment }}</p>
+  {% else %}<a class="btn btn-danger-outline mt-4" href="{% url 'web:privacy-erasure' %}">{% include "skeleton/web/components/icon.html" with name="email"|concept_icon class="size-4" only %}{% translate "Pedir a eliminação" %}</a>{% endif %}
   {% endif %}
 </section>
-</div>
 {% endblock %}

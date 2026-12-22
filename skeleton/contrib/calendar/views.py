@@ -8,7 +8,7 @@ before the view runs.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib import messages
 from django.db import transaction
@@ -29,10 +29,25 @@ APP_LABEL = "skeleton_calendar"
 @require_safe
 @tenant_page()
 def settings(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    from skeleton.service_api.access import AccessService
     from skeleton.system.applications import application_state
 
-    used_by = [application_state(label)["label"] for label in application_state(APP_LABEL)["used_by"]]
-    return render(request, "skeleton_calendar/settings.html", {"organization_id": organization_id, "used_by": used_by})
+    from .services import MEMBER_ACTIONS
+
+    service, person = AccessService(), cast(Any, request.user)
+    granted = service.member_table_access(actor=person, table_key="skeleton_calendar.calendar")
+    return render(
+        request,
+        "skeleton_calendar/settings.html",
+        {
+            "organization_id": organization_id,
+            "used_by": [application_state(label)["label"] for label in application_state(APP_LABEL)["used_by"]],
+            # Everything the button gives is already there, or only part of it (an older grant).
+            "members_have_access": set(MEMBER_ACTIONS) <= set(granted),
+            "members_read": "read" in granted,
+            "can_grant": "access.manage" in service.capabilities(actor=person),
+        },
+    )
 
 
 @require_POST
@@ -47,6 +62,6 @@ def member_access(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         raise Http404 from None
     messages.success(
         request,
-        gettext("Acesso básico concedido ao papel member.") if granted else gettext("O papel member já tinha acesso."),
+        gettext("Calendário liberado para os membros.") if granted else gettext("Os membros já tinham acesso."),
     )
     return redirect("skeleton_calendar:settings", organization_id=organization_id)

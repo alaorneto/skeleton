@@ -2,7 +2,7 @@
 <section class="card mb-6" aria-labelledby="setup-wizard-heading">
   <div class="flex flex-wrap items-start justify-between gap-4">
     <div class="min-w-0">
-      <p class="page-eyebrow">{% blocktranslate with current=setup_wizard_card.current_number total=setup_wizard_card.total %}Passo {{ current }} de {{ total }}{% endblocktranslate %}</p>
+      {% include "skeleton/web/components/step-counter.html" with number=setup_wizard_card.current_number total=setup_wizard_card.total only %}
       <h2 id="setup-wizard-heading" class="text-base">{{ setup_wizard_card.step_label }}</h2>
       {% if setup_wizard_card.step_description %}<p class="mt-1 text-sm/6 text-body-subtle">{{ setup_wizard_card.step_description }}</p>{% endif %}
     </div>

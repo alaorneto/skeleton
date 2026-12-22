@@ -45,9 +45,12 @@ def ready(self):
             timeout_s=300,
             queue="default",
             scope="organization",
+            label=_("Lembrar as tarefas do dia"),  # opcional, desde 0.42.0
         )
     )
 ```
+
+`label` (gettext_lazy, opcional, disponível a partir da versão 0.42.0) é o nome do trabalho em palavras, mostrado em `/platform/jobs/` com o código ao lado: comece por um verbo e diga o que o job faz. Sem ele, a tela mostra só o código. Uma app que aceita um núcleo anterior não passa o campo.
 
 O check `skeleton.E021` reprova código duplicado, handler não chamável, valores desconhecidos para `run_as` ou `scope`, job de ator com escopo global e tipos de payload fora da lista permitida.
 
@@ -165,7 +168,7 @@ Além dos jobs de retenção de cada subsistema, o núcleo declara cinco jobs pe
 
 ## Operar a fila: `/platform/jobs/`
 
-A administração da plataforma oferece uma tela dedicada à fila, exibindo contagens por estado, o atraso do job vencido mais antigo, os workers vivos e a lista de jobs filtrável por estado, fila e tipo. A tela mostra tipo, fila, organização, estado, tentativas, código e classe do erro e datas, mas **nunca o payload**.
+A administração da plataforma oferece uma tela dedicada à fila, exibindo contagens por estado, o atraso do job vencido mais antigo, os workers vivos e a lista de jobs filtrável por estado, fila e tipo. Ela abre nos jobs **esgotados**, os que precisam de alguém; os chips mostram os outros estados. A tela mostra o nome do trabalho e do erro em palavras (`skeleton/jobs/labels.py`), com os códigos ao lado, e ainda fila, organização, tentativas e datas, mas **nunca o payload**. "Reenviar" fica na linha; "Copiar o código do erro" e "Descartar job", no menu "…".
 
 | Regra | Comportamento |
 |---|---|

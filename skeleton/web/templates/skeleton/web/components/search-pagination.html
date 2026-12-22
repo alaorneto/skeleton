@@ -1,0 +1,8 @@
+{% load i18n skeleton_format %}{% comment %}A paginação de uma lista buscada (#1488): o termo segue por POST, nunca no endereço. Usa `rows` e `search_term` (campo `q`).{% endcomment %}{% if rows.paginator.count %}<form method="post" class="pagination" aria-label="{% translate "Paginação" %}">{% csrf_token %}<input type="hidden" name="q" value="{{ search_term }}">
+  <p class="pagination-summary">{% translate "Mostrando" %} <strong>{{ rows.start_index }}–{{ rows.end_index }}</strong> {% translate "de" %} <strong>{{ rows.paginator.count }}</strong></p>
+  {% if rows.paginator.num_pages > 1 %}<div class="pagination-links">
+    {% if rows.has_previous %}<button type="submit" name="page" value="{{ rows.previous_page_number }}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Anterior" %}</button>{% else %}<span class="pagination-prev pagination-disabled" aria-disabled="true">{% translate "Anterior" %}</span>{% endif %}
+    <span class="pagination-current" aria-current="page">{% translate "Página" %} {{ rows.number }} {% translate "de" %} {{ rows.paginator.num_pages }}</span>
+    {% if rows.has_next %}<button type="submit" name="page" value="{{ rows.next_page_number }}">{% translate "Próxima" %}{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}</button>{% else %}<span class="pagination-next pagination-disabled" aria-disabled="true">{% translate "Próxima" %}</span>{% endif %}
+  </div>{% endif %}
+</form>{% endif %}

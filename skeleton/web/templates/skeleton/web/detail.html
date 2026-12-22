@@ -9,7 +9,7 @@
     <h1>{{ title }}</h1>
     {% if description %}<p class="page-description">{{ description }}</p>{% endif %}
   </div>
-  {% include 'skeleton/web/components/toolbar.html' %}
+  {% include 'skeleton/web/components/toolbar.html' with actions=main_actions %}
 </div>
 <div class="record-layout"><div class="record-main">
 {% include "skeleton/flows/subject_panel.html" %}

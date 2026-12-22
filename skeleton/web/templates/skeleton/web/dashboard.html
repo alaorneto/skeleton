@@ -1,17 +1,27 @@
 {% extends 'skeleton/web/base.html' %}
-{% load i18n %}{% comment %}
+{% load i18n skeleton_deferred %}{% comment %}
 Início interno da organização (#624): os blocos publicados em Configuração › Página inicial ou o
-padrão (aplicativos, minhas tarefas, notificações). A saída da organização fica em
-Configuração › Você › Seu vínculo (#1029), não aqui.
+padrão (#1484): a tarefa mais atrasada em destaque, o que só quem administra resolve, as próximas
+tarefas e os avisos; ao lado, onde a pessoa parou e os aplicativos. A saída da organização fica em
+Configuração › Você › Seu vínculo (#1029), não aqui. As apps preenchem três regiões para a pessoa
+(#1483): `now` (o destaque do topo), `main` e `side`; sem elas, valem os blocos.
 {% endcomment %}{% block title %}{{ organization.name }} · {{ site_name }}{% endblock %}
 {% block content %}
 {% if preview %}<div class="message warning mb-6" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% if published %}{% translate "Pré-visualização do início publicado." %}{% else %}{% translate "Pré-visualização: este início ainda não está publicado; os membros veem o padrão." %}{% endif %} <a href="{{ back_url }}">{% translate "Voltar ao editor" %}</a></div></div>{% endif %}
 <div class="page-header">
   <div class="min-w-0">
-    <p class="page-eyebrow">{% translate "Início" %}</p>
-    <h1>{{ organization.name }}</h1>
+    <p class="page-eyebrow">{{ organization.name }}</p>
+    <h1>{{ heading.title }}</h1>{% if heading.line %}<p class="page-description">{{ heading.line }}</p>{% endif %}
   </div>
+  {% if can_invite and not preview %}{% url 'web:access-create' organization_id 'invitations' as invite_url %}<div class="toolbar"><a class="btn btn-secondary" href="{{ invite_url }}">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Convidar pessoa" %}</a></div>{% endif %}
 </div>
 {% if setup_wizard_card %}{% include "skeleton/web/components/setup-wizard-card.html" %}{% endif %}
-{% include "skeleton/web/pages/blocks.html" %}
+{% if regions.now %}<div class="mb-6 space-y-4">{% for box in regions.now %}<div data-home-now="{{ box.name }}">{{ box.html }}</div>{% endfor %}</div>{% elif late_task %}<div class="mb-6">{% include "skeleton/web/pages/home-late-task.html" with row=late_task task=late_task.task %}</div>{% endif %}
+{% if regions.side or side_blocks or with_recents %}<div class="home-grid">
+  <div class="min-w-0 space-y-6">{% include "skeleton/web/pages/home-main.html" %}</div>
+  <div class="min-w-0 space-y-6">{% include "skeleton/web/pages/home-region.html" with boxes=regions.side region="side" %}{% if with_recents %}<section class="card" aria-labelledby="home-recents">
+    <h2 id="home-recents" class="section-heading">{% translate "Continuar de onde parei" %}</h2>
+    {% deferred_region "web:dashboard-recents" organization_id=organization_id label=_("Carregando…") %}
+  </section>{% endif %}{% if side_blocks %}{% include "skeleton/web/pages/blocks.html" with blocks=side_blocks place="side-" %}{% endif %}</div>
+</div>{% else %}<div class="space-y-6">{% include "skeleton/web/pages/home-main.html" %}</div>{% endif %}
 {% endblock %}

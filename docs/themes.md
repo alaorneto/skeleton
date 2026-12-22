@@ -150,7 +150,7 @@ Se houver problema, o comando encerra com código 1 e indica a correção: `ERRO
 
 O mesmo formato de pacote pode ser publicado por três caminhos:
 
-1. **Envio manual:** em `/platform/appearance/`, clique em **Instalar pacote de tema**, selecione o `.zip` e envie. Instalar não ativa o tema automaticamente: use **Pré-visualizar** (já com as fontes e o logo do pacote) e, quando estiver pronto, clique em **Ativar**.
+1. **Envio manual:** em `/platform/appearance/`, clique em **Instalar pacote**, selecione o `.zip` e envie. Instalar não ativa o tema automaticamente: use **Pré-visualizar** (já com as fontes e o logo do pacote) e, quando estiver pronto, clique em **Ativar**.
 2. **Console (implantação automatizada):** execute `python manage.py appearance install-package dist/aurora-1.0.0.zip`. O comando é idempotente: reenviar o mesmo pacote não grava nada; uma versão maior atualiza o tema instalado (e, se ele estiver ativo, as páginas refletem a mudança em até 5 segundos). A ativação inicial é feita pela tela.
 3. **Junto de uma app:** a app inclui o tema no próprio pacote e ele entra no catálogo assim que a app é instalada; veja [publicar junto de uma app](#publicar-junto-de-uma-app).
 

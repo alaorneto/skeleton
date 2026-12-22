@@ -21,6 +21,14 @@ TOKEN = "csrf-token-value"
 CODE = "ABCDE-FGHIJ-KLMNO-PQRST-UVWXY-Z2345"
 SECRET = "JBSWY3DPEHPK3PXP"
 CHALLENGE = "/accounts/2fa/authenticate/"
+DIGEST_FIELD = '<input type="hidden" name="plan_digest" value="d">'
+# As the screen does (#1338): the plan again, with what went wrong.
+REFUSAL = (
+    '<div data-flash-messages><div role="status" class="message error" data-flash>'
+    '<svg><use href="#error"></use></svg><div class="min-w-0 flex-1">O plano mudou ou a\n'
+    '  instalação mudou desde a prévia.</div><button type="button" data-flash-close>'
+    '<svg></svg></button><input type="hidden" name="x"></div></div>'
+)
 
 
 def page(*forms, state=None):
@@ -76,7 +84,9 @@ class Web(BaseHTTPRequestHandler):
             state["preview_reads"] = state.get("preview_reads", 0) + 1
             if state["preview_reads"] < 2:
                 return self.reply(200, page())  # Still preparing: only the status region.
-            return self.reply(200, page(form(None)))
+            if not state.get("one_click"):
+                return self.reply(200, page(form(None)))  # Up to v0.41.0 the page only keeps the plan.
+            return self.reply(200, state.get("refusal", "") + page(form(None, DIGEST_FIELD)))
         if path == f"/platform/updates/operations/{OPERATION}/":
             if state.get("approved") and state.get("refused_by_agent"):
                 code = '<div class="message error"><span>Código para o suporte: <code>recovery_or_operation_pending</code></span></div>'
@@ -141,18 +151,19 @@ class Web(BaseHTTPRequestHandler):
             self.state["plan"] = values
             return self.reply(302, location=f"/platform/updates/plan/{PLAN}/")
         if self.path == f"/platform/updates/plan/{PLAN}/":
+            if self.state.get("one_click"):
+                if values.get("intent") != "approve" or values.get("plan_digest") != "d":
+                    return self.reply(400, "the one-click approval says so and carries the digest")
+                if self.state.get("refuse_approval"):
+                    self.state["refusal"] = REFUSAL
+                    return self.reply(302, location=f"/platform/updates/plan/{PLAN}/")
+                self.state["approved"] = values
             return self.reply(302, location=f"https://localhost:8000/platform/updates/operations/{OPERATION}/")
         if self.path == f"/platform/updates/operations/{OPERATION}/":
             if "intent" in values:
                 return self.reply(400, "retry is not approval")
             if self.state.get("refuse_approval"):
-                # As the screen does (#1338): the plan again, with what went wrong.
-                self.state["refusal"] = (
-                    '<div data-flash-messages><div role="status" class="message error" data-flash>'
-                    '<svg><use href="#error"></use></svg><div class="min-w-0 flex-1">O plano mudou ou a\n'
-                    '  instalação mudou desde a prévia.</div><button type="button" data-flash-close>'
-                    '<svg></svg></button><input type="hidden" name="x"></div></div>'
-                )
+                self.state["refusal"] = REFUSAL
                 return self.reply(302, location=f"/platform/updates/operations/{OPERATION}/")
             self.state["approved"] = values
             return self.reply(302, location=f"/platform/updates/operations/{OPERATION}/")
@@ -191,12 +202,24 @@ def test_the_operator_updates_through_the_screens(web, tmp_path, subtests):
         assert not any(entry[:2] == ("POST", "/platform/updates/agent/") for entry in Web.log)
 
 
-def test_a_refused_approval_stops_at_once_with_what_the_screen_said(web, tmp_path):
+def test_the_operator_approves_on_the_plan_page_when_it_offers_that(web, tmp_path):
+    """One click since #1492: the approval goes from the plan page, and nothing is approved twice."""
+    package = tmp_path / "next.release.skapp"
+    package.write_bytes(b"PACKAGE-BYTES")
+    web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
+    Web.state["one_click"] = True
+    assert rehearsal.operator_update(web, package, timeout=60) == {"id": OPERATION, "state": "succeeded"}
+    assert Web.state["approved"] == {"csrfmiddlewaretoken": TOKEN, "plan_digest": "d", "intent": "approve"}
+    assert not any(entry[:2] == ("POST", f"/platform/updates/operations/{OPERATION}/") for entry in Web.log)
+
+
+@pytest.mark.parametrize("one_click", (False, True))
+def test_a_refused_approval_stops_at_once_with_what_the_screen_said(web, tmp_path, one_click):
     """The plan still awaiting approval after the POST never starts: say why instead of waiting (#1338)."""
     package = tmp_path / "next.release.skapp"
     package.write_bytes(b"PACKAGE-BYTES")
     web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
-    Web.state["refuse_approval"] = True
+    Web.state.update(refuse_approval=True, one_click=one_click)
     with pytest.raises(SystemExit, match="refused.*O plano mudou ou a instalação mudou desde a prévia[.]$"):
         rehearsal.operator_update(web, package, timeout=60)
     assert "approved" not in Web.state

@@ -175,7 +175,7 @@ def test_record_detail_actions_unchanged(scenario, subtests):
             organization=scenario.a, table=table, record_sysid=note.pk, membership=denied_membership, action="update"
         ).save()
     url = reverse("web:record", kwargs={"organization_id": scenario.a.pk, "table_key": TABLE, "sysid": note.pk})
-    labels_of = {"update": "Editar", "delete": "Remover", "manage_access": "Gerenciar acesso"}
+    labels_of = {"update": "Editar registro", "delete": "Remover registro", "manage_access": "Gerenciar acesso"}
     for name in ("member", "admin_a", "denied"):
         with subtests.test(name):
             user = getattr(scenario, name)

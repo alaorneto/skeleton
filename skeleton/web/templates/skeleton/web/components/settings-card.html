@@ -1,0 +1,4 @@
+{% load skeleton_format %}{% comment %}
+Um cartão que leva a uma tela de configuração (#1486), na visão geral e na página do aplicativo:
+`card={label, url, icon, icon_svg?, text?}`; `icon` é um conceito.
+{% endcomment %}<a class="link-card" href="{{ card.url }}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name=card.icon|concept_icon app_icon_markup=card.icon_svg %}</span><span class="min-w-0"><span class="link-card-title">{{ card.label }}</span>{% if card.text %}<span class="link-card-text">{{ card.text }}</span>{% endif %}</span></a>

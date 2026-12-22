@@ -6,24 +6,25 @@
   <div class="min-w-0">
     {% include "skeleton/web/components/settings-eyebrow.html" %}
     <h1>{% translate "Notificações" %}</h1>
-    <p class="page-description">{% translate "Escolha quais avisos a organização envia aos membros e como eles são escritos." %}</p>
+    <p class="page-description">{% translate "Os avisos que a organização envia, por onde chegam e como são escritos." %}</p>
   </div>
 </div>
 {% include "skeleton/web/components/settings-tabs.html" %}
 {% for group in groups %}
-<section class="mt-8" aria-labelledby="org-notification-group-{{ forloop.counter }}">
-  <h2 id="org-notification-group-{{ forloop.counter }}" class="section-heading">{{ group.label }}</h2>
-  {% if group.context == "platform" %}<p class="mb-3 text-sm/6 text-body">{% translate "Definidos pela plataforma. Cada pessoa ainda escolhe como recebe nas preferências." %}</p>{% endif %}
-  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Aviso" %}</th><th scope="col">{% translate "Estado" %}</th><th scope="col">{% translate "Texto" %}</th></tr></thead><tbody>
-  {% for config in group.items %}<tr>
-    <td data-label="{% translate "Aviso" %}"><a class="cell-primary" href="{% url 'notifications:organization-setting' organization_id config.kind.code %}">{{ config.kind.label }}</a>{% if config.kind.description %}<span class="cell-secondary">{{ config.kind.description }}</span>{% endif %}</td>
-    <td data-label="{% translate "Estado" %}">{% if config.enabled %}{{ "enabled"|status_badge:"notifications" }}{% else %}{{ "disabled"|status_badge:"notifications" }}{% endif %}{% if config.kind.mandatory %} {{ "mandatory"|marker }}{% endif %}{% if config.locked_enabled %} {{ "platform_defined"|marker }}{% endif %}{% if config.reason == "instance_disabled" %}<span class="cell-secondary">{% translate "Desligado pela plataforma" %}</span>{% endif %}</td>
+<section class="mt-6" aria-labelledby="org-notification-group-{{ group.key }}">
+  <h2 id="org-notification-group-{{ group.key }}" class="section-heading">{{ group.label }}</h2>
+  {% if group.key == "platform" %}<p class="help mb-3">{% translate "A organização não muda estes. Cada pessoa ainda escolhe como recebe nas preferências dela." %}</p>{% endif %}
+  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Aviso" %}</th><th scope="col">{% translate "Chega por" %}</th><th scope="col">{% translate "Texto" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead><tbody>
+  {% for row in group.rows %}{% with config=row.config %}<tr>
+    <td data-label="{% translate "Aviso" %}"><a class="cell-primary" href="{% url 'notifications:organization-setting' organization_id config.kind.code %}">{{ config.kind.label }}</a>{% if row.detail %}<span class="cell-secondary">{{ row.detail }}</span>{% endif %}</td>
+    <td data-label="{% translate "Chega por" %}">{{ row.channels }}</td>
     <td data-label="{% translate "Texto" %}">{% if not config.can_edit_text %}{% translate "Da plataforma" %}{% elif config.has_text %}{% translate "Da organização" %}{% else %}{% translate "Padrão" %}{% endif %}</td>
-  </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum aviso neste grupo.") hint=_("Os avisos deste grupo aparecem aqui quando uma app em uso os oferece.") icon="notifications"|concept_icon %}{% endfor %}
+    <td data-label="{% translate "Situação" %}">{% if config.kind.mandatory %}{{ "mandatory"|marker }}{% elif config.enabled %}{{ "enabled"|status_badge:"notifications" }}{% else %}{{ "disabled"|status_badge:"notifications" }}{% endif %}{% if config.reason == "instance_disabled" %}<span class="cell-secondary">{% translate "Desligado pela plataforma" %}</span>{% elif config.locked_enabled %}<span class="cell-secondary">{% translate "Definido pela plataforma" %}</span>{% endif %}</td>
+  </tr>{% endwith %}{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum aviso neste grupo.") hint=_("Os avisos aparecem aqui quando um aplicativo em uso os oferece.") icon="notifications"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </section>
 {% empty %}
-<div class="table-scroll table-stack mt-6"><table><thead><tr><th scope="col">{% translate "Aviso" %}</th><th scope="col">{% translate "Estado" %}</th><th scope="col">{% translate "Texto" %}</th></tr></thead><tbody>{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum aviso disponível.") hint=_("Ative uma app que ofereça avisos para configurá-los aqui.") icon="notifications"|concept_icon %}</tbody></table></div>
+<div class="table-scroll table-stack mt-6"><table><thead><tr><th scope="col">{% translate "Aviso" %}</th><th scope="col">{% translate "Chega por" %}</th><th scope="col">{% translate "Texto" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead><tbody>{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum aviso disponível.") hint=_("Ative um aplicativo que ofereça avisos para configurá-los aqui.") icon="notifications"|concept_icon %}</tbody></table></div>
 {% endfor %}
 </div>
 {% endblock %}

@@ -210,6 +210,11 @@ svg[data-icon] {
   [data-tooltip]:focus-visible::after {
     @apply visible opacity-100 delay-300;
   }
+  /* Com o menu aberto, a dica cobriria os itens. */
+  details[open] > [data-tooltip]::after,
+  [data-tooltip][aria-expanded="true"]::after {
+    display: none;
+  }
   @media (hover: none) {
     [data-tooltip]::after {
       display: none;
@@ -279,6 +284,11 @@ svg[data-icon] {
     & button.nav-link {
       @apply w-full cursor-pointer border-0 bg-transparent text-start;
     }
+  }
+
+  /* O menu de uma linha (#1492) sai da área de rolagem da tabela enquanto está aberto. */
+  .table-scroll:has(.more-menu[open]) {
+    @apply overflow-visible;
   }
 
   /* Item destrutivo de menu (#1259): sempre o último, depois de .dropdown-separator. */
@@ -818,7 +828,7 @@ svg[data-icon] {
     @apply divide-y divide-default-subtle;
   }
   .pending-item {
-    @apply flex items-center gap-3 py-3 first:pt-0 last:pb-0;
+    @apply flex flex-wrap items-center gap-3 py-3 first:pt-0 last:pb-0 sm:flex-nowrap;
   }
   .pending-icon {
     @apply grid size-10 shrink-0 place-items-center rounded-base bg-neutral-tertiary text-body;
@@ -832,14 +842,52 @@ svg[data-icon] {
   .pending-icon.tone-brand {
     @apply bg-brand-softer text-fg-brand;
   }
+  /* On a phone the badge and the action go below the text instead of squeezing it (#1483). */
   .pending-text {
-    @apply min-w-0 flex-1;
+    @apply min-w-0 grow basis-32;
   }
   .pending-title {
     @apply block text-sm/5 font-semibold text-heading;
   }
   .pending-detail {
     @apply block text-[0.8125rem]/5 text-body-subtle;
+  }
+  a.pending-title {
+    @apply no-underline hover:underline;
+  }
+  /* A escolha e os chips de uma lista na mesma linha (#1484). */
+  .filter-row {
+    @apply mb-4 flex flex-wrap items-center gap-x-4 gap-y-3;
+    & > * {
+      @apply mb-0;
+    }
+  }
+  /* Nada pendente (#1483): uma linha, sem cartão vazio. */
+  .nothing-pending {
+    @apply m-0 flex items-center gap-2 text-sm/6 text-body;
+  }
+  /* O destaque do topo (#1483): o próximo passo da pessoa, com a ação principal. Um por tela. */
+  .now-panel {
+    @apply flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-card border border-brand-subtle bg-brand-softer p-5 [overflow-wrap:anywhere] sm:p-6;
+  }
+  .now-panel-eyebrow {
+    @apply m-0 mb-1 text-xs/4 font-semibold text-fg-brand-strong label-case;
+  }
+  .now-panel-title {
+    @apply m-0 text-xl/7 font-semibold text-heading;
+  }
+  .now-panel-detail {
+    @apply m-0 mt-1 text-sm/6 text-body;
+  }
+  .now-panel-actions {
+    @apply flex flex-wrap items-center gap-3 max-sm:w-full;
+  }
+  /* Início com a coluna lateral (#1483): duas colunas só quando há o que mostrar nela. */
+  .home-grid {
+    @apply grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem];
+  }
+  .step-counter {
+    @apply m-0 mb-1 text-xs/5 font-medium text-body-subtle tabular-nums;
   }
   .card-heading {
     @apply mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1;
@@ -2122,6 +2170,10 @@ svg[data-icon] {
   .table-scroll {
     @apply relative max-w-full overflow-x-auto rounded-card border border-default bg-neutral-primary-soft shadow-card;
   }
+  /* O menu "…" de uma linha (#1485) sai da tabela em vez de ser cortado por ela. */
+  .table-scroll:has(.more-menu[open]) {
+    overflow: visible;
+  }
   .table-scroll table {
     @apply w-full min-w-[36rem] border-collapse text-left text-sm/5 text-body tabular-nums;
   }
@@ -2191,6 +2243,10 @@ svg[data-icon] {
       @apply grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 px-0 py-1 text-start break-words;
       & > * {
         grid-column: 2;
+      }
+      /* A situação e o botão têm o tamanho do próprio texto, sem esticar pela célula. */
+      & > :is(.badge, .btn) {
+        justify-self: start;
       }
     }
     .table-stack td[data-label]:not([data-label=""])::before {
@@ -2462,10 +2518,7 @@ svg[data-icon] {
     @apply flex flex-wrap items-center gap-1.5 text-xs text-body-subtle;
   }
   .setting-toggle {
-    @apply self-start text-sm font-medium text-fg-brand md:justify-self-end;
-  }
-  details[open] > summary .setting-toggle {
-    @apply text-body-subtle;
+    @apply self-start md:justify-self-end;
   }
   .setting-form {
     @apply mb-4 grid max-w-xl gap-2 rounded-base bg-neutral-secondary-soft p-4;
@@ -2552,6 +2605,14 @@ svg[data-icon] {
     & dd {
       @apply mt-0.5 text-sm/6 break-words whitespace-pre-wrap text-heading [overflow-wrap:anywhere];
     }
+    /* Na coluna lateral, dois dados lado a lado quebrariam no meio da palavra. */
+    aside & {
+      @apply sm:grid-cols-1;
+    }
+  }
+  /* O texto do botão discreto que fecha um cartão alinha com o texto do cartão. */
+  .card p > .btn-ghost:first-child {
+    @apply -ms-3;
   }
 
   /* Botão oficial "Entrar com gov.br" (padrão visual do Design System gov.br). */

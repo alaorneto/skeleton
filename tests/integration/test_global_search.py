@@ -363,11 +363,11 @@ def test_people_provider_is_for_whom_reads_the_member_list(scenario, subtests):
     def people(user, organization, term):
         return [group for group in run(user, organization, term) if group.key == PEOPLE]
 
-    with subtests.test("by name: title, e-mail as the detail and the membership in the access area"):
+    with subtests.test("by name: title, e-mail and role as the detail and the membership in the access area"):
         (group,) = people(scenario.admin_a, scenario.a, "maria lim")
         assert group.label == "Pessoas" and group.table_key == "" and group.has_more is False
         (hit,) = group.hits
-        assert (hit.sysid, hit.label, hit.detail) == (None, "Maria Lima", maria.email)
+        assert (hit.sysid, hit.label, hit.detail) == (None, "Maria Lima", f"{maria.email} · Membro")
         assert hit.url == reverse(
             "web:access-edit",
             kwargs={"organization_id": scenario.a.pk, "resource": "memberships", "sysid": membership.pk},

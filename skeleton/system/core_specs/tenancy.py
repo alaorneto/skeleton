@@ -25,6 +25,12 @@ TABLES = (
         personal_fields=("name",),
     ),
     CoreTable(
+        "sk_tenancy.invitationgroup",
+        gettext_lazy("Grupos do convite"),
+        gettext_lazy("Grupo em que a pessoa entra ao aceitar o convite; some com o convite aceito ou revogado."),
+        scope="organization",
+    ),
+    CoreTable(
         "sk_tenancy.organizationsettings",
         gettext_lazy("Configurações da organização"),
         gettext_lazy("Nome de exibição, idioma e fuso padrão e marca da organização, editados pelo administrador."),

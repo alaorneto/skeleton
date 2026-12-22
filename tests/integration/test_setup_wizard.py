@@ -78,7 +78,7 @@ def wizard_routes(monkeypatch):
 def test_wizard_two_steps_flow_home_card_settings_and_authorization(wizard_routes, subtests):
     admin = make_person(email="admin@wizard.example.test")
     member = make_person(email="member@wizard.example.test")
-    organization = make_organization(owner=admin, slug="wizard-org", name="Clínica Exemplo")
+    organization = make_organization(owner=admin, slug="wizard-org", name="Exemplo")
     add_member(organization=organization, user=member)
 
     state = {"one": False, "two": False}
@@ -129,22 +129,22 @@ def test_wizard_two_steps_flow_home_card_settings_and_authorization(wizard_route
             resp = admin_client.get(step1_url)
             assert resp.status_code == 200
             html = resp.content.decode()
-            assert "Passo 1 de 2" in html
+            assert "Passo 1 de 3" in html
             assert f'href="{step1_url}"' in html
             assert f'href="{step2_url}"' not in html
             assert "Equipe" in html
 
-        with subtests.test("home card shows Passo 1 de 2 for admin and not for member"):
+        with subtests.test("home card shows Passo 1 de 3 for admin and not for member"):
             home = admin_client.get(dashboard_url)
             assert home.status_code == 200
             html = home.content.decode()
-            assert "Passo 1 de 2" in html
+            assert "Passo 1 de 3" in html
             assert "Unidades" in html
             assert f'href="{step1_url}"' in html
 
             member_home = member_client.get(dashboard_url)
             assert member_home.status_code == 200
-            assert "Passo 1 de 2" not in member_home.content.decode()
+            assert "Passo 1 de 3" not in member_home.content.decode()
             assert member_client.get(entry_url).status_code == 403
 
         with subtests.test("settings hub shows Configuração inicial for admin"):
@@ -161,12 +161,12 @@ def test_wizard_two_steps_flow_home_card_settings_and_authorization(wizard_route
             page = admin_client.get(step2_url)
             assert page.status_code == 200
             html = page.content.decode()
-            assert "Passo 2 de 2" in html
+            assert "Passo 2 de 3" in html
             assert f'href="{step1_url}"' in html
             assert f'href="{step2_url}"' in html
 
             home = admin_client.get(dashboard_url)
-            assert "Passo 2 de 2" in home.content.decode()
+            assert "Passo 2 de 3" in home.content.decode()
             assert f'href="{step2_url}"' in home.content.decode()
 
             with tenant_context(organization_id=organization.pk, actor=admin, source="test:wizard-service"):
@@ -179,8 +179,8 @@ def test_wizard_two_steps_flow_home_card_settings_and_authorization(wizard_route
         with subtests.test("completing all steps hides home card and marks ready"):
             state["two"] = True
             home = admin_client.get(dashboard_url)
-            assert "Passo 2 de 2" not in home.content.decode()
-            assert "Passo 1 de 2" not in home.content.decode()
+            assert "Passo 2 de 3" not in home.content.decode()
+            assert "Passo 1 de 3" not in home.content.decode()
             assert "Configure sua organização" not in home.content.decode()
 
             with tenant_context(organization_id=organization.pk, actor=admin, source="test:wizard-service-ready"):
@@ -201,7 +201,7 @@ def test_wizard_two_steps_flow_home_card_settings_and_authorization(wizard_route
                 )
             assert admin_client.get(entry_url).status_code == 404
             assert f'href="{entry_url}"' not in admin_client.get(admin_hub_url).content.decode()
-            assert "Passo 1 de 2" not in admin_client.get(dashboard_url).content.decode()
+            assert "Passo 1 de 3" not in admin_client.get(dashboard_url).content.decode()
 
 
 def test_access_service_group_members_authorized_denied_isolated_and_protected(subtests):

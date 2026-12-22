@@ -1,0 +1,29 @@
+{% extends "skeleton/web/base.html" %}
+{% load i18n %}{% block title %}{% translate "Novo fluxo" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0">
+  <nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'flows:catalog' organization_id %}">{% translate "Fluxos" %}</a></li>{% if start %}<li><a href="{% url 'flows:new' organization_id %}">{% translate "Novo fluxo" %}</a></li>{% endif %}<li><span aria-current="page">{% if start == "approval" %}{% translate "Aprovação simples" %}{% elif start == "copy" %}{% translate "Duplicar um fluxo" %}{% elif start %}{% translate "Começar do zero" %}{% else %}{% translate "Novo fluxo" %}{% endif %}</span></li></ol></nav>
+  <h1>{% if start == "approval" %}{% translate "Aprovação simples" %}{% elif start == "copy" %}{% translate "Duplicar um fluxo" %}{% elif start %}{% translate "Começar do zero" %}{% else %}{% translate "Novo fluxo" %}{% endif %}</h1>
+  <p class="page-description">{% if start == "approval" %}{% translate "Alguém pede e outra pessoa aprova ou recusa. Dá para mudar tudo depois." %}{% elif start == "copy" %}{% translate "A cópia nasce como rascunho; o original não muda." %}{% elif start %}{% translate "Dê o nome e diga o que é pedido. As etapas você cria em seguida." %}{% else %}{% translate "Escolha como quer começar. Dá para mudar depois." %}{% endif %}</p>
+</div></div>
+{% include "skeleton/web/components/flow-steps.html" with steps=steps %}
+{% if start == "copy" and not sources %}
+<div class="card mt-5"><h2>{% translate "Nenhum fluxo para copiar" %}</h2><p class="mt-1">{% translate "Só dá para copiar os fluxos publicados pela organização e os que um aplicativo oferece para isso." %}</p>
+  <div class="form-actions"><a class="btn btn-secondary" href="{% url 'flows:new' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar" %}</a><a class="btn btn-primary" href="?start=approval">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Criar uma aprovação simples" %}</a></div></div>
+{% elif not start %}
+<form method="get" class="card mt-5">
+  {% include "skeleton/web/components/form-fields.html" with form=form %}
+  <div class="form-actions"><a class="btn btn-secondary" href="{% url 'flows:catalog' organization_id %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Continuar" %}</button></div>
+</form>
+{% else %}
+<form method="post" class="card mt-5">{% csrf_token %}
+  {% include "skeleton/web/components/form-errors.html" with form=form %}
+  {% include "skeleton/web/components/form-fields.html" with form=form %}
+  <div class="form-actions"><a class="btn btn-secondary" href="{% url 'flows:new' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar" %}</a>
+  {% if start == "approval" %}<button type="submit" class="btn btn-secondary" name="intent" value="save">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar rascunho" %}</button><button type="submit" class="btn btn-primary" name="intent" value="publish">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% translate "Criar e publicar" %}</button>
+  {% elif start == "copy" %}<button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="copy" class="size-4" only %}{% translate "Criar cópia" %}</button>
+  {% else %}<button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Criar rascunho" %}</button>{% endif %}</div>
+</form>
+{% if diagram %}{% include "skeleton/flows/diagram.html" %}{% endif %}
+{% endif %}
+{% endblock %}

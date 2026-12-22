@@ -1,5 +1,7 @@
 """The public page of an organization on its own address (#623), on PostgreSQL with the runtime role."""
 
+from uuid import uuid4
+
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection
@@ -7,7 +9,9 @@ from django.test import Client
 from django.urls import reverse
 
 from skeleton.common.exceptions import ConcurrentUpdate
+from skeleton.tenancy.context import request_context
 from skeleton.testing.service_api import FIXTURE_PASSWORD, acting_as, build_service_scenario
+from tests.integration.appearance_support import platform_admin
 from tests.site_support import PLATFORM_HOST, disable_site, enable_site, host_of, site_client, sites  # noqa: F401
 from tests.support import login
 
@@ -211,18 +215,81 @@ def test_only_the_administrator_edits_with_cas(scenario, subtests, monkeypatch):
             save(scenario, scenario.a, {"version": 1, "blocks": [{"type": "tasks"}]}, revision=2)
 
 
-def test_the_editor_warns_when_the_address_is_off(scenario):
+def _post(client, url, **data):
+    return client.post(url, {**data, "csrfmiddlewaretoken": client.cookies["csrftoken"].value})
+
+
+def _public_editor(organization, suffix=""):
+    return reverse("web:organization-page-public" + suffix, kwargs={"organization_id": organization.pk})
+
+
+def test_the_editor_says_what_is_missing_for_visitors_and_turns_the_address_on(scenario, subtests):
+    """Draft, published off the air and on the air (#1489); the last step is one POST with CAS."""
     from skeleton.tenancy.organization_settings import current_settings
 
     with acting_as(scenario.admin_a, scenario.a):
         revision = current_settings().revision
     disable_site(scenario, scenario.a, revision=revision)
     admin = login(scenario.admin_a, password=FIXTURE_PASSWORD)
-    html = admin.get(
-        reverse("web:organization-page-public", kwargs={"organization_id": scenario.a.pk})
-    ).content.decode()
-    assert "A página só aparece no endereço próprio da organização, que está desligado." in html
-    assert reverse("web:organization-settings", kwargs={"organization_id": scenario.a.pk}) in html
+    editor, address = _public_editor(scenario.a), _public_editor(scenario.a, "-address")
+    with subtests.test("draft"):
+        html = admin.get(editor).content.decode()
+        assert "Só quem administra vê esta página" in html and "Publicar página" in html
+        assert "Ligar endereço próprio" not in html
+    save(scenario, scenario.a, PAGE_A)
+    with subtests.test("published, off the air"):
+        html = admin.get(editor).content.decode()
+        assert "Publicada, fora do ar" in html and "Falta 1 passo" in html and f'action="{address}"' in html
+        assert "visível para qualquer pessoa" in html and "Despublicar" in html
+    with subtests.test("denied"):
+        assert admin.get(address).status_code == 405
+        member = login(scenario.member, password=FIXTURE_PASSWORD)
+        assert _post(member, address, revision=revision + 1).status_code == 404
+        assert _post(admin, _public_editor(scenario.b, "-address"), revision=0).status_code == 404
+        stale = _post(admin, address, revision=revision)
+        assert stale.status_code == 409 and "As configurações mudaram" in stale.content.decode()
+        assert mirror(scenario.a) is None  # Never on the air.
+    with subtests.test("on the air"):
+        assert _post(admin, address, revision=revision + 1).status_code == 302
+        assert mirror(scenario.a)[0] is True
+        html = admin.get(editor).content.decode()
+        assert "No ar" in html and "Copiar endereço" in html and "Falta 1 passo" not in html
+        assert anonymous(scenario.a).get("/").status_code == 200
+
+
+def test_the_editor_explains_an_address_the_platform_locked_off(scenario):
+    from skeleton.tenancy.organization_settings import current_settings
+    from skeleton.tenancy.setting_locks import lock_setting
+
+    with acting_as(scenario.admin_a, scenario.a):
+        revision = current_settings().revision
+    disable_site(scenario, scenario.a, revision=revision)
+    save(scenario, scenario.a, PAGE_A)
+    platform = platform_admin("page-locker@example.test")
+    with request_context(actor=platform, request_id=uuid4(), source="test:page-lock"):
+        lock_setting(
+            actor=platform,
+            organization=scenario.a,
+            key="organization.site_enabled",
+            value=False,
+            reason="Política da plataforma",
+        )
+    admin = login(scenario.admin_a, password=FIXTURE_PASSWORD)
+    html = admin.get(_public_editor(scenario.a)).content.decode()
+    assert "foi desligado pela plataforma" in html and "Ligar endereço próprio" not in html
+    with acting_as(scenario.admin_a, scenario.a):
+        revision = current_settings().revision
+    refused = _post(admin, _public_editor(scenario.a, "-address"), revision=revision)
+    assert refused.status_code == 409 and mirror(scenario.a) is None
+
+
+def test_deleting_a_block_shows_its_text_before_the_confirmation(scenario):
+    save(scenario, scenario.a, PAGE_A)
+    admin = login(scenario.admin_a, password=FIXTURE_PASSWORD)
+    url = reverse("web:organization-page-public-delete", kwargs={"organization_id": scenario.a.pk, "index": 0})
+    html = admin.get(url).content.decode()
+    assert "Excluir o bloco Acme para você" in html and "Destaque, bloco 1" in html
+    assert "é preciso escrever de novo" in html and _public_editor(scenario.a) in html
 
 
 def test_the_contact_block_uses_the_controls_of_its_data(scenario):

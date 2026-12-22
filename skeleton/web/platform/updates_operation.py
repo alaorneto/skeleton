@@ -5,6 +5,7 @@ rescue codes, diagnostics and repairs.
 import re
 
 from django.contrib import messages
+from django.db.models import Q
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -38,6 +39,7 @@ from skeleton.system.releases import (
     submission_can_retry,
 )
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
+from skeleton.web.fragments import operation_status_response
 
 from .guards import platform_page
 from .updates_common import (
@@ -46,6 +48,7 @@ from .updates_common import (
     PLATFORM,
     TARGET_SESSION_KEY,
     _area,
+    _component_names,
     _context,
     _described,
     _error,
@@ -55,16 +58,28 @@ from .updates_common import (
     area_of,
     describe_plan,
     error_text,
+    running_app_names,
+    running_core,
 )
 from .updates_forms import (
     ConfirmationForm,
     RecoveryForm,
 )
 from .updates_paths import toward_target, update_paths
+from .updates_progress import (
+    current_step,
+    now_card,
+    operation_facts,
+    operation_steps,
+    outcome,
+    plan_title,
+    running_message,
+)
 from .updates_sources import _actor_label, _emails
 from .updates_text import (
     DIAGNOSTIC_CHECK_TEXT,
     ERROR_TEXT,
+    LOG_STEP_TEXT,
     REPAIR_TEXT,
     _text,
     diagnostic_sentence,
@@ -113,16 +128,51 @@ def operations(request):
     filters = [
         {"label": gettext("Em aberto e executadas"), "url": f"{base}?area={area}", "current": not closed},
         {
-            "label": gettext("Descartadas, substituídas e vencidas"),
+            "label": gettext("Encerradas sem rodar"),
             "url": f"{base}?area={area}&estado=encerradas",
             "current": closed,
         },
     ]
+    operations = _described(rows[:50])
+    names = _emails(operation.created_by for operation in operations)
+    for operation in operations:
+        operation.prepared_by = names.get(operation.created_by)  # A removed account stays out.
     return render(
         request,
         "skeleton/web/platform/updates/operations.html",
-        _context(area, "history", operations=_described(rows[:50]), filters=filters, closed=closed),
+        _context(area, "history", operations=operations, filters=filters, closed=closed),
     )
+
+
+def approve_operation(request, response, operation_id, *, revision, force_window=False, retry=False):
+    """Approve a recorded plan (or deliver its approval again); ``True`` when the agent may start.
+
+    Shared by the page of a kept plan and the preview page (#1492): ``confirm_operation`` locks the
+    row, compares the revision and reads the agent's generation again. On success, this browser gets
+    the rescue console's session in ``response``; a refusal says what changed, in a message.
+    """
+    try:
+        if retry:
+            retry_submission(user=request.user, operation_id=operation_id, revision=revision)
+        else:
+            confirm_operation(
+                user=request.user, operation_id=operation_id, revision=revision, force_window=force_window
+            )
+    except ConcurrentUpdate:
+        # Inside the shell, never a bare 409 (#821): the page says what changed.
+        messages.error(
+            request,
+            gettext(
+                "O plano mudou ou a instalação mudou desde a prévia. Confira o estado abaixo e, "
+                "se ele venceu, prepare a atualização de novo."
+            ),
+        )
+        return False
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+        return False
+    _give_rescue_session(request, response, operation_id)
+    return True
 
 
 @platform_page(capability="updates.operate", writes=True)
@@ -136,34 +186,17 @@ def operation(request, operation_id):
         if not form.is_valid() or form.cleaned_data["plan_digest"] != row.plan_digest:
             messages.error(request, gettext("A confirmação não corresponde a este plano. Confira o plano de novo."))
             return redirect("platform:updates-operation", operation_id=row.pk)
-        approved = False
-        try:
-            if request.POST.get("intent") == "retry":
-                retry_submission(user=request.user, operation_id=row.pk, revision=form.cleaned_data["revision"])
-            else:
-                confirm_operation(
-                    user=request.user,
-                    operation_id=row.pk,
-                    revision=form.cleaned_data["revision"],
-                    force_window=request.POST.get("force_window") == "on",
-                )
-            approved = True
-        except ConcurrentUpdate:
-            # Inside the shell, never a bare 409 (#821): the page says what changed.
-            messages.error(
-                request,
-                gettext(
-                    "O plano mudou ou a instalação mudou desde a prévia. Confira o estado abaixo e, "
-                    "se ele venceu, prepare a atualização de novo."
-                ),
-            )
-        except (ValueError, RuntimeError, OSError) as exc:
-            _error(request, exc)
         response = redirect("platform:updates-operation", operation_id=row.pk)
-        if approved:
-            _give_rescue_session(request, response, row.pk)
+        approve_operation(
+            request,
+            response,
+            row.pk,
+            revision=form.cleaned_data["revision"],
+            force_window=request.POST.get("force_window") == "on",
+            retry=request.POST.get("intent") == "retry",
+        )
         return response
-    status_url, stale, summary = None, False, None
+    status_url, stale, summary, names = None, False, None, running_app_names()
     if row.state == "preview":
         # Only reads (#821): a plan of an older generation is shown as expired, never approvable.
         inventory = _inventory()
@@ -172,12 +205,10 @@ def operation(request, operation_id):
         from .updates import plan_summary  # The planning screens import this module.
 
         summary = plan_summary(row.plan or {}, inventory or None)
+        names = {**names, **_component_names(inventory)}
     elif row.state not in CLOSED_PREVIEW_STATES:
         try:
-            status = agent_client().operation(str(row.pk))  # No row lock while waiting for the agent.
-            row = DeploymentOperation.objects.select_for_update().get(pk=row.pk)
-            reconcile_operation(row, status)
-            status_url = status.get("status_url")
+            row, status_url = _follow(row)
         except (ConcurrentUpdate, ValueError, RuntimeError, OSError) as exc:
             _error(request, exc)
     next_steps = None
@@ -192,34 +223,76 @@ def operation(request, operation_id):
         except (ValueError, RuntimeError, OSError, TypeError):
             next_steps = None  # Only hides the section; the operation page never breaks for it.
     closed = row.state in CLOSED_PREVIEW_STATES
-    error = ERROR_TEXT.get(row.error_code) if row.error_code else None
-    row.target = describe_plan(row.plan)
+    where = "closed" if closed else "stale" if stale else outcome(row)
+    steps = [] if closed or where in ("preview", "stale") else operation_steps(row)
+    title = plan_title(row.plan, "approve" if where == "preview" else where, names)
+    row.target = describe_plan(row.plan, names)
     return render(
         request,
         "skeleton/web/platform/updates/operation.html",
         _context(
             area_of(row.operation),
-            "history" if closed else None,
-            flow=None if closed else "approve" if row.state == "preview" else "follow",
+            flow=None if closed else FLOW_OF.get(where, "review"),
+            updates_crumb=True,
+            plan_title=title,
+            outcome=where,
+            now=None if closed else now_card(row, running_core().get("version"), steps),
+            steps=steps,
+            facts=operation_facts(row),
+            prepared_by=_emails([row.created_by]).get(row.created_by),  # A removed account stays out.
+            step=current_step(row, steps) or "start",
             next_steps=next_steps,
             operation=row,
             closed=closed,
             stale=stale,
             summary=summary,
-            error_text=error,
+            error_text=ERROR_TEXT.get(row.error_code) if row.error_code else None,
             confirmation_form=ConfirmationForm(
                 initial={"revision": row.revision, "plan_digest": row.plan_digest},
                 rolling=(row.plan or {}).get("rollout_mode") == "rolling",
             ),
             status_url=status_url,
             # Where this goes on if the update leaves the site in maintenance (#1230).
-            rescue_path=RESCUE_PATH if row.state in (*ACTIVE_STATES, "failed") else None,
+            rescue_path=RESCUE_PATH if row.state in ("preview", *ACTIVE_STATES, "failed") and not stale else None,
             can_retry=submission_can_retry(row),
             recovery_form=RecoveryForm(initial={"revision": row.revision})
             if row.state in ("failed", "interrupted")
             else None,
         ),
     )
+
+
+# The step of the flow each outcome is in (#1492): "preview" and "stale" are still the first one.
+FLOW_OF = {"running": "follow", "done": "result", "failed": "result", "undone": "result"}
+
+
+def _follow(row):
+    """The row with what the agent says now, and the address of the independent follow-up, if any."""
+    status = agent_client().operation(str(row.pk))  # No row lock while waiting for the agent.
+    row = DeploymentOperation.objects.select_for_update().get(pk=row.pk)
+    reconcile_operation(row, status)
+    return row, status.get("status_url")
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def operation_state(request, operation_id, step):
+    """Where an operation is (#1492), for the box of its page; a new step or the end redraws the page.
+
+    ``step`` is the one the page shows. The agent out of reach is not the end of the operation: the
+    box keeps what the last answer said.
+    """
+    row = get_object_or_404(DeploymentOperation.objects, pk=operation_id)
+    page = reverse("platform:updates-operation", kwargs={"operation_id": row.pk})
+    if row.state not in CLOSED_PREVIEW_STATES and row.state != "preview":
+        try:
+            row, _status_url = _follow(row)
+        except (ConcurrentUpdate, ValueError, RuntimeError, OSError):
+            pass
+    steps = operation_steps(row)
+    if outcome(row) != "running" or row.state == "submission_failed" or (current_step(row, steps) or "start") != step:
+        return operation_status_response("done", "", page)
+    return operation_status_response("running", running_message(row, steps))
 
 
 @platform_page(capability="updates.operate", writes=True)
@@ -396,13 +469,34 @@ def rescue(request):
 def logs(request, run_id):
     """The command logs of an operation, a plan or an agent build (#1232); the agent's text loads after.
 
+    The page says whose log it is (#1492): the operation, found by its identifier or its plan's.
+
     Reading needs a recent authentication: the text is redacted by the agent, yet it is what the
     commands printed on the server.
     """
     return render(
         request,
         "skeleton/web/platform/updates/logs.html",
-        _context(PLATFORM, "history", run_id=str(run_id)),
+        _log_context(run_id),
+    )
+
+
+def _log_context(run_id):
+    row = DeploymentOperation.objects.filter(Q(pk=run_id) | Q(plan__id=str(run_id))).order_by("-created_at").first()
+    if row is None:  # An agent build, or a preview that was never recorded.
+        return _context(PLATFORM, run_id=str(run_id), log_title=gettext("Log dos comandos"), updates_crumb=True)
+    names, kind = running_app_names(), outcome(row)
+    kind = "closed" if row.state in CLOSED_PREVIEW_STATES else "approve" if kind == "preview" else kind
+    return _context(
+        area_of(row.operation),
+        run_id=str(run_id),
+        log_title=plan_title(row.plan, "log", names),
+        trail=[
+            {
+                "label": plan_title(row.plan, kind, names),
+                "url": reverse("platform:updates-operation", kwargs={"operation_id": row.pk}),
+            }
+        ],
     )
 
 
@@ -437,6 +531,7 @@ def logs_panel(request, run_id, step=None):
             "history",
             run_id=str(run_id),
             logs=logs,
+            log_steps=_log_steps(logs),
             agent_error=agent_error,
             missing=missing,
             reauthenticate=reauthenticate,
@@ -445,6 +540,20 @@ def logs_panel(request, run_id, step=None):
         title=gettext("Log"),
         back="platform:updates-operations",
     )
+
+
+def _log_steps(logs):
+    """The steps of a run in plain words, the one on the page marked."""
+    shown = ((logs or {}).get("step") or {}).get("name")
+    return [
+        {
+            "number": row["name"][:2],
+            "label": LOG_STEP_TEXT.get(row["name"][3:], row["name"][3:]),
+            "name": row["name"],
+            "current": row["name"] == shown,
+        }
+        for row in (logs or {}).get("steps", ())
+    ]
 
 
 @platform_page(capability="updates.operate", writes=True)
@@ -498,6 +607,7 @@ def rescue_code(request):
         _context(
             PLATFORM,
             "rescue",
+            page="rescue-code",
             code=_text(made["code"], 64),
             expires_at=_text(made.get("expires_at"), 64),
             rescue_url=request.build_absolute_uri(RESCUE_PATH),
@@ -683,7 +793,7 @@ class _Coded(Exception):
 @require_safe
 def prune(request):
     """What a prune removes (#1234): the agent's list loads after; removing asks for confirmation."""
-    return render(request, "skeleton/web/platform/updates/prune.html", _context(PLATFORM, "diagnostics"))
+    return render(request, "skeleton/web/platform/updates/prune.html", _context(PLATFORM, "diagnostics", page="prune"))
 
 
 @platform_page(capability="updates.operate", writes=True)

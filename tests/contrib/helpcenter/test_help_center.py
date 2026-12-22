@@ -23,6 +23,13 @@ SEARCH_ARTICLE = "skeleton_helpcenter/como-buscar"
 ADMIN_ARTICLE = "skeleton_helpcenter/publicar-artigos"
 # The member article on inline images (#1374), last of the category.
 IMAGES_ARTICLE = "skeleton_helpcenter/inserir-imagens"
+ACCOUNT_ARTICLES = [
+    f"skeleton_helpcenter/{slug}" for slug in ("aceitar-convite", "pedir-para-entrar", "trocar-a-senha")
+]
+PEOPLE_ARTICLES = [
+    f"skeleton_helpcenter/{slug}"
+    for slug in ("convidar-uma-pessoa", "retirar-um-convite", "papeis-e-grupos", "exigir-dois-fatores")
+]
 
 
 def home(org):
@@ -42,7 +49,10 @@ def test_pages_follow_the_app_and_the_audience(helpdesk, login, subtests):
         assert "Como usar a Ajuda" in page.text and "Artigos dos aplicativos" not in page.text
         assert member.get(article_url(helpdesk.a, ADMIN_ARTICLE)).status_code == 404
     with subtests.test("administrator sees both"):
-        assert "Artigos dos aplicativos" in admin.get(home(helpdesk.a)).text
+        page = admin.get(home(helpdesk.a))
+        assert "Pessoas e acesso" in page.text and admin.get(article_url(helpdesk.a, ADMIN_ARTICLE)).status_code == 200
+        # "Para começar" is for everyone: never an administration article (#1491).
+        assert {item.audience for item in page.context["start"]} == {"member"}
     with subtests.test("not active in B"):
         assert login(helpdesk.bob).get(home(helpdesk.b)).status_code == 404
     with subtests.test("article page"):
@@ -53,7 +63,8 @@ def test_pages_follow_the_app_and_the_audience(helpdesk, login, subtests):
         assert "<script" not in page.text.split('class="markdown"', 1)[1].split("</article>", 1)[0]
     with subtests.test("category page"):
         url = reverse("help:category", kwargs={"organization_id": helpdesk.a.pk, "category_id": "primeiros-passos"})
-        assert "Como usar a Ajuda" in member.get(url).text
+        page = member.get(url)
+        assert "Como usar a Ajuda" in page.text and page.context["description"].startswith("Como usar a Ajuda, ")
         missing = reverse("help:category", kwargs={"organization_id": helpdesk.a.pk, "category_id": "nada"})
         assert member.get(missing).status_code == 404
     with subtests.test("origin route is a known route name only"):
@@ -77,7 +88,7 @@ def test_help_service_contract(helpdesk):
         # Other first-party apps installed with the center may add their own categories and articles.
         assert "primeiros-passos" in [item.id for item in service.categories(actor=actor)]
         keys = [item.key for item in service.articles(actor=actor, app_label="skeleton_helpcenter")]
-        assert keys == [MEMBER_ARTICLE, SEARCH_ARTICLE, IMAGES_ARTICLE]
+        assert keys == [MEMBER_ARTICLE, SEARCH_ARTICLE, IMAGES_ARTICLE, *ACCOUNT_ARTICLES]
         data = service.article(actor=actor, key=MEMBER_ARTICLE)
         # The admin article between them is skipped for a member.
         assert data.toc[0].anchor == "secao-navegar-pelas-categorias" and data.next == SEARCH_ARTICLE
@@ -96,6 +107,8 @@ def test_help_service_contract(helpdesk):
             ADMIN_ARTICLE,
             SEARCH_ARTICLE,
             IMAGES_ARTICLE,
+            *ACCOUNT_ARTICLES,
+            *PEOPLE_ARTICLES,
         }
     with acting_as(helpdesk.bob, helpdesk.b) as actor, pytest.raises(Unavailable):
         service.categories(actor=actor)  # The app is off in B.
@@ -138,11 +151,31 @@ def test_sources_and_slot_actions(helpdesk, login):
         assert page.status_code == 200
         assert "Base de conhecimento" in page.text and "Política interna" in page.text
         assert "evil.example" not in page.text and "Quebrada" not in page.text
-        assert "Abrir chamado" in page.text
+        assert page.text.count("Abrir chamado") == 1  # Once, at the end (#1491).
     finally:
         for source in sources:
             content.unregister_article_source(source.name)
         uncontribute(action.name)
+
+
+def test_who_cannot_open_a_ticket_learns_whom_to_ask_only_if_the_organization_allows(helpdesk, login):
+    """#1491: the names come from the app's configuration switch; the email keeps its own guard."""
+    from django.db import transaction
+
+    from skeleton.system.models import AppInstallation
+    from skeleton.tenancy.context import system_context
+
+    member, admin = login(helpdesk.alice), login(helpdesk.admin)
+    page = member.get(home(helpdesk.a)).text
+    assert "Fale com quem administra a organização." in page
+    with transaction.atomic(), system_context(reason="test:help-contact", organization_id=helpdesk.a.pk):
+        record = AppInstallation.all_objects.get(app_label="skeleton_helpcenter")
+        record.configuration = {"show_administrators": True}
+        record.save(update_fields={"configuration"})
+    page = member.get(home(helpdesk.a)).text
+    main = page.split("<main", 1)[1].split("</main>", 1)[0]
+    assert "Fale com quem administra a organização:" in main and helpdesk.admin.email not in main
+    assert helpdesk.admin.email in admin.get(home(helpdesk.a)).text
 
 
 def test_previous_and_next_follow_the_category(helpdesk):

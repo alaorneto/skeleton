@@ -93,7 +93,7 @@ O `id` é `<app_label>.<nome>` da própria app, com até 64 caracteres e único 
 
 **Artigos de ajuda.** No formato 2, `runtime.help` declara o diretório dos artigos de uso da app (`{"root": "help"}`), dentro da app e fora de `migrations/`, `templates/`, `static/`, `docs/` e `wheels/`. Exige piso `HELP_CORE_MINIMUM` (0.25.0) em `compatibility.skeleton`. O formato do diretório e a central que os mostra estão em [artigos de ajuda e central de Ajuda](#artigos-de-ajuda-e-central-de-ajuda); artigos inválidos são bloqueados em `package build`, reportados em `package doctor` (`help_invalid`) e convertidos em `skeleton.E071` na carga.
 
-**Integrações externas.** No formato 2, quatro chaves declaram o que a app troca com o mundo de fora ([integrações externas das apps](#integrações-externas-das-apps)): `runtime.outbound_hosts` (até 64 nomes DNS exatos, desde 0.40.0 ([#1476](https://github.com/alaorneto/skeleton/issues/1476)), e até 16 antes; minúsculos, com `:porta` opcional de 1 a 65535; sem curinga, esquema, caminho, credencial nem IP), `runtime.secret_fields` (até 16 segredos `{"name", "label", "help_text", "scope"}`, `name` único em `[a-z][a-z0-9_]{0,39}` nos dois escopos e diferente dos campos de configuração; `scope` é `"organization"`, o padrão, ou `"instance"`, desde 0.23.0), `runtime.inbound_webhooks` (até 8 `{"code", "label"}`) e `runtime.public_links` (até 16 `{"scope", "label", "permanent", "query", "accepts_post", "failure_limit"}`; `permanent` e `query`, de 1 a 5 nomes de parâmetro em `[A-Za-z_][A-Za-z0-9_]{0,39}`, desde 0.33.0; `accepts_post`, só com `permanent`, e `failure_limit`, de 1 a 100 e só com `accepts_post`, desde 0.37.0). Uma biblioteca first-party só declara `outbound_hosts`. `package build` grava em `compatibility.skeleton` o piso `APP_INTEGRATIONS_CORE_MINIMUM` (0.22.0) quando a app usa qualquer uma delas; um núcleo anterior recusa a chave como desconhecida. Um segredo com `"scope": "instance"` eleva o piso a `INSTANCE_SECRETS_CORE_MINIMUM` (0.23.0), um link com `permanent` ou `query`, a `PERMANENT_PUBLIC_LINKS_CORE_MINIMUM` (0.33.0), e um com `accepts_post`, a `POSTING_PUBLIC_LINKS_CORE_MINIMUM` (0.37.0).
+**Integrações externas.** No formato 2, quatro chaves declaram o que a app troca com o mundo de fora ([integrações externas das apps](#integrações-externas-das-apps)): `runtime.outbound_hosts` (até 64 nomes DNS exatos, desde 0.40.0 ([#1476](https://github.com/alaorneto/skeleton/issues/1476)), e até 16 antes; minúsculos, com `:porta` opcional de 1 a 65535; sem curinga, esquema, caminho, credencial nem IP), `runtime.secret_fields` (até 16 segredos `{"name", "label", "help_text", "scope"}`, `name` único em `[a-z][a-z0-9_]{0,39}` nos dois escopos e diferente dos campos de configuração; `scope` é `"organization"`, o padrão, ou `"instance"`, desde 0.23.0), `runtime.inbound_webhooks` (até 8 `{"code", "label"}`) e `runtime.public_links` (até 16 `{"scope", "label", "permanent", "query", "accepts_post", "failure_limit"}`; `permanent` e `query`, de 1 a 5 nomes de parâmetro em `[A-Za-z_][A-Za-z0-9_]{0,39}`, desde 0.33.0; `accepts_post`, só com `permanent`, e `failure_limit`, de 1 a 100 e só com `accepts_post`, desde 0.37.0). `runtime.connection_steps` (desde 0.42.0, [#1486](https://github.com/alaorneto/skeleton/issues/1486)) conta, em até 8 passos `{"title", "detail", "webhook", "secret"}`, o que a organização faz para ligar a app ao provedor: `webhook` aponta um código de `inbound_webhooks` e `secret`, um segredo com escopo de organização, no máximo um dos dois por passo e sem repetir. Uma biblioteca first-party só declara `outbound_hosts`. `package build` grava em `compatibility.skeleton` o piso `APP_INTEGRATIONS_CORE_MINIMUM` (0.22.0) quando a app usa qualquer uma delas; um núcleo anterior recusa a chave como desconhecida. Um segredo com `"scope": "instance"` eleva o piso a `INSTANCE_SECRETS_CORE_MINIMUM` (0.23.0), um link com `permanent` ou `query`, a `PERMANENT_PUBLIC_LINKS_CORE_MINIMUM` (0.33.0), e um com `accepts_post`, a `POSTING_PUBLIC_LINKS_CORE_MINIMUM` (0.37.0); `connection_steps`, a `CONNECTION_STEPS_CORE_MINIMUM` (0.42.0).
 
 **Temas da instância embarcados.** No formato 2, `runtime.instance_themes` declara até 4 temas trazidos pela app (`{"slug": "aurora", "path": "themes/aurora"}`), com `slug` único em `[a-z][a-z0-9-]{0,31}` e `path` dentro da app (fora de `migrations/`, `templates/`, `static/`, `docs/` e `wheels/`, sem sobreposição entre temas), no formato do [pacote de tema](appearance.md#pacote-de-tema). Exige piso `INSTANCE_THEMES_CORE_MINIMUM` (0.3.0) em `compatibility.skeleton`. O `theme.json` deve declarar `id` igual a `<app_id>.theme.<slug>` e faixa `compatibility.skeleton` cobrindo a menor versão do núcleo aceita pela app. Temas inválidos são bloqueados em `package build`, reportados em `package doctor` (`instance_theme_invalid`) e convertidos em `skeleton.E047` na carga (ficando fora do catálogo sem derrubar o processo). O roteiro completo de autoria — incluindo `skeleton_startapp --with-theme <slug>` e `skeleton.testing.appearance.assert_app_themes_valid` — está em [criar e publicar um tema](themes.md#publicar-junto-de-uma-app), com exemplo em `examples/themes/caderno/`.
 
@@ -118,13 +118,13 @@ Nos templates de apps:
 
 **Instalação global vs. ativação por organização.** Instalar torna o código e as migrations disponíveis no ambiente compartilhado; ativar autoriza uma organização específica a usar a app, sem instalar pacotes Python nem executar DDL. `/o/<org>/apps/` gerencia ativação e configuração exibindo a versão declarada. O estado fica persistido em `AppInstallation` (`OrganizationRecord` com UUID, infraestrutura de migration e auditoria). Se uma configuração persistida deixar de caber no manifesto (por exemplo, campo removido), apenas aquela app naquela organização é bloqueada (`configuration_valid` falso, recusa em `require_application_enabled` e remoção do menu): a tela explica o problema e nem página nem API permitem sobrescrever — a correção deve vir por data migration.
 
-**Primeiros passos numa organização vazia (#1077).** Enquanto nenhuma app está em uso na organização, o início, o menu e `/o/<org>/apps/` mostram a quem tem `apps.manage` o cartão "Comece por aqui": liberar (a plataforma oferece a app à organização), ativar e convidar pessoas. O link para a página da organização na Plataforma aparece só para quem já administra a plataforma; quem não administra lê que deve pedir a liberação a quem administra a organização. Em `/o/<org>/apps/`, cada app liberada e desativada tem o botão **Ativar** (`POST /o/<org>/apps/<app_label>/activate/`, com CSRF e a revisão da ativação como CAS), que liga a app mantendo a configuração e confirma com o nome dela ("Anotações ativado."); a ativação travada pela plataforma, a dependência desativada e a revisão antiga voltam como mensagem na lista. Salvar o formulário de configuração também confirma o que foi feito. Na Plataforma, a tabela de aplicativos da organização oferece **Liberar** (a disponibilidade da app) para o que ainda não foi oferecido. Dependências e métricas de limite aparecem pelo nome de exibição: a métrica de uma app sem `label` aparece como "<nome da app>: <nome da métrica>", e `register_quota_metric` aceita `label=` desde 0.16.0.
+**Primeiros passos numa organização vazia (#1077).** Enquanto nenhuma app está em uso na organização, o início, o menu e `/o/<org>/apps/` mostram a quem tem `apps.manage` o cartão "Comece por aqui": liberar (a plataforma oferece a app à organização), ativar e convidar pessoas. O link para a página da organização na Plataforma aparece só para quem já administra a plataforma; quem não administra lê que deve pedir a liberação a quem administra a organização. Em `/o/<org>/apps/`, cada app liberada e desativada tem o botão **Ativar** (`POST /o/<org>/apps/<app_label>/activate/`, com CSRF e a revisão da ativação como CAS), que liga a app mantendo a configuração. Ativar leva direto a **Quem usa** (`/o/<org>/apps/<app_label>/admin/people/`, desde 0.42.0, [#1486](https://github.com/alaorneto/skeleton/issues/1486)) quem tem `access.manage`, quando a app tem [perfis de acesso](access-control.md#perfis-de-acesso-das-apps) e ninguém a usa ainda; os demais ficam na página da app, com o próximo passo na mensagem. A ativação travada pela plataforma, a dependência desativada e a revisão antiga voltam como mensagem na lista. Salvar o formulário de configuração também confirma o que foi feito. Na Plataforma, a tabela de aplicativos da organização oferece **Liberar** (a disponibilidade da app) para o que ainda não foi oferecido. Dependências e métricas de limite aparecem pelo nome de exibição: a métrica de uma app sem `label` aparece como "<nome da app>: <nome da métrica>", e `register_quota_metric` aceita `label=` desde 0.16.0.
 
 A configuração JSON é integralmente redigida na auditoria; segredos pertencem exclusivamente à configuração privada do deployment, nunca ao JSON organizacional. Sem linha persistida em `AppInstallation`, a app permanece **desativada** na organização (`default_enabled` no manifesto não ativa apps). Na API, `If-Match` é obrigatório — use revisão virtual `"0"` na primeira gravação e a revisão atual nas seguintes — garantindo CAS, enquanto o bloqueio de `Organization` serializa a validação de dependências.
 
 Configurar apps exige a capacidade `apps.manage` (gestor de apps `app_manager` ou administrador); quem não a possui recebe 404 no painel e na API. O painel lista apenas apps disponíveis para a organização; uma app ativa posteriormente retirada pela plataforma aparece sinalizada, com negócio bloqueado, aceitando apenas desativação (outros `PUT` retornam 400 `app_unavailable`). Telas organizacionais `custom` com `organization_admin_only` no manifesto também exigem `apps.manage` (o nome do campo permanece por compatibilidade).
 
-**Como uma app aparece em Configurações.** Basta declarar as telas em `runtime.administration.screens`: cada tela `scope: "organization"` (a `configuration` gerada pelo núcleo ou uma `custom` com `url_name` próprio) vira uma entrada do grupo **Apps** da área de configuração da organização enquanto a app estiver efetiva, para quem tem `apps.manage`; cada tela `scope: "platform"` com handler registrado vira uma entrada do grupo **Apps** no menu da plataforma. O rótulo é o `label` da tela, a ordem segue a `order` e o ícone é o da primeira entrada de `navigation` da app. Uma tela `custom` de organização pode ainda declarar `"require": "<app_label>.<nome>"`, uma condição registrada com `register_admin_requirement` em `ready()` que, com motivo, abre a tela só para leitura e recusa gravações com 403 (piso `ADMIN_REQUIREMENT_CORE_MINIMUM`, 0.15.0; veja [condição da tela](application-admin-ui-plan.md#condição-da-tela-require)).
+**Como uma app aparece em Configurações.** Basta declarar as telas em `runtime.administration.screens`: cada tela `scope: "organization"` (a `configuration` gerada pelo núcleo ou uma `custom` com `url_name` próprio) vira uma aba da área que nomeia em `settings_area` ou, sem ela, é aberta por **Configuração › Aplicativos** enquanto a app estiver efetiva, para quem tem `apps.manage`; cada tela `scope: "platform"` com handler registrado vira uma entrada do grupo **Apps** no menu da plataforma. O rótulo é o `label` da tela, a ordem segue a `order` e o ícone é o da primeira entrada de `navigation` da app. Uma tela `custom` de organização pode ainda declarar `"require": "<app_label>.<nome>"`, uma condição registrada com `register_admin_requirement` em `ready()` que, com motivo, abre a tela só para leitura e recusa gravações com 403 (piso `ADMIN_REQUIREMENT_CORE_MINIMUM`, 0.15.0; veja [condição da tela](application-admin-ui-plan.md#condição-da-tela-require)).
 
 O estado das apps de uma organização (`application_states()`: disponibilidade, ativação, configuração e estado efetivo com dependências) é lido em número fixo de consultas e memoizado apenas durante a requisição atual (qualquer escrita na requisição desativa o memo, e nada é cacheado entre requisições, garantindo efeito imediato de revogações). `navigation_for_user`, `require_application_enabled` e `authorized_queryset` consomem esse estado, e o menu avalia permissões de tabela em consulta única (`table_permissions`).
 
@@ -221,6 +221,27 @@ No sistema de design v6 ([interface](ui-design.md#navegação), [#1276](https://
 
 O assunto vem do campo opcional `subject` de cada entrada de `runtime.navigation` (formato 2, piso `NAVIGATION_SUBJECT_CORE_MINIMUM`, 0.26.0): um rótulo de 1 a 40 caracteres, numa linha só, igual entre as apps do mesmo domínio (`"subject": "Financeiro"`; maiúsculas e minúsculas não distinguem). As entradas seguem a ordem que a suíte declara: os membros de cada suíte instalada na ordem de `members`, depois as apps avulsas ([#1316](https://github.com/alaorneto/skeleton/issues/1316)). O trilho desenha um título por assunto, na ordem em que cada um aparece; um assunto com uma só entrada entra no fim do grupo anterior (ou do seguinte, quando é o primeiro, sem passar à frente das entradas dele), e as entradas sem assunto ficam no fim, sob **Aplicativos**. O agrupamento é só apresentação (`skeleton.system.applications.group_by_subject`): não muda quem vê cada entrada.
 
+**Ordem, portas e variantes de uma entrada** (desde 0.42.0, piso `NAVIGATION_PROFILES_CORE_MINIMUM`; [#1483](https://github.com/alaorneto/skeleton/issues/1483)). Cada entrada de `runtime.navigation` aceita ainda, todos opcionais:
+
+| Campo | O que faz |
+|---|---|
+| `order` | Inteiro de 0 a 10 000 (padrão 100): a posição da entrada entre as de todas as apps; empate segue a ordem da suíte. |
+| `capability` | Uma capacidade do núcleo que a pessoa também precisa ter para **ver** a entrada. |
+| `permission` | `<app_label>.<modelo>:<ação>`: uma permissão de tabela que a pessoa também precisa ter para **ver** a entrada. |
+| `variants` | Até 10 formas da mesma entrada, na ordem: a primeira cuja porta (`capability` e/ou `permission`, ao menos uma) a pessoa satisfaz troca o que ela declara entre `label`, `url_name`, `subject` e `order`. |
+
+```json
+{
+  "label": "Meu fechamento", "url_name": "acme_orders:mine", "table_key": "acme_orders.closing",
+  "subject": "Meu trabalho", "order": 30,
+  "variants": [
+    {"permission": "acme_orders.closing:update", "label": "Fechamento", "url_name": "acme_orders:closings", "subject": "Financeiro", "order": 10}
+  ]
+}
+```
+
+As portas só escondem ou renomeiam: cada rota continua decidindo o acesso no servidor. O núcleo acrescenta a entrada **Tarefas** (as tarefas abertas da pessoa nesta organização): ela abre o grupo do assunto `Trabalho` quando alguma app o usa e, sem ele, fica logo abaixo de Início. Um produto que mostra as tarefas em outra tela a tira do trilho com `SKELETON_NAVIGATION_TASKS = False` em `config/settings/project.py`; o botão do cabeçalho permanece.
+
 Dentro de cada app, separa-se o trabalho diário da administração estrutural:
 
 - **Rotina (`runtime.navigation` e abas da app):** telas do trabalho cotidiano — por exemplo, calendário do dia, recepção, prontuários, pedidos em aberto, movimentação de caixa e relatórios operacionais.
@@ -277,7 +298,7 @@ Algumas apps genéricas — como o calendário e o livro contábil — são dist
 **Uma biblioteca não entrega telas ao usuário** ([#1113](https://github.com/alaorneto/skeleton/issues/1113)). Ela provê tabelas fundacionais, serviços, APIs e funções para as apps construídas sobre ela; quem mostra calendários, eventos, lançamentos, títulos ou relatórios é a app. Por isso uma biblioteca:
 
 - não tem entrada no menu lateral nem no bloco de aplicativos da página inicial, nem páginas de membro, portal (`portal_urls`, `portal_api_urls`) ou interface declarativa (`model_ui`): o manifesto que declarar `navigation`, portal ou `model_ui` é recusado (`E011`);
-- só tem, em `runtime.urls`, as **telas de configuração** da organização: cada rota é o `url_name` ou uma das `routes` de uma tela `kind: "custom"` de `administration.screens` com `scope: "organization"`, alcançada em Configurações → Apps por quem tem `apps.manage` (`organization_admin_only`); rota fora de uma tela de configuração é recusada (`E013`). Telas de configuração da plataforma seguem as regras comuns;
+- só tem, em `runtime.urls`, as **telas de configuração** da organização: cada rota é o `url_name` ou uma das `routes` de uma tela `kind: "custom"` de `administration.screens` com `scope: "organization"`, alcançada em Configuração › Aplicativos por quem tem `apps.manage` (`organization_admin_only`); rota fora de uma tela de configuração é recusada (`E013`). Telas de configuração da plataforma seguem as regras comuns;
 - não declara quadros do painel (`E045`), encaixes nem contribuições a encaixes (`E055`/`E056`): eles pertencem à app que usa a biblioteca;
 - mantém `runtime.api_urls` e, em `runtime.user_urls`, só endpoints de dados como os feeds `.ics` do calendário, nunca páginas.
 
@@ -894,7 +915,7 @@ def register():
 
 **O que não entra.** Conteúdo sensível nunca vai para a busca: nenhum campo de `sensitive_fields`, corpo de texto livre, conteúdo de documento ou anexo, nem como critério de procura nem no título ou no detalhe. Dado pessoal só entra quando é o próprio identificador do conceito (o nome de um cliente) e apenas para quem já o lê na tela da app.
 
-O núcleo registra um provedor próprio, `skeleton.people` ("Pessoas", ordem 900): acha um membro da organização pelo nome ou pelo email e abre o vínculo na área de acesso. Só existe para quem lê a lista de membros (capacidade `members.view`, que um token de API nunca tem).
+O núcleo registra um provedor próprio, `skeleton.people` ("Pessoas", ordem 900): acha um membro da organização pelo nome ou pelo email e abre o vínculo na área de acesso, com o email e os papéis dela no detalhe. Só existe para quem lê a lista de membros (capacidade `members.view`, que um token de API nunca tem).
 
 #### Sinais de contexto
 
@@ -1296,6 +1317,7 @@ def process_provider(*, delivery_id):  # job run_as="system", owner_app="example
 - **Segredos.** O administrador da organização (`apps.manage`) grava cada segredo na tela de configuração da app, num campo que nunca mostra o valor (`SecretInput`); em branco mantém o gravado. O valor fica cifrado com `APP_SECRET_ENCRYPTION_KEYS` e a auditoria registra só que mudou (`[REDACTED]`). Só a app que o declarou o lê, em `system_context` da organização; `reveal()` dá o texto no momento do uso. Nunca ponha o texto em log, evento, mensagem de erro, URL ou nome de arquivo.
 - **Credencial de um registro** (desde 0.29.0, [#1341](https://github.com/alaorneto/skeleton/issues/1341)). Quando o segredo é de cada registro e não da app (o token de cada conta que a pessoa liga a um provedor, a chave de cada certificado enviado), ele fica numa coluna do modelo da própria app: `provider_token = AppSecretField(blank=True, default="")`, importado de `skeleton.service_api.app_secrets`. O serviço da app grava o texto, que vai ao banco cifrado com `APP_SECRET_ENCRYPTION_KEYS` (a app nunca escolhe keyring; passar outro é `TypeError`); a leitura dá um `SealedSecret`, e o texto vazio fica vazio, sem exigir keyring. Declare a coluna em `TableSpec.sensitive_fields` (`skeleton.E026` reprova a ausência, e a auditoria grava só que mudou) e nunca em `read_fields`, num DTO, no valor inicial de um formulário ou numa exportação. A coluna entra em `rotate_encryption_keys --keyring APP_SECRET_ENCRYPTION_KEYS`, organização por organização, e em `skeleton.E027` quando o keyring está vazio com valor gravado ([rotação das chaves](maintenance.md#rotação-das-chaves-de-cifra)). O exemplo é `example_notes.Note.provider_token`.
 - **Webhooks recebidos.** O job registrado precisa ser da própria app, `run_as="system"` (transacional) e de payload `{"delivery_id": "uuid"}`; `skeleton.E067` confere o par manifesto e registro. O fluxo da rota está em [webhooks recebidos por apps](webhooks.md#webhooks-recebidos-por-apps).
+- **Página da app na organização** (desde 0.42.0, [#1486](https://github.com/alaorneto/skeleton/issues/1486)). Uma app com segredos da organização, webhooks recebidos ou `connection_steps` ganha em `/o/<org>/apps/<app_label>/admin/` o bloco **Como ligar**: os passos declarados, mais um para cada webhook e segredo que nenhum passo aponta; o endereço de cada webhook, com botão de copiar (ele não é segredo: quem aceita a chamada é o verificador da app); e o formulário da chave, com a versão do que está gravado. A situação vem só do que o núcleo guarda: falta a chave, chave gravada ou recebendo avisos (há uma entrega registrada). Ela não diz que o provedor aceitou a chave, o que só a app sabe, e nunca mostra o valor. Um segredo da instância não aparece ali.
 - **Links públicos.** O handler recebe um `PublicLinkVisit` (organização, escopo, tabela, registro, método, campos do formulário) e devolve um `HttpResponse` ou um `PublicLinkPage`; nunca vê a requisição, a sessão nem um membro. Um GET não gasta uso; um POST cuja resposta não é erro gasta um, sob lock. Um escopo `"permanent": true` emite links sem validade que só respondem a GET; um escopo com `"query"` recebe esses parâmetros em `PublicLinkVisit.query`; e o handler que responde `PublicLinkDocument()` entrega o documento do núcleo anexado com `PublicLinkService().attach_document` (desde 0.33.0, [#1404](https://github.com/alaorneto/skeleton/issues/1404); a app de exemplo tem o escopo `verify`). Um escopo permanente com `"accepts_post": true` aceita POST sem gastar uso e para depois de `failure_limit` respostas 4xx na hora, com `PublicLinkVisit.failures_left` (desde 0.37.0, [#1453](https://github.com/alaorneto/skeleton/issues/1453); a app de exemplo tem o escopo `kiosk`). Um método `allow_external` da app dona do escopo emite o link no portal, para a pessoa que ele autorizou (desde 0.38.0, [#1457](https://github.com/alaorneto/skeleton/issues/1457), [portal](portal.md#superfícies-do-núcleo-para-os-recursos-da-própria-app-741)). `skeleton.E068` confere o par manifesto e handler. Regras completas em [controle de acesso](access-control.md#links-públicos-de-apps).
 - **Email.** Um destinatário por mensagem, sem quebra de linha no endereço ou no assunto, idempotente pela chave da app ([notificações](notifications.md#email-enviado-por-apps)).
 - **Testes.** `skeleton.testing.outbound.outbound_double()` troca o transporte de saída por respostas preparadas e bloqueia a rede no bloco: uma chamada não preparada ou um socket aberto reprova o teste com `NetworkAccessBlocked`. O CI nunca chama um serviço real. Cada requisição registrada diz em `client_certificate` se apresentou certificado de cliente (desde 0.36.0), nunca o PEM.
@@ -1364,7 +1386,7 @@ register_help_center(
 - `organization_admin`: os das apps efetivas em alguma organização que ela administra (`apps.manage` ou `members.manage`);
 - `platform`: os de todas as apps instaladas, só para quem tem um papel da plataforma (quem vê "Administrar plataforma").
 
-Uma requisição só lê uma organização, então as outras chegam por uma cópia: `HelpScope` (`skeleton/system/help_scope.py`, tabela operacional `sk_system_helpscope`), uma linha por membro e organização só com os rótulos das apps efetivas e se a pessoa administra ali, legível apenas pela própria pessoa (`own_rows`). O job `system.help_scope` a refaz por organização a cada hora e, com a central registrada, logo depois dos eventos `membership.created`, `membership.deactivated`, `app.enabled` e `app.disabled`; a linha de quem saiu é apagada. A organização da requisição é sempre lida na hora. A página nunca nomeia a organização de onde veio um artigo, e as fontes de artigos e os botões dos encaixes continuam só dentro da organização.
+Uma requisição só lê uma organização, então as outras chegam por uma cópia: `HelpScope` (`skeleton/system/help_scope.py`, tabela operacional `sk_system_helpscope`), uma linha por membro e organização só com os rótulos das apps efetivas e se a pessoa administra ali, legível apenas pela própria pessoa (`own_rows`). O job `system.help_scope` a refaz por organização a cada hora e, com a central registrada, logo depois dos eventos `membership.created`, `membership.deactivated`, `app.enabled` e `app.disabled`; a linha de quem saiu é apagada. A organização da requisição é sempre lida na hora. A página nunca nomeia a organização de onde veio um artigo, e as fontes de artigos e os botões dos encaixes continuam só dentro da organização. Quem não está em nenhuma organização lê só os artigos `member` da app da central, que dizem como entrar em uma ([#1491](https://github.com/alaorneto/skeleton/issues/1491)).
 - Uma segunda central diferente, uma dona que não é app instalada ou é biblioteca, e um módulo fora do pacote da dona são recusados e apontados por `skeleton.E072`.
 
 **A central first-party.** A app de Suporte (`skeleton_helpcenter`, `org.skeleton.helpcenter`, [#1284](https://github.com/alaorneto/skeleton/issues/1284)), que dá o ícone Ajuda do cabeçalho, a base de conhecimento e a busca, é uma app (`bundled_app`), não biblioteca: tem telas. Ela é ligada por `SKELETON_BUNDLED_APPS=helpcenter` e é [ativa por padrão](#apps-first-party-ativas-por-padrão) ([#1327](https://github.com/alaorneto/skeleton/issues/1327)): instalada, nasce oferecida a todas as organizações e ligada em cada uma, e o administrador pode desligá-la. Mostra os artigos da [Ajuda da pessoa](#artigos-de-ajuda-e-central-de-ajuda) ([#1328](https://github.com/alaorneto/skeleton/issues/1328)), em `/o/<org>/help/` e em `/help/`, com categorias, sumário de tópicos, anterior e próximo da categoria, relacionados e busca por `POST` num índice em memória por processo (sem acento, sem maiúsculas, por prefixo, o título pesando mais que o texto). Uma app de organização constrói sobre ela sem importar código além do `service_api` ([API de serviços da central](../skeleton/contrib/helpcenter/docs/service-api.md)):
@@ -1380,8 +1402,10 @@ Organizações falam com a plataforma por chamados de suporte guardados numa app
 
 1. **Registro.** Em `AppConfig.ready()`, a app chama `register_support_channel(SupportChannel(owner_app="<app_label>", screen_id="<id>"))`, de `skeleton.service_api.platform_support`. `screen_id` é uma tela da plataforma da própria app (`administration.screens` com `scope: "platform"` e `kind: "custom"`): ela mostra a fila e cada chamado, pelos parâmetros `organization` e `ticket`, e é o destino do aviso da plataforma. Só há um canal por instalação; registro inválido ou repetido aparece no check `skeleton.E073`, sem derrubar a instância.
 2. **Publicação.** A cada escrita de um chamado dirigido à plataforma, na mesma transação, a app chama `PlatformSupportService().publish(actor=..., ticket_id=..., code=..., title=..., status=..., awaiting=..., opened_at=..., priority=..., category=..., closed_at=...)`. `awaiting` diz quem deve agir (`platform`, `organization` ou `nobody`). O índice nunca recebe o texto, as mensagens nem as pessoas. Quando o chamado passa para a vez da plataforma, os administradores dela recebem o aviso `platform.support_ticket`, depois do commit.
-3. **Fila.** Na tela da plataforma, `queue(actor=..., awaiting=..., include_closed=..., cursor=...)` e `queue_entry(actor=..., organization_id=..., ticket_id=...)` leem o índice, só para o administrador da plataforma e fora de organização.
+3. **Fila.** Na tela da plataforma, `queue(actor=..., awaiting=..., include_closed=..., only_closed=..., cursor=...)`, `queue_totals(actor=...)` (quantos esperam cada lado, quantos são urgentes e desde quando) e `queue_entry(actor=..., organization_id=..., ticket_id=...)` leem o índice, só para o administrador da plataforma e fora de organização.
 4. **Atendimento.** Para ler e responder um chamado, a tela abre `with in_organization(actor=request.user, organization_id=...)`: um `system_context(reason="platform:support")` para aquela organização, onde a app canal está efetiva. Lá dentro a app usa os próprios serviços com `actor=None` (ou o ator do contexto) e só toca chamados que o índice lista para a plataforma. Cada linha gravada é auditada com o administrador da plataforma como ator.
+
+5. **Chamado já escrito** (desde 0.42.0). Com `SupportChannel(..., new_url_name="<app>:<rota>")`, a rota da organização que abre um chamado, telas do núcleo oferecem um chamado pronto, como o pedido de certificado de um [domínio próprio](organization-sites.md#domínio-próprio-passo-a-passo). A página recebe `?draft=<código>&ref=<sysid>`, nunca o texto, e o pede a `ticket_draft(actor=..., code=..., ref=...)`, no contexto de tenant da requisição; a resposta é `TicketDraft(subject, body)` ou `None` (código desconhecido, registro de outra organização ou pessoa sem permissão), e a pessoa confere antes de enviar.
 
 Os testes usam a role runtime e trocam a app chamadora como em `tests/integration/test_platform_support_channel.py`.
 
@@ -1409,11 +1433,27 @@ register_navigation_visibility("acme_projects", lambda *, actor: ProjectService(
 - Só esconde: as páginas da app continuam decidindo o acesso no servidor, e a URL direta responde exatamente como antes. O predicado autoriza pela API de serviços da própria app, no contexto de tenant da requisição, nunca em `system_context`.
 - Falha aberta: exceção, resposta que não é booleana ou consulta cancelada pelo orçamento de tempo (`statement_timeout` de 200 ms num savepoint) mostram as entradas, e o log registra só o `app_label` (`navigation_visibility_failed`, `navigation_visibility_slow`). O resultado é lido uma vez por requisição.
 
-As bibliotecas first-party (Calendário, Livro contábil) nunca aparecem no menu nem no bloco de aplicativos ([#1113](https://github.com/alaorneto/skeleton/issues/1113)): suas telas de configuração ficam em Configurações → Apps, com a linha "Usada por <apps>" listando as apps efetivas que dependem delas.
+Quando só uma das entradas da app deve sumir, registre o predicado pela rota dela, no lugar do `app_label` (desde 0.42.0): `register_navigation_visibility("acme_projects:archive", ...)`. Para uma regra que é só uma permissão ou capacidade, prefira os campos `permission` e `capability` da entrada ([rotina e configuração](#rotina-e-configuração)), que não executam consulta.
+
+### Número de pendências no menu
+
+Uma entrada de menu pode levar o número do que espera a pessoa naquela tela (desde 0.42.0, [#1483](https://github.com/alaorneto/skeleton/issues/1483)). `skeleton.system.navigation_counts` é superfície pública e a app registra uma contagem por rota em `ready()`:
+
+```python
+from skeleton.system.navigation_counts import register_navigation_count
+
+register_navigation_count("acme_orders:home", lambda *, actor: OrderService().pending(actor=actor))
+```
+
+- `count(*, actor) -> int | None` roda só quando o trilho é desenhado, como a pessoa da página e no contexto de tenant da requisição, nunca em `system_context`: autoriza pela API de serviços da app, como qualquer leitura. Conte só o que pede ação da pessoa, não o total de registros.
+- Zero e `None` não desenham nada; acima de 9 aparece "9+". O número vai também em texto para quem ouve a página.
+- Todas as contagens da página dividem 100 ms (`NAVIGATION_COUNTS_BUDGET_MS`), num savepoint: consulta acima do orçamento é cancelada. Recusa, erro ou resposta que não é inteiro tira só aquele número, com registro no log pelo `app_label` (`navigation_count_failed`, `navigation_counts_slow`).
+
+As bibliotecas first-party (Calendário, Livro contábil) nunca aparecem no menu nem no bloco de aplicativos ([#1113](https://github.com/alaorneto/skeleton/issues/1113)): suas telas de configuração são abertas por Configuração › Aplicativos, com a linha "Usada por <apps>" listando as apps efetivas que dependem delas.
 
 ## Quadros do painel da organização
 
-Uma app pode oferecer quadros para o painel inicial interno da organização ([páginas em blocos](ui-design.md#páginas-em-blocos)) registrando um `DashboardWidget` em `AppConfig.ready()` ([#620](https://github.com/alaorneto/skeleton/issues/620)). `skeleton.system.dashboard_widgets` é [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps) expondo `DashboardWidget` e `register_dashboard_widget`. Exemplo completo do quadro `example_notes.recent` em `examples/notes`:
+Uma app pode oferecer quadros para o painel inicial interno da organização ([páginas em blocos](ui-design.md#páginas-em-blocos)) registrando um `DashboardWidget` em `AppConfig.ready()` ([#620](https://github.com/alaorneto/skeleton/issues/620)). `skeleton.system.dashboard_widgets` é [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps) expondo `DashboardWidget`, `register_dashboard_widget`, `HomeHeading` e `register_home_heading`. Exemplo completo do quadro `example_notes.recent` em `examples/notes`:
 
 ```python
 # examples/notes/widgets.py
@@ -1451,10 +1491,66 @@ def register():
 
 - **Nome e validação:** nome repetido com declaração divergente, slug inválido ou prefixo diferente de `owner_app` levanta `ImproperlyConfigured` no `ready()`. O check `skeleton.E045` recusa `owner_app` não instalada, `table_key` sem `TableSpec`, `action` inválida, template ausente ou `context` não chamável.
 - **Visibilidade:** `visible_widgets(user)` retorna apenas quadros de apps efetivas na organização atual (instalada, disponível, ativa e com dependências; somente apps com manifesto) cuja porta o ator satisfaz (`(table_key, action)` ou `capability`). As permissões são consultadas em uma única query. A porta apenas oculta o quadro — nunca concede acesso, pois o `context` deve autorizar via API de serviços da própria app.
-- **Renderização segura:** `skeleton.web.widgets.render_widget(request, widget)` executa `context` no contexto de tenant da requisição (nunca em `system_context`) dentro de um savepoint e renderiza o template da app com o dicionário retornado somado a `organization_id` e `widget`, sem processadores de contexto. Qualquer exceção degrada para o quadro neutro "Este quadro não está disponível agora." (erros inesperados são registrados por `log_internal_error` com classe e pilha sanitizada, sem a mensagem; recusas da API de serviços como `NotFound`, `Forbidden` e `Unavailable` não contam como erro interno), garantindo que nenhum quadro cause erro 500 na página.
+- **Renderização segura:** `skeleton.web.widgets.render_widget(request, widget)` executa `context` no contexto de tenant da requisição (nunca em `system_context`) dentro de um savepoint e renderiza o template da app com o dicionário retornado somado a `organization_id`, `widget` e `csrf_token`, sem processadores de contexto. Qualquer exceção degrada para o quadro neutro "Este quadro não está disponível agora." (erros inesperados são registrados por `log_internal_error` com classe e pilha sanitizada, sem a mensagem; recusas da API de serviços como `NotFound`, `Forbidden` e `Unavailable` não contam como erro interno), garantindo que nenhum quadro cause erro 500 na página.
 - **Encaixe do núcleo** (desde 0.15.0, [#1055](https://github.com/alaorneto/skeleton/issues/1055)): o painel é o [encaixe](#encaixes-de-interface) `skeleton.dashboard` do núcleo (`kind="panel"`, `subject=("organization_id",)`, valor sempre tirado do contexto de tenant) e cada quadro registrado é também a contribuição equivalente, com o mesmo nome, app, rótulo, template e porta. `visible_widgets` e `render_widget` filtram e executam o quadro pelas regras dos encaixes, sem mudar o que a pessoa vê nem o número de consultas; o painel mostra no máximo 50 quadros por pessoa (`MAX_SLOT_LIMIT`). `python manage.py skeleton_slots` lista os quadros como contribuições de `skeleton.dashboard`. O nome do quadro ocupa o mesmo espaço dos nomes de contribuição: uma contribuição já registrada com esse nome recusa o quadro. Registre quadros sempre por `register_dashboard_widget`: uma contribuição feita com `contribute` a `skeleton.dashboard` não aparece no editor e é apontada por `skeleton.E056`.
 - **Carregado depois da página** (desde 0.21.0, [#1166](https://github.com/alaorneto/skeleton/issues/1166)): `DashboardWidget.deferred` é `True` por padrão. O painel aplica o portão e desenha só o cartão com "Carregando…" ([regiões adiadas](ui-design.md#regiões-adiadas)); o `context` roda numa requisição própria, em `/o/<org>/dashboard/widgets/<nome>/` (`web:dashboard-widget`), que repete tudo: o nome existe, o quadro é adiado, a app está efetiva e a pessoa passa no portão (`visible_widgets`). Nome inexistente e quadro que a pessoa não vê respondem o mesmo 404, e a rota não aceita parâmetro algum. O `context` continua rodando no contexto de tenant da requisição, num savepoint, nunca em `system_context`, e continua autorizando pela API de serviços da app; uma falha ou o tempo esgotado aparecem só no próprio cartão. Use `deferred=False` apenas para um quadro que lê pouco e precisa aparecer junto com a página; o campo explícito exige `compatibility.skeleton` a partir de `DEFERRED_PANELS_CORE_MINIMUM` (0.21.0), conferido por `skeleton.E045`. Apps anteriores, que não declaram nada, passam a ter os quadros adiados sem mudança.
 - **Uso no painel:** o administrador adiciona o quadro ao [início interno](ui-design.md#início-da-organização) em `/o/<org>/admin/pages/home/` (bloco `widget`). No painel, ele é exibido como cartão com `label` como título apenas para quem passa na porta. Desativar a app oculta o quadro sem invalidar a página, e religá-la o restaura.
+
+### Regiões do Início
+
+Um quadro com `region` (desde 0.42.0, [#1483](https://github.com/alaorneto/skeleton/issues/1483)) entra sozinho no Início de quem ele serve, sem que o administrador o publique:
+
+| Região | Onde aparece | Moldura |
+|---|---|---|
+| `now` | No topo: o próximo passo da pessoa. Um por app; use [`now-panel.html`](ui-design.md#componentes-das-telas-de-trabalho) no template | nenhuma |
+| `main` | Na coluna principal, antes dos blocos | cartão com `label` como título |
+| `side` | Na coluna lateral, que só existe quando há o que mostrar nela | cartão com `label` como título |
+
+```python
+register_dashboard_widget(
+    DashboardWidget(
+        name="acme_orders.next",
+        owner_app="acme_orders",
+        label=_("Próxima entrega"),
+        template="acme_orders/home/next.html",
+        context=next_context,
+        table_key="acme_orders.order",
+        region="now",
+        order=10,  # posição dentro da região; o padrão é 100
+        visible=lambda *, actor: OrderService().delivers(actor=actor),  # só esconde
+        deferred=False,
+    )
+)
+```
+
+- O portão e `visible(*, actor)` dizem para quem é o quadro; os dois só escondem, e o `context` continua autorizando pela API de serviços da app. Um `context` que devolve `None` (ou recebe uma recusa do serviço) não mostra nada: a região fica como se o quadro não existisse. Num quadro adiado (o padrão), o lugar já foi desenhado e a resposta vira a linha "Nada precisa de você agora."; por isso, decida em `visible` quando a pessoa não deve ver o quadro.
+- Quando alguma app preenche `main` para a pessoa, o conteúdo dela substitui o [Início do núcleo](ui-design.md#início-do-núcleo) inteiro, com o destaque da tarefa atrasada. Só o que quem administra resolve (pedidos para entrar, fatura em atraso, convites vencidos) continua antes dele, com o título **Administração da organização**: não repita esses assuntos num quadro da app. Um quadro em `now` só tira o destaque do núcleo. Blocos que o administrador publicou continuam, depois dos quadros da região. Sem quadro em `main`, vale o Início do núcleo.
+- `frame=False` deixa o quadro de `main` ou `side` sem o cartão em volta, só com o título: use quando o template desenha uma tabela, que já é o próprio cartão.
+- Um quadro com região não aparece entre as escolhas do editor nem como bloco `widget`.
+- O template recebe o `csrf_token` da página, então um quadro pode ter um formulário `POST` curto para uma rota da própria app.
+- `register_home_heading("acme_orders", heading, order=100)` troca o título do Início: `heading(*, actor)` devolve `HomeHeading(title, line="")` (texto simples) ou `None` para deixar o título à próxima app e, por fim, ao núcleo. Roda junto com a página: leia pouco. Um erro custa só o título.
+- `region` fora da lista, `order` que não é inteiro, `visible` não chamável e `compatibility.skeleton` que admite núcleo anterior a 0.42.0 são apontados por `skeleton.E045`.
+
+### Seções e áreas da Configuração
+
+Uma app (ou uma suíte, por qualquer das suas apps) pode ter a própria seção no trilho de Configuração, acima de **Pessoas e acesso**, com áreas cujas abas são telas de administração de uma ou mais apps (desde 0.42.0, piso `SETTINGS_AREAS_CORE_MINIMUM`; [#1483](https://github.com/alaorneto/skeleton/issues/1483)):
+
+```json
+"administration": {
+  "settings_sections": [{"id": "orders", "label": "Pedidos", "order": 10}],
+  "settings_areas": [
+    {"id": "work", "label": "Trabalho", "section": "acme_orders.orders", "order": 10, "icon": "calendar", "description": "Prazos e etiquetas."}
+  ],
+  "sections": [{"id": "parameters", "label": "Parâmetros"}],
+  "screens": [
+    {"id": "deadlines", "section_id": "parameters", "label": "Prazos", "order": 10, "scope": "organization", "kind": "custom", "url_name": "acme_orders:deadlines", "organization_admin_only": true, "settings_area": "acme_orders.work"}
+  ]
+}
+```
+
+- O nome de uma seção ou área é `<app_label>.<id>`. Uma app de **outro pacote** põe a tela dela na mesma área com `"settings_area": "acme_orders.work"`, sem importar nem declarar dependência: é só um nome, como nos encaixes. Se a app dona da área não estiver efetiva na organização, a tela fica solta.
+- As abas seguem o `order` das telas, de qualquer app; cada uma aparece só para quem passa na porta da tela, e uma área sem abas visíveis some. A tela inclui `components/settings-eyebrow.html` e `components/settings-tabs.html`, como as do núcleo, para mostrar as mesmas abas na mesma ordem.
+- Uma tela sem `settings_area` (ou de área que ninguém declara) é aberta por **Configuração › Aplicativos** e pelo cartão da visão geral. Quem passa só na porta dela, sem `apps.manage`, a encontra no trilho, sob **Apps**.
 
 ## Encaixes de interface
 
@@ -1518,10 +1614,11 @@ E a tela dona desenha o encaixe onde ele deve aparecer, passando o sujeito com o
 - **Sujeito:** só `UUID`s (`sysid`) com exatamente os nomes de `Slot.subject`; nunca código comercial, email ou outro dado pessoal. Sujeito que não confere é erro de programação da tela dona (`ValueError`), nunca escolha do cliente.
 - **Contrato público:** nome, tipo e `subject` de um encaixe são contrato da app dona, como um método da [API de serviços](service-api.md): renomear ou mudar o sujeito desliga em silêncio as contribuições existentes (só `skeleton.W056` no modo estrito as aponta), então exige versão *major*, precedida de depreciação. Documente os encaixes da app (nome, tipo, sujeito, onde aparecem) em `documentation_root`, ao lado da API de serviços.
 - **Registro:** nome fora do formato ou que não começa com `owner_app` e outro objeto com um nome já registrado levantam `ImproperlyConfigured` no `ready()`; o mesmo objeto de novo é aceito.
-- **Encaixes do núcleo:** o núcleo declara três encaixes de membro (`subject=("organization_id",)`, tirado sempre do contexto de tenant da requisição, nunca do cliente):
+- **Encaixes do núcleo:** o núcleo declara quatro encaixes de membro. Nos três primeiros, o sujeito é `("organization_id",)`, tirado sempre do contexto de tenant da requisição, nunca do cliente:
   - `skeleton.dashboard` (`panel`, limite 50): o painel inicial da organização, que recebe quadros só por `register_dashboard_widget` ([quadros do painel](#quadros-do-painel-da-organização));
   - `skeleton.header` (`action`, limite 3, desde 0.25.0, [#1289](https://github.com/alaorneto/skeleton/issues/1289)): atalhos só de ícone no cabeçalho da organização, à esquerda de Notificações e separados por um divisor; exige `icon` ou `icon_svg` e `method="get"`;
   - `skeleton.user_menu` (`action`, limite 5, desde 0.25.0, [#1289](https://github.com/alaorneto/skeleton/issues/1289)): atalhos com ícone e rótulo no menu da conta, logo depois de "Minha conta"; aceita `icon` ou `icon_svg` (padrão `apps`) e exige `method="get"`.
+  - `skeleton.member_leaving` (`notice`, limite 8, `subject=("membership_id", "user_id")`, desde 0.42.0, [#1485](https://github.com/alaorneto/skeleton/issues/1485)): o que fica pendente no aplicativo quando alguém sai da organização, na tela de remover a pessoa. Devolva um `Notice` só quando houver algo pendente ("3 reuniões marcadas com ela"), com a contagem lida pela própria API de serviços, que autoriza o ator. A contribuição só informa: nada é transferido por ela, e num núcleo anterior ela fica inerte.
 
   Contribuições a `skeleton.header` ou `skeleton.user_menu` exigem `compatibility.skeleton` a partir de `SHELL_SLOTS_CORE_MINIMUM` (0.25.0, em `skeleton.system.shell_slots`), não funcionam em bibliotecas (`skeleton.E056`) e não aparecem fora de uma organização (`/`, `/profile/`, `/platform/`) nem no portal. Como o `visible` desses atalhos roda em toda página da organização, mantenha-o barato (ou memoizado na requisição com `request_memo`). Exemplo:
 
@@ -1638,6 +1735,7 @@ Um `panel` que pode demorar (uma agregação, uma leitura grande) declara `SlotC
       100  example_notes.recent  (example_notes)
   skeleton.header  owner skeleton, action, member, subject organization_id, limit 3
     (no contributions)
+  skeleton.member_leaving  owner skeleton, notice, member, subject membership_id user_id, limit 8
   skeleton.user_menu  owner skeleton, action, member, subject organization_id, limit 5
     (no contributions)
   ```
@@ -1729,12 +1827,12 @@ from skeleton.system.setup_wizard import SetupStep, register_setup_step
 
 register_setup_step(
     SetupStep(
-        code="clinic.rooms",
-        owner_app="clinic",
+        code="acme_rooms.rooms",
+        owner_app="acme_rooms",
         order=100,
-        label=_("Consultórios"),
-        description=_("Cadastre ao menos um consultório onde os atendimentos acontecem."),
-        url_name="clinic:setup-rooms",
+        label=_("Salas"),
+        description=_("Cadastre ao menos uma sala onde as reuniões acontecem."),
+        url_name="acme_rooms:setup-rooms",
         is_done=has_any_room,
     )
 )
@@ -1749,7 +1847,7 @@ register_setup_step(
 
 ### View e moldura do passo
 
-A rota da app autoriza a requisição normalmente (por exemplo, `@tenant_page(capability="apps.manage")` e checagem da app ativa) e chama `setup_step_context(request, organization_id, "clinic.rooms")` (`skeleton.web.setup_wizard`):
+A rota da app autoriza a requisição normalmente (por exemplo, `@tenant_page(capability="apps.manage")` e checagem da app ativa) e chama `setup_step_context(request, organization_id, "acme_rooms.rooms")` (`skeleton.web.setup_wizard`):
 
 ```python
 from django.http import HttpResponseRedirect
@@ -1761,15 +1859,17 @@ from skeleton.web.views import tenant_page
 
 @tenant_page(capability="apps.manage")
 def setup_rooms(request, organization_id):
-    frame = setup_step_context(request, organization_id, "clinic.rooms")
+    frame = setup_step_context(request, organization_id, "acme_rooms.rooms")
     if isinstance(frame, HttpResponseRedirect):
         return frame
-    return render(request, "clinic/setup_rooms.html", {**frame, "form": form})
+    return render(request, "acme_rooms/setup_rooms.html", {**frame, "form": form})
 ```
 
 - Se o passo ainda estiver bloqueado (há passo anterior pendente), `setup_step_context` devolve um `HttpResponseRedirect` redirecionando para o primeiro passo pendente.
-- O template do passo estende `skeleton/web/setup_wizard_step.html` e preenche o bloco `wizard_body` (e, opcionalmente, `wizard_footer`), herdando automaticamente a trilha `components/flow-steps.html`, cabeçalho, título e resumo do passo.
-- O núcleo expõe `/o/<org>/setup/` (`web:organization-setup`, exigindo `apps.manage`), que redireciona ao primeiro passo pendente (ou ao primeiro passo se tudo estiver pronto), exibe o cartão **"Passo N de M"** na página inicial enquanto `ready` for `False` (somente para quem pode configurar e com passos pendentes) e mostra **"Configuração inicial"** em **Configuração › Organização** enquanto houver ao menos um passo efetivo.
+- O template do passo estende `skeleton/web/setup_wizard_step.html` e preenche o bloco `wizard_body` com o formulário de verdade, herdando a trilha `components/flow-steps.html`, o título e o resumo do passo.
+- O rodapé padrão (`wizard_footer`) traz **Voltar** e **Fazer depois** (desde 0.42.0, [#1486](https://github.com/alaorneto/skeleton/issues/1486)): deixar para depois não grava nada e leva ao Início, que continua mostrando o passo pendente. Para pôr o botão de salvar na mesma linha, preencha o bloco com `{% include "skeleton/web/components/wizard-actions.html" with form_id="setup-rooms" submit_label=_("Salvar e continuar") %}`, onde `form_id` é o `id` do formulário do passo.
+- O núcleo expõe `/o/<org>/setup/` (`web:organization-setup`, exigindo `apps.manage`), que redireciona ao primeiro passo pendente (ou ao primeiro passo se tudo estiver pronto), exibe o cartão **"Passo N de M"** na página inicial enquanto `ready` for `False` (somente para quem pode configurar e com passos pendentes) e mostra **"Configuração inicial"** em **Configuração › Aplicativos** enquanto houver ao menos um passo efetivo.
+- **Passo Equipe, do núcleo** (desde 0.42.0, [#1486](https://github.com/alaorneto/skeleton/issues/1486)): depois dos passos das apps vem `/o/<org>/setup/team/` (`web:setup-team`), só para quem também tem `invitations.manage`. É um formulário com várias linhas de e-mail e papel; cada linha é um convite de `issue_invitation`, com as mesmas regras de papel, vaga e convite pendente, e uma linha recusada volta com o motivo enquanto as outras já saíram. O passo é opcional: conta no "Passo N de M", mas não bloqueia os outros, não muda `ready` e não aparece em `SetupWizardService`, que responde só pelos passos das apps.
 - Em testes, isole o registro com `skeleton.testing.registries.isolated_setup_steps()`.
 
 ## Permissões e fluxo HTML

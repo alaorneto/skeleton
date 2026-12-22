@@ -1,13 +1,13 @@
 {% extends 'skeleton/web/base.html' %}
 {% load i18n skeleton_format %}
-{% block title %}{% translate "Segurança" %} · {{ site_name }}{% endblock %}
+{% block title %}{% translate "Dois fatores" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
 <div class="page-header">
   <div class="min-w-0">
     {% include "skeleton/web/components/settings-eyebrow.html" %}
-    <h1>{% translate "Segurança" %}</h1>
-    <p class="page-description">{% translate "Quem precisa configurar a autenticação em dois fatores (MFA) para usar esta organização." %}</p>
+    <h1>{% translate "Dois fatores" %}</h1>
+    <p class="page-description">{% translate "Quem precisa confirmar a entrada com um código do celular." %}</p>
   </div>
 </div>
 {% include "skeleton/web/components/settings-tabs.html" %}
@@ -15,13 +15,13 @@
 <div class="message info mb-6" role="note">{% include "skeleton/web/components/icon.html" with name="security"|concept_icon %}<div class="min-w-0"><p class="font-medium">{% translate "Já exigido pela plataforma" %}</p><ul class="mt-1 list-disc ps-5">{% for rule in platform_rules %}<li>{{ rule }}</li>{% endfor %}</ul></div></div>
 {% endif %}
 {% if not actor_has_totp %}
-<div class="message warning mb-6" role="note">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% url 'mfa_index' as mfa_url %}{% blocktranslate %}Para exigir o MFA, configure-o primeiro na <a href="{{ mfa_url }}">sua conta</a>.{% endblocktranslate %}</div></div>
+<div class="message warning mb-6" role="note">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% url 'mfa_index' as mfa_url %}{% blocktranslate %}Para exigir dos outros, configure primeiro o código na <a href="{{ mfa_url }}">sua conta</a>.{% endblocktranslate %}</div></div>
 {% endif %}
 <form method="post" class="record-form" data-warn-unsaved data-record-form action="{% url 'web:organization-security' organization_id %}">
 {% csrf_token %}
 {% include 'skeleton/web/components/form-errors.html' %}
 {% include 'skeleton/web/components/form-fields.html' with form=form %}
-<div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar política de MFA" %}</button></div>
+<div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar regra" %}</button></div>
 </form>
 </div>
 {% endblock %}
