@@ -38,7 +38,10 @@ enhancer(root => { for (const button of within(root, "[data-copy]")) {
     try {
       await navigator.clipboard.writeText(button.dataset.copy);
     } catch {
-      return; // Refused by the browser: the value stays on the page to be selected.
+      // Refused by the browser: the value stays on the page, selected when the button names it (#1492).
+      const source = document.getElementById(button.dataset.copySource || "");
+      if (source) getSelection().selectAllChildren(source);
+      return;
     }
     if (!label) return;
     label.textContent = button.dataset.copied;
@@ -248,6 +251,28 @@ enhancer(root => { for (const form of within(root, "form")) {
     }, 0);
   });
 } });
+// The follow-up of an update in the same click that approves it (#1492). The browser only lets a
+// click open a window, and the agent's private address exists only after the approval: the button
+// marked data-follow-up opens the window at once, and the page that comes next sends its
+// form[data-follow-up-open] there. A refused approval has no such form, and the window closes.
+// With the window blocked, or without JavaScript, that form is a button the person can press.
+const followUpWindow = "skeleton-follow-up";
+document.addEventListener("submit", event => {
+  if (event.defaultPrevented || !event.submitter?.matches("[data-follow-up]")) return;
+  try {
+    sessionStorage.setItem(followUpWindow, "1");
+    const opened = window.open("", followUpWindow);
+    if (opened) opened.document.body.textContent = event.submitter.dataset.followUp;
+  } catch { /* Storage or windows blocked, or the window of an earlier follow-up: the button remains. */ }
+});
+try {
+  if (sessionStorage.getItem(followUpWindow)) {
+    sessionStorage.removeItem(followUpWindow);
+    const form = document.querySelector(`form[data-follow-up-open][target="${followUpWindow}"]`);
+    if (form) HTMLFormElement.prototype.submit.call(form);
+    else window.open("", followUpWindow)?.close();
+  }
+} catch { /* Without storage the page works the same, with its button. */ }
 window.addEventListener("pageshow", () => {
   for (const form of document.querySelectorAll("form[data-submitted]")) {
     delete form.dataset.submitted;
@@ -1459,6 +1484,12 @@ const followOperation = box => {
       if (response.redirected) {
         location.reload();
         return;
+      }
+      if (response.status === 503 && box.dataset.operationMaintenance) {
+        // The operation itself keeps the site in maintenance (#1492): it goes on, so keep asking.
+        text.textContent = box.dataset.operationMaintenance;
+        misses = 0;
+        return later();
       }
       if (!response.ok) throw new Error(String(response.status));
       const status = await response.json();

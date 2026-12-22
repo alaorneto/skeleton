@@ -13,18 +13,18 @@
 </dl>
 {% if by_currency %}<section class="mb-5" aria-labelledby="insights-billing">
   <h2 id="insights-billing" class="section-heading">{% translate "Cobrança por moeda" %}</h2>
-  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Moeda" %}</th><th scope="col" class="col-num">MRR</th><th scope="col" class="col-num">{% translate "Em aberto" %}</th><th scope="col" class="col-num">{% translate "Vencido" %}</th></tr></thead><tbody>
-  {% for currency, totals in by_currency %}<tr><td data-label="{% translate "Moeda" %}">{{ currency }}</td><td data-label="{% translate "MRR" %}" class="col-num">{{ totals.mrr|money:currency }}</td><td data-label="{% translate "Em aberto" %}" class="col-num">{{ totals.open|money:currency }}</td><td data-label="{% translate "Vencido" %}" class="col-num">{{ totals.overdue|money:currency }}</td></tr>{% endfor %}
+  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Moeda" %}</th><th scope="col" class="col-num">{% translate "Receita mensal" %}</th><th scope="col" class="col-num">{% translate "Em aberto" %}</th><th scope="col" class="col-num">{% translate "Vencido" %}</th></tr></thead><tbody>
+  {% for currency, totals in by_currency %}<tr><td data-label="{% translate "Moeda" %}">{{ currency }}</td><td data-label="{% translate "Receita mensal" %}" class="col-num">{{ totals.mrr|money:currency }}</td><td data-label="{% translate "Em aberto" %}" class="col-num">{{ totals.open|money:currency }}</td><td data-label="{% translate "Vencido" %}" class="col-num">{{ totals.overdue|money:currency }}</td></tr>{% endfor %}
   </tbody></table></div>
 </section>{% endif %}
 {% if overdue %}<section class="card mb-5" aria-labelledby="insights-overdue">
   <h2 id="insights-overdue">{% translate "Organizações com valores vencidos" %}</h2>
-  <ul class="mt-3">{% for row in overdue %}<li><a href="{% url 'platform:organization' row.subject_organization_id %}">{{ row.name }}</a> <span class="text-sm text-body-subtle">{{ row.billing.overdue_amount|money:row.billing.currency }}</span></li>{% endfor %}</ul>
+  <ul class="pending-list mt-3">{% for row in overdue %}<li class="pending-item"><span class="pending-text"><span class="pending-title">{{ row.name }}</span><span class="pending-detail">{{ row.billing.overdue_amount|money:row.billing.currency }}{% if row.overdue_days %} · {% blocktranslate trimmed count counter=row.overdue_days %}há {{ counter }} dia{% plural %}há {{ counter }} dias{% endblocktranslate %}{% endif %}</span></span>{% if row.billing.access_state %}{{ row.billing.access_state|status_badge:"billing" }}{% endif %}{% if platform_admin %}<a class="btn btn-secondary btn-sm" href="{% url 'platform:organization-billing' row.subject_organization_id %}">{% include "skeleton/web/components/icon.html" with name="billing"|concept_icon class="size-4" only %}{% translate "Ver cobrança" %}<span class="sr-only"> {{ row.name }}</span></a>{% endif %}</li>{% endfor %}</ul>
 </section>{% endif %}
 <section aria-labelledby="insights-apps">
-  <h2 id="insights-apps" class="section-heading">{% translate "Apps por número de organizações" %}</h2>
-  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "App" %}</th><th scope="col" class="col-num">{% translate "Organizações" %}</th></tr></thead><tbody>
-  {% for label, count in apps %}<tr><td data-label="{% translate "App" %}"><code>{{ label }}</code></td><td data-label="{% translate "Organizações" %}" class="col-num">{{ count }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=2 message=_("Nenhuma app em uso.") hint=_("Os números aparecem quando alguma organização ativar um aplicativo.") icon="apps"|concept_icon %}{% endfor %}
+  <h2 id="insights-apps" class="section-heading">{% translate "Aplicativos por número de organizações" %}</h2>
+  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Aplicativo" %}</th><th scope="col" class="col-num">{% translate "Organizações" %}</th></tr></thead><tbody>
+  {% for app in apps %}<tr><td data-label="{% translate "Aplicativo" %}">{% if app.name %}<span class="cell-primary">{{ app.name }}</span><span class="cell-secondary"><code>{{ app.label }}</code></span>{% else %}<code>{{ app.label }}</code>{% endif %}</td><td data-label="{% translate "Organizações" %}" class="col-num">{{ app.count }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=2 message=_("Nenhuma app em uso.") hint=_("Os números aparecem quando alguma organização ativar um aplicativo.") icon="apps"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </section>
 </div>

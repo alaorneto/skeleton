@@ -1,9 +1,6 @@
 {% extends "skeleton/web/platform/updates/base.html" %}
-{% load i18n skeleton_deferred %}{% comment %}Diagnóstico (#1233): what the agent checks of this node and the action of the screen that fixes each problem. The page only explains; the checks and the repairs' history come from the agent in a deferred region (#1165): some checks talk to the database and take seconds.{% endcomment %}{% block step_title %}{% translate "Diagnóstico" %}{% endblock %}
+{% load i18n skeleton_deferred %}{% comment %}Diagnóstico (#1233): what the agent checks of this node and the action of the screen that fixes each problem. The page only explains; the checks and the repairs' history come from the agent in a deferred region (#1165): some checks talk to the database and take seconds.{% endcomment %}
+{% block toolbar %}<a class="btn btn-secondary" href="{% url 'platform:updates-diagnostics' %}">{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Verificar de novo" %}</a>{% endblock %}
 {% block step %}
-<section class="card" aria-labelledby="diagnostics-about">
-  <h2 id="diagnostics-about">{% translate "Diagnóstico da instalação" %}</h2>
-  <p class="mt-1 text-sm/6 text-body">{% translate "O agente de deployment confere o espaço em disco, a versão em uso e os arquivos dela, a manutenção, os serviços, o banco e o backup, as fontes e o próprio agente. Cada problema vem com a ação que o resolve por esta tela; os que dependem da infraestrutura dizem o que mudar nela." %}</p>
-</section>
-<div class="mt-6">{% deferred_region "platform:updates-diagnostics-panel" label=_("Conferindo a instalação…") title=_("Ver o diagnóstico") %}</div>
+{% deferred_region "platform:updates-diagnostics-panel" label=_("Conferindo a instalação…") title=_("Ver o diagnóstico") %}
 {% endblock %}

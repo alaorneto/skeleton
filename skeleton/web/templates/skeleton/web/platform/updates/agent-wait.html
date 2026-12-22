@@ -3,7 +3,7 @@
 {% block step_title %}{% translate "Atualizando o agente" %}{% endblock %}
 {% block crumb %}{% translate "Atualizando o agente" %}{% endblock %}
 {% block heading %}{% translate "Atualizando o agente" %}{% endblock %}
-{% block description %}{% translate "O agente de deployment se atualiza antes do passo do núcleo. O site continua no ar." %}{% endblock %}
+{% block description %}{% translate "O agente se atualiza antes do núcleo. O site continua no ar, e esta página se atualiza sozinha." %}{% endblock %}
 {% block step %}
 <section class="card" aria-labelledby="agent-wait">
   <h2 id="agent-wait">{% if wait_state == "failed" %}{% translate "A atualização do agente não terminou" %}{% else %}{% translate "Atualizando o agente" %}{% endif %}</h2>
@@ -20,4 +20,9 @@
   {% if progress.cluster.behind %}<ul class="mt-2 space-y-1 text-sm/6 text-body">{% for node in progress.cluster.behind %}<li><span class="font-medium text-heading">{{ node.node_id }}</span> · {{ node.agent_version|default:"—" }}{% if node.problem %} · {{ node.problem }}{% endif %}</li>{% endfor %}</ul>{% endif %}
   {% endif %}
 </section>
+{% if wait_state != "failed" %}<section class="card mt-5" aria-labelledby="agent-wait-otherwise">
+  <h2 id="agent-wait-otherwise">{% translate "Se não terminar" %}</h2>
+  <p class="mt-2 text-sm/6 text-body">{% translate "Nada do núcleo muda e o site continua no ar. Depois de 30 minutos, esta página avisa que a atualização não terminou e diz o que fazer." %}</p>
+  <p class="mt-2 text-sm/6 text-body">{% translate "Nos containers, o iniciador volta sozinho ao agente da imagem depois de 3 partidas sem sucesso da versão nova. Para voltar já ao agente anterior, rode agent-rollback no container do agente." %}</p>
+</section>{% endif %}
 {% endblock %}

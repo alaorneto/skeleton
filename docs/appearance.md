@@ -225,23 +225,24 @@ A raiz `/brand/` também é liberada nos endereços próprios das organizações
 
 ## Tela de administração
 
-`/platform/appearance/` (**Aparência**, no grupo Operação do menu da plataforma) é restrita ao administrador completo da plataforma; papéis limitados recebem 403. A tela organiza a gestão em quatro blocos:
+`/platform/appearance/` (**Aparência**, no grupo Operação do menu da plataforma) é restrita ao administrador completo da plataforma; papéis limitados recebem 403. Duas vistas dividem a gestão ([#1492](https://github.com/alaorneto/skeleton/issues/1492)):
 
-1. **Marca:** nome do produto (até 60 caracteres) e texto do rodapé (até 160 caracteres, em uma linha).
-2. **Imagens:** envio e remoção de logo, logo para modo escuro e ícone.
-3. **Temas:** lista o tema do núcleo, os temas prontos, os personalizados e os pacotes instalados, indicando o ativo e sua origem ("Núcleo", "Pronto", "Personalizado", "Pacote · `<id>` · v`<versão>`"). Ações por origem:
+- **Temas** (`…/appearance/`): só a lista, numa tabela, com o tema do núcleo, os prontos, os personalizados, os pacotes instalados e os das apps. A coluna Origem diz de onde cada um vem ("Núcleo", "Pronto", "Personalizado", "Pacote `<versão>`" com o `id`, ou o nome e a versão da app). O botão à vista é **Pré-visualizar**; o menu "…" traz o resto:
 
-   | Origem | Pré-visualizar | Ativar | Editar | Excluir / Remover |
-   |---|---|---|---|---|
-   | Núcleo e prontos | sim | sim | — | — |
-   | Personalizado | sim | sim | sim | "Excluir" |
-   | Pacote | sim | sim | — (edição retorna 404; envie uma nova versão) | "Remover" |
+  | Origem | Pré-visualizar | Exportar | Editar | Excluir / Remover |
+  |---|---|---|---|---|
+  | Núcleo | — | — | — | — |
+  | Pronto | sim | sim | — | — |
+  | Personalizado | sim | sim | sim | "Excluir tema" |
+  | Pacote | sim | sim | — (edição retorna 404; envie uma nova versão) | "Remover pacote" |
+  | App | sim | — | — | — (sai da lista quando a app for desinstalada) |
 
-   O tema ativo não exibe **Excluir** nem **Remover**. **Temas de apps** aparecem em tabela própria com "Da app `<nome>` · v`<versão>`" e o aviso "Sai do catálogo quando a app for desinstalada.", oferecendo apenas **Pré-visualizar** (`…/apps/<app_label>/<slug>/preview/`, com fontes e logo do tema, restrito ao administrador e sem cache público) e **Ativar** (campo `app_theme` de `…/activate/`), sem edição, remoção nem exportação. Se o tema ativo pertencia a uma app desinstalada, a página avisa ("O tema ativo vinha da app X, que não está mais instalada. Vale o tema do núcleo até você ativar outro tema."), e a página da app em `/platform/apps/` lista seus temas marcando o ativo.
+  O tema em uso não exibe **Excluir** nem **Remover**. O tema do núcleo não tem pré-visualização e por isso é o único com **Ativar** na lista, que também é a volta de um tema que esconda a interface. Se o tema ativo pertencia a uma app desinstalada, a página avisa ("O tema ativo vinha da app X, que não está mais instalada. Vale o tema do núcleo até você ativar outro tema."), e a página da app em `/platform/apps/` lista seus temas marcando o ativo.
+- **Marca e imagens** (`…/appearance/brand/`): um formulário só, com o nome do produto (até 60 caracteres), o texto do rodapé (até 160, em uma linha), o logo, o logo para o modo escuro e o ícone. Cada imagem tem o próprio campo e mostra a que está em uso; campo vazio mantém a atual. Tudo é salvo junto, sob a mesma revisão: uma imagem recusada não grava nada. **Remover** uma imagem passa pela página de confirmação. Abaixo, a **página inicial pública**.
 
-   **Novo tema** solicita nome, cor (seletor de cor, ligado por **Usar uma cor própria**: desmarcado, o tema mantém a cor do núcleo), cantos e fonte (em cartões de escolha) e CSS personalizado (com contador até 32 KB). **Remover** uma imagem da marca passa pela página de confirmação. **Instalar pacote de tema** aceita um `.zip` de até 4 MiB e informa o resultado: "Pacote Aurora 1.0.0 instalado. Pré-visualize e ative quando quiser." (instalar não ativa), "Pacote Aurora atualizado de 1.0.0 para 1.1.0." (acompanhado de "É o tema ativo: a mudança já vale para todas as páginas." quando aplicável) ou "Este pacote já está instalado; nada mudou.". Pacotes rejeitados retornam 400 com a mensagem do código (incluindo arquivo e linha), nunca expondo o nome do arquivo enviado. **Remover** exige confirmação com `id` e versão; os arquivos são limpos após a carência.
+**Pré-visualização:** `…/themes/<id>/preview/`, `…/builtin/<slug>/preview/` e `…/apps/<app_label>/<slug>/preview/` exibem uma galeria de componentes (botões, selos, mensagens, tabela, formulário, abas e item de menu ativo) usando o CSS completo do candidato, servido em `…/preview.css` apenas para o administrador com `Cache-Control: private, no-store`. Abrir não ativa nada: **Ativar este tema**, nessa página, é um `POST` em `…/activate/` com a revisão da marca. Em temas de pacote, mostra ainda a seção "Sobre este pacote" (id, versão, publicador, descrição, compatibilidade, conteúdo e digest) e seu logo; fontes e logos do candidato saem por `…/themes/<id>/preview/fonts/<arquivo>` e `…/preview/images/<logo|logo_dark>/`, igualmente restritos e sem cache público.
 
-4. **Pré-visualização:** `…/themes/<id>/preview/` e `…/builtin/<slug>/preview/` exibem uma galeria de componentes (botões, selos, mensagens, tabela, formulário, abas e item de menu ativo) usando o CSS completo do candidato, servido em `…/preview.css` apenas para o administrador com `Cache-Control: private, no-store`, sem ativá-lo. Em temas de pacote, mostra ainda a seção "Sobre este pacote" (id, versão, publicador, descrição, compatibilidade, conteúdo e digest) e seu logo; fontes e logos do candidato saem por `…/themes/<id>/preview/fonts/<arquivo>` e `…/preview/images/<logo|logo_dark>/`, igualmente restritos e sem cache público.
+**Novo tema** solicita nome, cor (seletor de cor, ligado por **Usar uma cor própria**: desmarcado, o tema mantém a cor do núcleo), cantos e fonte (em cartões de escolha) e CSS personalizado (com contador até 32 KB). **Instalar pacote** (`…/packages/install/`) aceita um `.zip` de até 4 MiB e informa o resultado: "Pacote Aurora 1.0.0 instalado. Pré-visualize e ative quando quiser." (instalar não ativa), "Pacote Aurora atualizado de 1.0.0 para 1.1.0." (acompanhado de "É o tema ativo: a mudança já vale para todas as páginas." quando aplicável) ou "Este pacote já está instalado; nada mudou.". Pacotes rejeitados retornam 400 com a mensagem do código (incluindo arquivo e linha), nunca expondo o nome do arquivo enviado. **Remover pacote** exige confirmação com `id` e versão; os arquivos são limpos após a carência.
 
 **Landing pages** (`…/landings/`) lista as landing pages das apps e as enviadas, com pré-visualização por destino, envio de `.zip` de até 12 MiB e remoção com confirmação (recusada enquanto uma página a usa).
 

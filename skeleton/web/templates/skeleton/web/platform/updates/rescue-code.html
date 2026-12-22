@@ -1,15 +1,19 @@
 {% extends "skeleton/web/platform/updates/base.html" %}
-{% load i18n skeleton_format %}{% comment %}O código de resgate recém-gerado (#1230), mostrado só nesta resposta (Cache-Control: no-store): o agente guarda apenas o hash e a web não guarda nada.{% endcomment %}{% block step_title %}{% translate "Código de resgate gerado" %}{% endblock %}
+{% load i18n skeleton_format %}{% comment %}O código de resgate recém-gerado (#1230), mostrado só nesta resposta (Cache-Control: no-store): o agente guarda apenas o hash e a web não guarda nada.{% endcomment %}
 {% block step %}
-<section class="card" aria-labelledby="rescue-code">
-  <h2 id="rescue-code">{% translate "Código de resgate gerado" %}</h2>
-  <div class="message warning mt-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Copie este código agora e guarde-o fora deste sistema, num gerenciador de senhas, por exemplo. Ele não será mostrado de novo." %}</div></div>
-  <p class="mt-5"><code class="uuid break-all text-lg">{{ code }}</code></p>
-  <dl class="meta-list mt-5 sm:grid-cols-1!">
+<div class="message warning mb-5" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Guarde fora deste sistema, num gerenciador de senhas, por exemplo. Ele não será mostrado de novo." %}</div></div>
+<div class="space-y-4">
+  {% include "skeleton/web/components/copy-value.html" with value=code label=_("Código de resgate") id="rescue-code" only %}
+  {% include "skeleton/web/components/copy-value.html" with value=rescue_url label=_("Endereço do console") id="rescue-url" only %}
+</div>
+<section class="card mt-6" aria-labelledby="rescue-code-how">
+  <h2 id="rescue-code-how">{% translate "Como funciona" %}</h2>
+  <dl class="meta-list mt-4">
     <div><dt>{% translate "Vale até" %}</dt><dd>{{ expires_at|moment }}</dd></div>
-    <div><dt>{% translate "Onde usar" %}</dt><dd><code class="uuid break-all">{{ rescue_url }}</code></dd></div>
+    <div><dt>{% translate "Quantas vezes" %}</dt><dd>{% translate "Uma; depois deixa de valer" %}</dd></div>
+    <div><dt>{% translate "Sessão" %}</dt><dd>{% translate "2 horas" %}</dd></div>
+    <div><dt>{% translate "Quando o console abre" %}</dt><dd>{% translate "Só com o site em manutenção" %}</dd></div>
   </dl>
-  <p class="helptext">{% translate "O código abre uma sessão de 2 horas no console de resgate e deixa de valer no primeiro uso. O console só abre enquanto uma atualização mantém o site em manutenção." %}</p>
-  <div class="form-actions"><a class="btn btn-primary" href="{% url 'platform:updates-rescue' %}" autofocus>{% include "skeleton/web/components/icon.html" with name="check" %}{% translate "Já guardei o código" %}</a></div>
 </section>
+<div class="form-actions"><a class="btn btn-primary" href="{% url 'platform:updates-rescue' %}">{% include "skeleton/web/components/icon.html" with name="check" %}{% translate "Já guardei o código" %}</a></div>
 {% endblock %}

@@ -698,6 +698,48 @@ def _text(value, maximum=200):
     return value if isinstance(value, str) and 0 < len(value) <= maximum else None
 
 
+# The command logs of a run (#1232, #1492): what each file of the agent, named after the code its
+# command would fail with, is about. A code without a name shows itself.
+LOG_STEP_TEXT = {
+    "agent_check": gettext_lazy("Conferência do agente novo"),
+    "agent_install": gettext_lazy("Instalação do agente novo"),
+    "agent_selfcheck": gettext_lazy("Teste do agente novo"),
+    "agent_venv": gettext_lazy("Ambiente do agente novo"),
+    "backup_failed": gettext_lazy("Backup do banco"),
+    "backup_invalid": gettext_lazy("Conferência do backup"),
+    "backup_rehearsal_failed": gettext_lazy("Ensaio da restauração do backup"),
+    "bundled_map_unavailable": gettext_lazy("Aplicativos do núcleo"),
+    "catalogue_sync_failed": gettext_lazy("Catálogo de tabelas"),
+    "collectstatic_failed": gettext_lazy("Arquivos estáticos"),
+    "database_check_failed": gettext_lazy("Conferência do banco"),
+    "dependencies_failed": gettext_lazy("Instalação das bibliotecas"),
+    "dependency_conflict": gettext_lazy("Conferência das bibliotecas"),
+    "infrastructure_export_failed": gettext_lazy("Conferência das regras do banco"),
+    "migration_failed": gettext_lazy("Mudanças no banco"),
+    "migration_graph_failed": gettext_lazy("Lista das mudanças no banco"),
+    "open_sessions_unread": gettext_lazy("Conexões abertas no banco"),
+    "plan_check_failed": gettext_lazy("Conferência do plano"),
+    "rehearsal_cleanup_failed": gettext_lazy("Limpeza do ensaio"),
+    "rehearsal_dump_failed": gettext_lazy("Cópia do banco para o ensaio"),
+    "rehearsal_migration_failed": gettext_lazy("Ensaio das mudanças no banco"),
+    "rehearsal_restore_failed": gettext_lazy("Banco do ensaio"),
+    "rehearsal_schema_failed": gettext_lazy("Conferência do ensaio"),
+    "restore_failed": gettext_lazy("Restauração do backup"),
+    "restore_point_check_failed": gettext_lazy("Conferência do ponto de restauração"),
+    "restore_point_failed": gettext_lazy("Ponto de restauração"),
+    "restored_bindings_failed": gettext_lazy("Conferência do banco restaurado"),
+    "restored_checks_failed": gettext_lazy("Conferência da versão restaurada"),
+    "restored_infrastructure_failed": gettext_lazy("Conferência das regras do banco restaurado"),
+    "restored_schema_failed": gettext_lazy("Conferência das tabelas restauradas"),
+    "schema_check_failed": gettext_lazy("Conferência das tabelas"),
+    "schema_export_failed": gettext_lazy("Leitura das tabelas"),
+    "state_sync_failed": gettext_lazy("Registro dos aplicativos instalados"),
+    "static_checks_failed": gettext_lazy("Conferência da versão nova"),
+    "target_python_unavailable": gettext_lazy("Versão do Python"),
+    "venv_failed": gettext_lazy("Ambiente da versão nova"),
+}
+
+
 # The agent's diagnostics (#1233): what each check looks at, and a sentence for each code.
 DIAGNOSTIC_CHECK_TEXT = {
     "disk_space": gettext_lazy("Espaço em disco"),

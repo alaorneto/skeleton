@@ -63,6 +63,7 @@ def agent(monkeypatch, **methods):
 
         return method
 
+    methods.setdefault("preview", {"id": PLAN_ID, "state": "preparing"})
     fake = SimpleNamespace(
         inventory=lambda: {"apps": [], "core": {"version": "0.20.0"}},
         **{name: recorded(name, answer) for name, answer in methods.items()},
@@ -129,26 +130,24 @@ def test_accepting_fetches_again_with_the_digest_and_alerts_the_platform(monkeyp
     calls = agent(monkeypatch, fetch_release=artifact)
     client, user = platform_client()
     response = client.post("/platform/updates/accept-digest/", ACCEPT)
-    assert response.status_code == 200
+    assert response["Location"] == f"/platform/updates/plan/{PLAN_ID}/"
     assert calls == [
-        ("fetch_release", ("org.test.notes", "1.2.0", "main"), {"accept_digest": FOUND, "actor_id": user.pk})
+        ("fetch_release", ("org.test.notes", "1.2.0", "main"), {"accept_digest": FOUND, "actor_id": user.pk}),
+        ("preview", ("install",), {"artifacts": [FOUND], "app_ids": []}),
     ]
-    page = response.content.decode()
-    assert "Digest divergente aceito" in page
-    assert f'name="artifacts" value="{FOUND}"' in page
     with system_context(reason="test:digest-alert"):
         assert PlatformNotification.objects.filter(type_code=UPDATE_DIGEST_ACCEPTED).count() == 1
     assert not DeploymentOperation.objects.exists()
 
 
 def test_accepting_inside_a_plan_keeps_the_digests_so_far(monkeypatch):
-    agent(monkeypatch, fetch_release={"digest": FOUND, "kind": "app", "manifest": {}})
+    calls = agent(monkeypatch, fetch_release={"digest": FOUND, "kind": "app", "manifest": {}})
     client, _ = platform_client()
     response = client.post(
         "/platform/updates/accept-digest/", {**ACCEPT, "action": "core_update", "artifacts": "c" * 64}
     )
-    assert response.status_code == 200
-    assert f'name="artifacts" value="{"c" * 64} {FOUND}"' in response.content.decode()
+    assert response["Location"] == f"/platform/updates/plan/{PLAN_ID}/"
+    assert calls[-1] == ("preview", ("core_update",), {"artifacts": ["c" * 64, FOUND], "app_ids": []})
 
 
 def test_the_agent_finding_another_digest_shows_it_again_and_installs_nothing(monkeypatch):

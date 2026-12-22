@@ -243,7 +243,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | `skeleton.web.setup_wizard` | `setup_step_context` (desde 0.18.0, [#1106](https://github.com/alaorneto/skeleton/issues/1106)): monta a trilha, o passo atual e o redirecionamento de passos ainda bloqueados na view de um passo do assistente ([assistente de configuração da organização](extending.md#assistente-de-configuração-da-organização)) |
 | `skeleton.api.views` | `TenantAPI`, `PortalAPI` (API de portal da app) e `request_fields` (o objeto de campos do corpo) |
 | `skeleton.api.openapi` | `Operation` e construtores de schema para o atributo `openapi` das views de API da app ([OpenAPI](api.md#schema-openapi)) |
-| `skeleton.jobs.registry`, `skeleton.jobs.periodic` | `JobType`, `register_job_type`, `register_periodic` em `ready()`; enfileirar é pelo `JobService` |
+| `skeleton.jobs.registry`, `skeleton.jobs.periodic` | `JobType` (com `label`, o nome em palavras, desde 0.42.0), `register_job_type`, `register_periodic` em `ready()`; enfileirar é pelo `JobService` |
 | `skeleton.events.registry` | `EventType`, `register_event_type`, `register_consumer` em `ready()`; publicar é pelo `EventService` |
 | `skeleton.notifications.registry` | `NotificationType`, `NotificationField`, `register_notification_type` em `ready()`; notificar é pelo `NotificationService` ([texto do aviso](notifications.md#texto-do-aviso)) |
 | `skeleton.sequences.registry` | `SequenceSpec`, `register_sequence` em `ready()`; numerar é pelo `SequenceService` |

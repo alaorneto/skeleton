@@ -203,5 +203,14 @@ def register_reminders() -> None:
             body=gettext_lazy("Começa em {starts_at}."),
         )
     )
-    register_job_type(JobType(JOB, send_due_reminders, {}, owner_app="skeleton_calendar", max_attempts=3))
+    register_job_type(
+        JobType(
+            JOB,
+            send_due_reminders,
+            {},
+            owner_app="skeleton_calendar",
+            max_attempts=3,
+            label=gettext_lazy("Enviar lembretes do calendário"),
+        )
+    )
     register_periodic(JOB, JOB, every=EVERY, per_organization=True)

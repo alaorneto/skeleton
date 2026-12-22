@@ -1,5 +1,5 @@
 {% extends "skeleton/web/platform/updates/base.html" %}
-{% load i18n skeleton_format %}{% comment %}Publicadores confiáveis (#1042): os do arquivo do agente, só leitura, e os de aplicativos cadastrados aqui. A chave pública nunca volta para a página; só a impressão digital SHA-256.{% endcomment %}{% block step_title %}{% translate "Publicadores" %}{% endblock %}
+{% load i18n skeleton_format %}{% comment %}Publicadores confiáveis (#1042): os do arquivo do agente, só leitura, e os de aplicativos cadastrados aqui. A chave pública nunca volta para a página; só a impressão digital SHA-256.{% endcomment %}
 {% block step %}
   {% if region %}{{ region }}{% else %}{% include "skeleton/web/platform/updates/publishers-panel.html" %}{% endif %}
 {% endblock %}

@@ -49,6 +49,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+from . import rescue_text
 from .storage import AgentError, atomic_bytes, atomic_json, canonical, identifier, load_json, log_internal_error
 from .types import JSON
 
@@ -68,6 +69,7 @@ CODE_DAYS = 7
 CODE_CHARS = 30  # Base32: 150 bits.
 MAX_CODES = 5
 MAX_EVENTS = 500
+ADVICE_SECONDS = 60  # How long the advice, which may read the database, answers without asking again.
 OPEN_STATES = ("queued", "running", "failed", "interrupted")
 ACKNOWLEDGE_WORD = "CONFIRMO"
 RESULT = re.compile(r"[a-z0-9_]{1,80}")
@@ -88,26 +90,43 @@ EVENTS = frozenset(
 )
 
 STYLE = (
-    "body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f6f7f9;color:#1b1f24}"
-    "main{max-width:46rem;margin:0 auto;padding:1.5rem}"
-    "h1{font-size:1.4rem;margin:0 0 1rem}h2{font-size:1.05rem;margin:0 0 .6rem}"
-    "section{background:#fff;border:1px solid #d8dde3;border-radius:.5rem;padding:1rem 1.25rem;margin:1rem 0}"
-    "table{border-collapse:collapse;width:100%}"
-    "th,td{text-align:left;padding:.3rem .5rem .3rem 0;border-bottom:1px solid #eceff2;vertical-align:top}"
-    "th{width:38%;font-weight:600}"
-    "button{font:inherit;padding:.5rem .9rem;border-radius:.4rem;border:1px solid #1b1f24;"
-    "background:#1b1f24;color:#fff;cursor:pointer}"
-    "button.plain{background:#fff;color:#1b1f24}button.danger{background:#b42318;border-color:#b42318}"
-    "input[type=text]{font:inherit;padding:.5rem;border:1px solid #9aa4af;border-radius:.4rem;"
-    "width:100%;box-sizing:border-box}"
-    "label{display:block;margin:.6rem 0 .3rem;font-weight:600}"
-    "form{margin:.6rem 0 0}.row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}"
-    ".note{border-left:4px solid #b54708;background:#fffaeb;padding:.6rem .9rem;margin:.6rem 0}"
-    ".bad{border-left:4px solid #b42318;background:#fef3f2;padding:.6rem .9rem;margin:.6rem 0}"
-    ".good{border-left:4px solid #067647;background:#ecfdf3;padding:.6rem .9rem;margin:.6rem 0}"
-    ".dim{color:#5b6672;font-size:.9rem}code{font-size:.9em}"
-    "pre{white-space:pre-wrap;word-break:break-word;max-height:24rem;overflow:auto;background:#f4f6f8;"
-    "padding:.5rem;font-size:.8rem}"
+    "*{box-sizing:border-box}"
+    "body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#fafbfd;color:#0f172a}"
+    "main{max-width:46rem;margin:0 auto;padding:1.5rem 1rem 3rem}"
+    "h1{font-size:1.4rem;line-height:1.3;margin:0 0 .4rem}h2{font-size:1.05rem;line-height:1.4;margin:0}"
+    "p{margin:.4rem 0}a{color:#2d49d0}"
+    "section{background:#fff;border:1px solid #e2e8f0;border-radius:.6rem;padding:1.25rem;margin:0 0 1.25rem}"
+    "section.list{padding:0}section.list>h2{padding:1rem 1.25rem}"
+    ".item{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;justify-content:space-between;"
+    "border-top:1px solid #e2e8f0;padding:.8rem 1.25rem}"
+    ".item>div{flex:1 1 18rem;min-width:0}.item strong,summary strong{display:block;font-weight:600}"
+    ".now{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;justify-content:space-between;"
+    "background:#f1f5ff;border-color:#c7d8ff}.now>div{flex:1 1 20rem;min-width:0}"
+    ".now .label{color:#253ca8;font-size:.85rem;margin:0 0 .25rem}"
+    "details{border-top:1px solid #e2e8f0;padding:.8rem 1.25rem}summary{cursor:pointer}"
+    "summary strong{display:inline}summary .dim{display:block;padding-left:1.1rem}"
+    "table{border-collapse:collapse;width:100%;margin-top:.6rem}"
+    "th,td{text-align:left;padding:.35rem .75rem .35rem 0;border-bottom:1px solid #f1f5f9;vertical-align:top;"
+    "overflow-wrap:anywhere}th{width:38%;font-weight:600}"
+    "button{font:inherit;font-weight:500;min-height:2.75rem;padding:.5rem 1rem;border-radius:.4rem;"
+    "border:1px solid #3859ed;background:#3859ed;color:#fff;cursor:pointer}"
+    "button:hover{background:#2d49d0}button:focus-visible,a:focus-visible,input:focus-visible,"
+    "summary:focus-visible{outline:2px solid #3859ed;outline-offset:2px}"
+    "button.plain{background:#fff;border-color:#7c8ba1;color:#0f172a}button.plain:hover{background:#f1f5f9}"
+    "button.danger{background:#b91c1c;border-color:#b91c1c}button.danger:hover{background:#991b1b}"
+    "input[type=text]{font:inherit;min-height:2.75rem;padding:.5rem .75rem;border:1px solid #7c8ba1;"
+    "border-radius:.4rem;width:100%}"
+    "label{display:block;margin:1rem 0 .35rem;font-weight:600}"
+    "form{margin:0}.row{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;justify-content:flex-end;"
+    "border-top:1px solid #e2e8f0;margin-top:1.25rem;padding-top:1rem}"
+    ".note,.bad,.good{border-radius:.4rem;padding:.7rem 1rem;margin:.9rem 0}"
+    ".note{background:#fef3c7;color:#92400e}.bad{background:#fee2e2;color:#991b1b}"
+    ".good{background:#dcfce7;color:#14532d}.edge{border-left:4px solid #d97706}"
+    ".note ul{margin:.3rem 0 0;padding-left:1.2rem}"
+    ".dim{color:#5b6b82;font-size:.9rem}.tag{color:#5b6b82;font-size:.85rem;border:1px solid #e2e8f0;"
+    "border-radius:1rem;padding:.1rem .7rem}code{font-size:.9em}"
+    "pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;background:#f1f5f9;"
+    "padding:.6rem;font-size:.8rem}"
 )
 CSP = (
     "default-src 'none'; style-src 'sha256-"
@@ -143,6 +162,7 @@ REFUSALS = {
     "action_unavailable": "Esta ação não está disponível no estado atual.",
     "invalid_csrf": "O pedido expirou. Abra o console de novo.",
 }
+NOT_FOUND = "<section><h1>Console de resgate</h1><p>Página não encontrada.</p></section>"
 STARTED = {
     "abort": "Volta à versão anterior iniciada.",
     "restore": "Restauração do backup iniciada.",
@@ -495,8 +515,8 @@ class Console:
             return self._page(
                 503,
                 "Console de resgate",
-                '<p class="note">Este nó não guarda os códigos de resgate. Recarregue a página para chegar '
-                "a outro nó do cluster.</p>",
+                '<section><h1>Console de resgate</h1><p class="note">Este nó não guarda os códigos de resgate. Recarregue a página para chegar '
+                "a outro nó do cluster.</p></section>",
             ), False
         session = self.sessions.verify(request.cookie)
         settled = None
@@ -508,7 +528,7 @@ class Console:
                 session, settled = None, state
         if request.method == "GET":
             if request.route:
-                return self._page(404, "Console de resgate", "<p>Página não encontrada.</p>"), False
+                return self._page(404, "Console de resgate", NOT_FOUND), False
             if session is None:
                 return (self._settled(settled) if settled else self._login(request)), False
             return self._dashboard(session, request), False
@@ -525,7 +545,7 @@ class Console:
             return self._confirm(session, request), False
         if request.route == "run":
             return self._run(session, request)
-        return self._page(404, "Console de resgate", "<p>Página não encontrada.</p>"), False
+        return self._page(404, "Console de resgate", NOT_FOUND), False
 
     # ------------------------------------------------------------------ pages
 
@@ -535,7 +555,7 @@ class Console:
             '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<meta name="robots" content="noindex">{meta}<title>{html.escape(title)}</title>'
-            f"<style>{STYLE}</style></head><body><main><h1>{html.escape(title)}</h1>{content}</main></body></html>"
+            f"<style>{STYLE}</style></head><body><main>{content}</main></body></html>"
         )
         headers = {"Content-Security-Policy": CSP}
         if cookie:
@@ -554,28 +574,40 @@ class Console:
             "; Secure" if secure else ""
         )
 
-    def _login(self, request: Request, *, status: int = 200, error: str = "") -> JSON:
-        notice = f'<p class="bad">{html.escape(error)}</p>' if error else ""
-        content = (
-            f"{notice}<section><h2>Entrar</h2>"
-            "<p>O site está em manutenção. Para ver o que aconteceu e agir, informe um código de resgate. "
-            "Os códigos são gerados pelo administrador da plataforma em Atualizações, na aba Resgate.</p>"
+    @staticmethod
+    def _code_form() -> str:
+        return (
             f'<form method="post" action="{PREFIX}login"><label for="code">Código de resgate</label>'
             '<input type="text" id="code" name="code" autocomplete="off" autocapitalize="characters" '
-            'spellcheck="false" required><p><button type="submit">Entrar</button></p></form></section>'
-            '<p class="dim">Quem aprovou a atualização neste navegador entra sem código enquanto a operação '
-            "estiver pendente.</p>"
+            'spellcheck="false" aria-describedby="code-help" required>'
+            '<p class="dim" id="code-help">O código é gerado em Atualizações, na aba Resgate. Quem aprovou a '
+            "atualização neste navegador entra sem código enquanto ela estiver pendente.</p>"
+            '<div class="row"><button type="submit">Entrar no console</button></div></form>'
+        )
+
+    def _login(self, request: Request, *, status: int = 200, error: str = "") -> JSON:
+        """The entry says that the site is in maintenance and nothing else of the installation (#1493)."""
+        notice = f'<p class="bad" role="alert">{html.escape(error)}</p>' if error else ""
+        content = (
+            "<section><h1>Console de resgate</h1>"
+            '<p class="dim">Informe um código de resgate para ver o que aconteceu e agir.</p>'
+            f'<p class="note">O site está em manutenção.</p>{notice}{self._code_form()}</section>'
         )
         return self._page(status, "Console de resgate", content)
 
     def _settled(self, state: str) -> JSON:
+        """What who approved the operation reads after its end: the session opens nothing any more."""
+        ends = {
+            "succeeded": "terminou, e a versão nova está em uso.",
+            "restored": "terminou desfeita: o backup foi restaurado e a versão anterior voltou.",
+            "cancelled": "terminou desfeita: a versão anterior voltou, sem mudança no banco.",
+        }
         content = (
-            '<p class="good">A operação que você aprovou terminou '
-            f"(estado: <code>{_text(state)}</code>). Se o site ainda estiver em manutenção, entre com um "
-            'código de resgate.</p><p><a href="/">Abrir o site</a></p>'
-            f'<form method="post" action="{PREFIX}login"><label for="code">Código de resgate</label>'
-            '<input type="text" id="code" name="code" autocomplete="off" spellcheck="false" required>'
-            '<p><button type="submit">Entrar</button></p></form>'
+            "<section><h1>Console de resgate</h1>"
+            f'<p class="good">A operação que você aprovou {ends.get(state, "terminou.")}</p>'
+            '<p><a href="/">Abrir o site</a></p>'
+            "<p>Se o site ainda estiver em manutenção, entre com um código de resgate.</p>"
+            f"{self._code_form()}</section>"
         )
         return self._page(200, "Console de resgate", content)
 
@@ -668,105 +700,169 @@ class Console:
             return None
         return value if isinstance(value, dict) else None
 
+    def _record(self, operation: JSON | None) -> JSON | None:
+        """The plan record of an operation; None for one without a plan (a cluster restart)."""
+        try:
+            value = self.service.store.get("plans", operation["binding"]["plan_id"]) if operation else None
+        except (AgentError, KeyError, TypeError):
+            return None
+        return value if isinstance(value, dict) else None
+
+    def advice(self, situation: JSON) -> JSON:
+        """The action this case asks for (#1493): ``{action, reason, untouched, record}``.
+
+        For a failed operation it is ``recovery.way_back``, the rule of the automatic rollback; it
+        may read the database, so its answer is kept for ``ADVICE_SECONDS`` while the journal of
+        the operation does not move. Nothing here runs an action or changes which ones are open.
+        """
+        from . import recovery
+
+        operation = situation["operation"]
+        record = self._record(operation)
+        result: JSON = {"action": None, "reason": "", "untouched": False, "record": record}
+        if situation["busy"]:
+            return result
+        if operation is None:
+            failed = situation["background"] or {}
+            error = failed.get("error") if failed.get("state") == "failed" else None
+            # An unreadable operation may have changed the database: opening the gate is not advised.
+            if situation["conflict"] and error != "local_file_drift":
+                result["action"] = "repoint" if error == "active_pointer_conflict" else "recheck"
+            return result
+        if record is None:
+            return result
+        key = (operation["id"], len(operation.get("events") or ()))
+        kept = getattr(self, "_advice", None)
+        if kept is not None and kept[0] == key and time.monotonic() < kept[1]:
+            return {**result, **kept[2]}
+        try:
+            action, reason = recovery.way_back(self.service, operation, record)
+        except Exception as error:  # noqa: BLE001 - no advice is better than no console
+            if not isinstance(error, AgentError):
+                log_internal_error(error)
+            return result
+        changed = any(event["stage"] in recovery.DATABASE_STAGES for event in operation["events"])
+        found = {"action": action, "reason": reason, "untouched": action == "abort" and changed}
+        self._advice = (key, time.monotonic() + ADVICE_SECONDS, found)
+        return {**result, **found}
+
     def _dashboard(self, session: JSON, request: Request) -> JSON:
         situation = self.situation()
-        parts = []
-        if request.result:
-            parts.append(self._result(request.result))
-        marker, state, operation = situation["marker"], situation["state"], situation["operation"]
-        if marker is None:
-            status = "O portão de manutenção está aberto: o site atende normalmente."
+        advice = self.advice(situation)
+        marker, operation = situation["marker"], situation["operation"]
+        if operation is not None:
+            happened = rescue_text.sentence(operation, advice["record"], untouched=advice["untouched"])
+        elif marker is None:
+            happened = "Nenhuma operação espera uma decisão."
         elif situation["conflict"]:
-            status = (
-                "O site está em manutenção porque o release em uso não confere com o registrado como ativo "
-                "(ponteiro diferente ou arquivos alterados)."
+            happened = (
+                "A versão em uso não confere com a que o agente registrou como ativa: o ponteiro é outro ou há "
+                "arquivos alterados."
             )
         elif situation["unreadable_operation"]:
-            status = (
-                "O site está em manutenção e o registro da operação que fechou o portão ficou ilegível: "
-                "ele foi guardado em quarentena, sem ser apagado. Confira de novo o release ativo ou "
-                "reponha o ponteiro; se a operação já tinha migrado o banco, restaure o backup dela."
+            happened = (
+                "O registro da operação que fechou o site ficou ilegível e foi guardado em quarentena, sem ser "
+                "apagado. Se ela já tinha mudado o banco, restaure o backup dela antes de liberar o site."
             )
         else:
-            status = "O site está em manutenção."
-        rows = [("Situação", html.escape(status))]
+            happened = "Não há operação pendente no registro do agente."
+        if marker is None:
+            notice = '<p class="good">O site está no ar e atende normalmente.</p>'
+        else:
+            since = rescue_text.at(operation, "maintenance_entering") if operation is not None else None
+            when = rescue_text.clock(since, bare=True)
+            notice = f'<p class="note">O site está em manutenção{" desde " + html.escape(when) if when else ""}.</p>'
+        head = [f'<section><h1>Console de resgate</h1><p class="dim">{html.escape(happened)}</p>{notice}']
+        if request.result:
+            head.append(self._result(request.result))
+        if situation["journal_unreadable"]:
+            head.append(
+                '<p class="bad">O registro das operações tem um arquivo ilegível. As ações de recuperação '
+                "podem não aparecer.</p>"
+            )
+        head.append(self._background_notice(situation["background"]))
+        ends = datetime.fromtimestamp(session["expires"], UTC)
+        head.append(
+            f'<form method="post" action="{PREFIX}logout" class="row">'
+            f'<input type="hidden" name="csrf" value="{html.escape(session["csrf"])}">'
+            f'<span class="dim">Sua sessão vale até {ends:%H:%M} (UTC).</span>'
+            '<button type="submit" class="plain">Sair</button></form></section>'
+        )
+        parts = ["".join(head), self._recommended(session, situation, advice)]
+        parts += [self._actions(session, situation, advice), self._details(situation)]
+        refresh = 5 if situation["busy"] or request.result.startswith("started_agent") else 0
+        return self._page(200, "Console de resgate", "".join(parts), refresh=refresh)
+
+    def _background_notice(self, background: JSON | None) -> str:
+        """What became of the last slow action started here; nothing once it ended well."""
+        if not background or background.get("state") not in ("failed", "running"):
+            return ""
+        label = ACTIONS[background["action"]].label if background.get("action") in ACTIONS else "ação"
+        if background["state"] == "running":
+            return f'<p class="note">“{html.escape(label)}” em andamento.</p>'
+        count = background.get("count")
+        differ = f" Arquivos diferentes: {count}." if type(count) is int else ""
+        return (
+            f'<p class="bad">“{html.escape(label)}” não terminou: '
+            f"{html.escape(self._refusal(str(background.get('error'))))}{differ}</p>"
+        )
+
+    @staticmethod
+    def _table(rows: list[tuple[str, str]]) -> str:
+        body = "".join(f"<tr><th>{html.escape(label)}</th><td>{value}</td></tr>" for label, value in rows)
+        return f"<table>{body}</table>"
+
+    @staticmethod
+    def _detail(title: str, summary: str, body: str) -> str:
+        return (
+            f"<details><summary><strong>{html.escape(title)}</strong>"
+            f'<span class="dim">{html.escape(summary)}</span></summary>{body}</details>'
+        )
+
+    def _details(self, situation: JSON) -> str:
+        """What explains the sentence, folded: the log, the steps, the installation and the checks."""
+        state, operation = situation["state"], situation["operation"]
+        parts = []
+        if operation is not None:
+            parts += [self._log(operation), self._steps(operation)]
+        rows = []
+        core = ""
         if state is not None:
             inventory = state.get("inventory") or {}
+            core = str((inventory.get("core") or {}).get("version") or "")
             rows += [
+                ("Versão do núcleo", _text(core)),
                 ("Release ativo", f"<code>{_text(Path(str(state.get('release'))).name)}</code>"),
                 ("Geração", _text(inventory.get("generation"))),
-                ("Versão do núcleo", _text((inventory.get("core") or {}).get("version"))),
             ]
         rows.append(("Agente", _text(situation["agent_version"])))
         if situation["agent_offer"] is not None:
             rows.append(("Agente disponível", _text(situation["agent_offer"].get("version"))))
-        if situation["journal_unreadable"]:
-            parts.append(
-                '<p class="bad">O registro das operações tem um arquivo ilegível. As ações de recuperação '
-                "podem não aparecer.</p>"
-            )
-        parts.append(self._table("Instalação", rows))
-        if operation is not None:
-            parts.append(self._operation(operation))
-        elif marker is not None and not situation["conflict"] and not situation["unreadable_operation"]:
-            parts.append('<p class="note">Não há operação pendente no registro do agente.</p>')
-        background = situation["background"]
-        if background and background.get("state") == "failed":
-            label = ACTIONS[background["action"]].label if background.get("action") in ACTIONS else "ação"
-            count = background.get("count")
-            differ = f" Arquivos diferentes: {count}." if type(count) is int else ""
-            parts.append(
-                f'<p class="bad">“{html.escape(label)}” não terminou: '
-                f"{html.escape(self._refusal(str(background.get('error'))))}{differ}</p>"
-            )
-        elif background and background.get("state") == "running":
-            label = ACTIONS[background["action"]].label if background.get("action") in ACTIONS else "ação"
-            parts.append(f'<p class="note">“{html.escape(label)}” em andamento.</p>')
-        parts.append(self._diagnostics())
-        parts.append(self._actions(session, situation))
-        ends = _when(session["expires"])
-        parts.append(
-            f'<form method="post" action="{PREFIX}logout" class="row">'
-            f'<input type="hidden" name="csrf" value="{html.escape(session["csrf"])}">'
-            f'<button type="submit" class="plain">Sair</button><span class="dim">Sessão até {_text(ends)} (UTC).'
-            "</span></form>"
-        )
-        refresh = 5 if situation["busy"] or request.result.startswith("started_agent") else 0
-        return self._page(200, "Console de resgate", "".join(parts), refresh=refresh)
+        agent = situation["agent_version"]
+        summary = " · ".join(filter(None, (f"Núcleo {core}" if core else "", f"Agente {agent}" if agent else "")))
+        parts += [self._detail("Instalação", summary, self._table(rows)), self._diagnostics()]
+        return f'<section class="list"><h2>Para entender melhor</h2>{"".join(parts)}</section>'
 
-    @staticmethod
-    def _table(title: str, rows: list[tuple[str, str]]) -> str:
-        body = "".join(f"<tr><th>{html.escape(label)}</th><td>{value}</td></tr>" for label, value in rows)
-        return f"<section><h2>{html.escape(title)}</h2><table>{body}</table></section>"
-
-    def _operation(self, operation: JSON) -> str:
+    def _steps(self, operation: JSON) -> str:
         rows = [
             ("Operação", f"<code>{_text(str(operation.get('id'))[:8])}</code>"),
-            ("Ação", f"<code>{_text(operation.get('action'))}</code>"),
             ("Estado", f"<code>{_text(operation.get('state'))}</code>"),
-            ("Etapa", f"<code>{_text(operation.get('stage'))}</code>"),
         ]
         if operation.get("error"):
-            rows.append(("Erro", f"<code>{_text(operation.get('error'))}</code>"))
-        if operation.get("rollback"):
-            rows.append(("Volta automática", f"<code>{_text(operation.get('rollback'))}</code>"))
+            rows.append(("Código do erro", f"<code>{_text(operation.get('error'))}</code>"))
         if operation.get("rollback_error"):
             rows.append(("Erro na volta automática", f"<code>{_text(operation.get('rollback_error'))}</code>"))
         rows.append(("O site voltou a receber dados", "sim" if operation.get("traffic_released") else "não"))
-        trail = [
-            event
-            for event in (operation.get("events") or [])[-8:]
-            if isinstance(event, dict) and isinstance(event.get("stage"), str)
-        ]
+        trail = rescue_text.stages(operation)[-12:]
         steps = "".join(
-            f"<tr><td><code>{_text(event['stage'])}</code></td><td>{_text(event.get('at'))}</td></tr>"
-            for event in trail
+            f"<tr><td>{_text(rescue_text.STAGES.get(stage, 'Outra etapa'))} <code>{_text(stage)}</code></td>"
+            f"<td>{_text(rescue_text.clock(at))}</td></tr>"
+            for stage, at in trail
         )
-        body = "".join(f"<tr><th>{html.escape(label)}</th><td>{value}</td></tr>" for label, value in rows)
-        return (
-            f"<section><h2>Operação pendente</h2><table>{body}</table>"
-            f'<p class="dim">Últimas etapas</p><table>{steps}</table>{self._log(operation)}</section>'
-        )
+        body = f"{self._table(rows)}<table>{steps}</table>"
+        first, last = (rescue_text.clock(trail[index][1]) if trail else "" for index in (0, -1))
+        summary = f"Da primeira, {first}, à última, {last}" if first and last else "O que já foi feito"
+        return self._detail("Etapas da atualização", summary, body)
 
     def _log(self, operation: JSON) -> str:
         """The redacted tail of the last step's log (#1232), as text; nothing when there is none."""
@@ -780,14 +876,18 @@ class Console:
             log_internal_error(error)
             return ""
         if logs["redaction"] != "ok":
-            return '<p class="dim">O log não pode ser mostrado: os segredos a esconder não puderam ser lidos.</p>'
+            return self._detail(
+                "Log da última etapa",
+                "Não pode ser mostrado",
+                "<p>Os segredos a esconder não puderam ser lidos, e por isso o log não aparece aqui.</p>",
+            )
         step = logs.get("step")
         if not step:
             return ""
-        cut = " (só o final)" if step["truncated"] else ""
-        return (
-            f"<details><summary>Log da última etapa: <code>{_text(step['name'])}</code>{cut}</summary>"
-            f"<pre>{html.escape(step['text'])}</pre></details>"
+        return self._detail(
+            "Log da última etapa",
+            "Só o final, sem segredos" if step["truncated"] else "Sem segredos",
+            f"<p><code>{_text(step['name'])}</code></p><pre>{html.escape(step['text'])}</pre>",
         )
 
     def _diagnostics(self) -> str:
@@ -808,9 +908,60 @@ class Console:
             f' <span class="dim">({_text(row["severity"])})</span></td></tr>'
             for row in rows
         )
-        return f"<section><h2>Diagnóstico</h2><table>{body}</table></section>"
+        count = "1 ponto pede atenção" if len(rows) == 1 else f"{len(rows)} pontos pedem atenção"
+        return self._detail("Diagnóstico", count, f"<table>{body}</table>")
 
-    def _actions(self, session: JSON, situation: JSON) -> str:
+    @staticmethod
+    def _form(session: JSON, name: str, text: str, style: str) -> str:
+        return (
+            f'<form method="post" action="{PREFIX}confirm">'
+            f'<input type="hidden" name="csrf" value="{html.escape(session["csrf"])}">'
+            f'<input type="hidden" name="action" value="{name}">'
+            f'<button type="submit" class="{style}">{html.escape(text)}</button></form>'
+        )
+
+    @staticmethod
+    def _label(name: str, situation: JSON) -> str:
+        """The name of an action, the same in the list, in the confirmation and on its button."""
+        offer = situation["agent_offer"]
+        if name == "agent_update" and offer is not None:
+            return f"{ACTIONS[name].label} para {offer.get('version')}"
+        return ACTIONS[name].label
+
+    def _recommended(self, session: JSON, situation: JSON, advice: JSON) -> str:
+        """The first card: the action this case asks for, or why the choice is the person's."""
+        name = advice["action"]
+        if name in situation["actions"]:
+            title, why = rescue_text.recommendation(name, situation["operation"], advice["record"])
+            return (
+                '<section class="now"><div><p class="label">Recomendado para este caso</p>'
+                f"<h2>{html.escape(title)}</h2><p>{html.escape(why)}</p></div>"
+                f"{self._form(session, name, self._label(name, situation), '')}</section>"
+            )
+        reason = rescue_text.UNDECIDED.get(advice["reason"])
+        if reason is None:
+            return ""
+        return (
+            '<section class="now"><div><p class="label">Nenhuma ação é segura sem a sua decisão</p>'
+            f"<h2>Leia antes de escolher</h2><p>{html.escape(reason)}</p></div></section>"
+        )
+
+    def _unfit(self, name: str, situation: JSON, advice: JSON) -> str:
+        """Why an action open in this state would be refused in this case; empty when it may work."""
+        operation = situation["operation"]
+        if operation is None or advice["record"] is None:
+            return ""
+        from . import recovery
+
+        changed = any(stage in recovery.DATABASE_STAGES for stage, _at in rescue_text.stages(operation))
+        if name == "abort" and changed and advice["action"] == "restore":
+            return "O banco já mudou; aqui, só o backup resolve."
+        if name == "restore" and not operation.get("backup"):
+            return "Esta operação não tem backup para restaurar."
+        return ""
+
+    def _actions(self, session: JSON, situation: JSON, advice: JSON) -> str:
+        names = [name for name in situation["actions"] if name != advice["action"]]
         if not situation["actions"]:
             wait = (
                 "Há uma tarefa em andamento. Esta página se atualiza sozinha."
@@ -818,18 +969,23 @@ class Console:
                 else "Nenhuma ação disponível."
             )
             return f'<section><h2>Ações</h2><p class="dim">{html.escape(wait)}</p></section>'
-        forms = []
-        for name in situation["actions"]:
-            action = ACTIONS[name]
-            forms.append(
-                f'<form method="post" action="{PREFIX}confirm">'
-                f'<input type="hidden" name="csrf" value="{html.escape(session["csrf"])}">'
-                f'<input type="hidden" name="action" value="{name}">'
-                f'<p><button type="submit" class="{"danger" if action.danger else "plain"}">'
-                f"{html.escape(action.label)}</button><br>"
-                f'<span class="dim">{html.escape(action.explanation)}</span></p></form>'
+        if not names:
+            return ""
+        unfit = {name: self._unfit(name, situation, advice) for name in names}
+        rows = []
+        for name in sorted(names, key=lambda name: bool(unfit[name])):  # What does not fit goes last.
+            action, label = ACTIONS[name], self._label(name, situation)
+            control = (
+                '<span class="tag">Não serve agora</span>'
+                if unfit[name]
+                else self._form(session, name, label, "danger" if action.danger else "plain")
             )
-        return f"<section><h2>Ações</h2>{''.join(forms)}</section>"
+            rows.append(
+                f'<div class="item"><div><strong>{html.escape(label)}</strong>'
+                f'<span class="dim">{html.escape(unfit[name] or action.explanation)}</span></div>{control}</div>'
+            )
+        title = "Outras ações" if advice["action"] in situation["actions"] else "Ações"
+        return f'<section class="list"><h2>{title}</h2>{"".join(rows)}</section>'
 
     def _refusal(self, code: str) -> str:
         return REFUSALS.get(code, f"Recusado pelo agente: {code}.")
@@ -860,15 +1016,26 @@ class Console:
                 '<p><label><input type="checkbox" name="external_restored" value="yes"> Já restaurei o banco '
                 "para o ponto de restauração desta operação (backup contínuo da infraestrutura).</label></p>"
             )
+        from . import selfupdate
+
+        label = html.escape(self._label(name, situation))
+        agent = selfupdate.previous_version(self.service.config) if name == "agent_rollback" else None
+        if name == "agent_update" and situation["agent_offer"] is not None:
+            agent = situation["agent_offer"].get("version")
+        changes = rescue_text.consequences(name, operation, self._record(operation), str(agent or ""))
+        safe = name in ("abort", "restore") and operation is not None and rescue_text.without_new_data(operation)
+        kept = '<p class="dim">O site não recebeu dados desde que parou: nada se perde.</p>' if safe else ""
         content = (
-            f"<section><h2>{html.escape(action.label)}</h2><p>{html.escape(action.explanation)}</p>"
+            f'<p><a href="{PREFIX}">Console de resgate</a> › {label}</p><section><h1>{label}</h1>{kept}'
+            '<div class="note edge"><strong>O que muda</strong><ul>'
+            f"{''.join(f'<li>{html.escape(line)}</li>' for line in changes)}</ul></div>"
             f'<form method="post" action="{PREFIX}run">'
             f'<input type="hidden" name="csrf" value="{html.escape(session["csrf"])}">'
             f'<input type="hidden" name="action" value="{name}">{extra}'
-            f'<p class="row"><button type="submit" class="{"danger" if action.danger else ""}">Confirmar</button>'
-            f'<a href="{PREFIX}">Cancelar</a></p></form></section>'
+            f'<div class="row"><a href="{PREFIX}">Cancelar</a>'
+            f'<button type="submit" class="{"danger" if action.danger else ""}">{label}</button></div></form></section>'
         )
-        return self._page(200, "Confirmar ação", content)
+        return self._page(200, self._label(name, situation), content)
 
     @staticmethod
     def _external_backup(operation: JSON) -> bool:
@@ -1010,7 +1177,7 @@ def _agent_update(console: Console, situation: JSON, form: dict[str, str]) -> bo
 
 ACTIONS: dict[str, Action] = {
     "abort": Action(
-        "Voltar à versão anterior",
+        "Voltar à versão anterior sem restaurar",
         "Desfaz a atualização sem restaurar o backup. Só vale quando o banco não foi alterado.",
         _recover("abort"),
     ),
@@ -1022,7 +1189,7 @@ ACTIONS: dict[str, Action] = {
     ),
     "complete": Action(
         "Concluir a atualização",
-        "Retoma a atualização de onde parou e termina na versão nova.",
+        "Retoma de onde parou e termina na versão nova. Só depois de corrigir a causa.",
         _recover("complete"),
     ),
     "recheck": Action(

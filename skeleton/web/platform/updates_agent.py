@@ -47,7 +47,6 @@ from .updates_common import (
 )
 from .updates_forms import (
     AgentSettingForm,
-    PlanForm,
 )
 from .updates_paths import agent_rows
 from .updates_sources import _actor_label, _emails
@@ -387,14 +386,14 @@ def agent_wait(request):
         return render(
             request,
             "skeleton/web/platform/updates/agent-wait.html",
-            _context(PLATFORM, flow="choose", wait_state="failed", required=required),
+            _context(PLATFORM, flow="review", wait_state="failed", required=required),
         )
     if progress["failed"]:
         request.session.pop(AGENT_CONTINUATION_KEY, None)
         return render(
             request,
             "skeleton/web/platform/updates/agent-wait.html",
-            _context(PLATFORM, flow="choose", wait_state="failed", required=required, progress=progress),
+            _context(PLATFORM, flow="review", wait_state="failed", required=required, progress=progress),
         )
     if not progress["ready"]:
         return render(
@@ -402,7 +401,7 @@ def agent_wait(request):
             "skeleton/web/platform/updates/agent-wait.html",
             _context(
                 PLATFORM,
-                flow="choose",
+                flow="review",
                 wait_state="waiting",
                 required=required,
                 progress=progress,
@@ -413,13 +412,15 @@ def agent_wait(request):
     if continuation["action"] == "agent_only":
         messages.success(request, gettext("Agente atualizado para %(version)s.") % {"version": required})
         return redirect("platform:updates")
-    message = gettext("Agente atualizado para %(version)s. Confira o impacto antes de aprovar.") % {"version": required}
+    message = gettext("Agente atualizado para %(version)s. Confira a atualização antes de aprovar.") % {
+        "version": required
+    }
     return _continue_after_agent(request, continuation, message)
 
 
 def _continue_after_agent(request, continuation, message):
     """The plan the agent update came before (#773, #1241); ``message`` is the success notice, if any."""
-    from .updates import _fetched_plan, _plan_page, _set_plan  # The planning screens import this module.
+    from .updates import _fetched_plan, _prepare_plan, _set_plan  # The planning screens import this module.
 
     identifiers = continuation["identifiers"]
     if continuation.get("selection"):
@@ -443,8 +444,7 @@ def _continue_after_agent(request, continuation, message):
     if identifiers is None:
         if message:
             messages.success(request, message)
-        initial = {"artifacts": continuation["artifacts"] or "", "action": continuation["action"]}
-        return _plan_page(request, PlanForm(initial=initial))
+        return _prepare_plan(request, action=continuation["action"], artifacts=continuation["artifacts"] or "")
     try:
         # The package is already in uploads/: no download, and the new agent checks it again.
         artifact = agent_client().fetch_release(**identifiers)
