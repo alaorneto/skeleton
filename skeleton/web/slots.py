@@ -194,6 +194,21 @@ def render_slot_html(request: Any, slot_name: str, *, load_deferred: bool = Fals
     return SafeString(render_to_string(KIND_TEMPLATES[slot.kind], values))
 
 
+def _panel_values(request: Any, slot: Slot, contribution: SlotContribution, data: Any) -> dict[str, Any]:
+    """What a panel's template gets: the app's mapping under the core's own names.
+
+    ``csrf_token`` is Django's lazy one (#1498): a form of the panel posts like any other of the page,
+    and a panel without a form creates no token, so it changes neither the cookie nor ``Vary``.
+    """
+    return {
+        **dict(data),
+        "organization_id": current_context().organization_id,
+        "slot": slot,
+        "contribution": contribution,
+        **csrf(request),
+    }
+
+
 def panel_html(
     request: Any,
     slot: Slot,
@@ -207,8 +222,8 @@ def panel_html(
 
     For a contribution that ``visible_contributions`` (or ``visible_among``) already returned.
     ``context`` and the template run in one savepoint, in the request's context; the template gets
-    the app's mapping plus ``organization_id``, ``slot``, ``contribution`` and ``extra``, the box
-    ``contribution`` and ``extra``. A refusal hides the panel (or shows the box, by ``options``);
+    the app's mapping plus ``organization_id``, ``slot``, ``contribution``, ``csrf_token`` and
+    ``extra``, the box ``contribution`` and ``extra``. A refusal hides the panel (or shows the box, by ``options``);
     any other error, or data that is not a mapping, shows the box and is logged without the message.
     ``None`` from ``context`` hides the panel: nothing to show now.
     """
@@ -222,16 +237,9 @@ def panel_html(
             data = _checked(slot, contribution.context(request=request, actor=request.user, **values))
             if data is None:
                 return None
-            organization_id = current_context().organization_id
-            # Only the CSRF token of the shell (lazy), so a panel may have a small POST form (#1483).
-            context = {
-                **csrf(request),
-                **dict(data),
-                "organization_id": organization_id,
-                "slot": slot,
-                "contribution": contribution,
-            }
-            html = render_to_string(contribution.template, {**context, **extra})
+            html = render_to_string(
+                contribution.template, {**_panel_values(request, slot, contribution, data), **extra}
+            )
     except REFUSALS:
         if options.refusal_is_404:
             raise Http404 from None
@@ -415,12 +423,7 @@ def _panel(request: Any, slot: Slot, entry: _Entry) -> dict[str, Any] | None:
         return {"id": frame_id, "label": contribution.label, "html": region, "deferred": True}
     html = None
     if entry.item is not None:
-        values = {
-            **dict(entry.item.data),
-            "organization_id": current_context().organization_id,
-            "slot": slot,
-            "contribution": contribution,
-        }
+        values = _panel_values(request, slot, contribution, entry.item.data)
         try:
             with transaction.atomic():  # The template may still run lazy queries of the app.
                 html = render_to_string(contribution.template, values)

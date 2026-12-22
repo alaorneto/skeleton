@@ -33,6 +33,9 @@ ACTIONS, TABS, PORTAL = f"{ORDERS}.customer_actions", f"{ORDERS}.customer_tabs",
 SUITE, BASE, SIDE = "com.example.slots-suite", "slots_base", "slots_side"
 RECENT_TEMPLATE = "example_notes/widgets/recent.html"
 LEAKY_TEMPLATE = "slots_kit/leaky.html"
+FORM_TEMPLATE = "slots_crm/form.html"
+FORM_SOURCE = """<form method="post" action="{% url 'slots_crm:loyalty' organization_id=organization_id customer_id=notes.0.sysid %}" id="ask">
+{% csrf_token %}<button type="submit">Pedir</button></form>"""
 NOTE_TABLE = "example_notes.note"
 
 
@@ -126,7 +129,7 @@ def leaky_template(settings):
         'customer_id=note.sysid %}?code={{ note.code }}">{{ note.title }}</a>{% endfor %}'
     )
     options["loaders"] = [
-        ("django.template.loaders.locmem.Loader", {LEAKY_TEMPLATE: source}),
+        ("django.template.loaders.locmem.Loader", {LEAKY_TEMPLATE: source, FORM_TEMPLATE: FORM_SOURCE}),
         "django.template.loaders.filesystem.Loader",
         "django.template.loaders.app_directories.Loader",
     ]
@@ -418,3 +421,49 @@ def test_a_deferred_panel_loads_after_the_page_through_a_guarded_route(scenario,
         slots._contributions[f"{CRM}.later"] = replace(CORRECT[f"{CRM}.later"], context=nothing)
         response = member.get(route, headers=fragment)
         assert response.status_code == 200 and not response.content.decode().strip()
+
+
+def test_a_form_of_a_panel_posts_with_the_token_of_the_page(scenario, leaky_template, subtests):
+    """#1498: the core hands the CSRF token to the panel, in the page and in the deferred route."""
+    import re
+    from dataclasses import replace
+
+    from django.urls import reverse
+
+    from skeleton.system import slots
+    from skeleton.testing.service_api import FIXTURE_PASSWORD
+    from tests.support import login
+
+    customer = scenario.create(scenario.a, title="Cliente do painel", code="C-form").pk
+    route = {"organization_id": scenario.a.pk, "customer_id": customer}
+    for name in ("summary", "later"):
+        slots._contributions[f"{CRM}.{name}"] = replace(CORRECT[f"{CRM}.{name}"], template=FORM_TEMPLATE)
+    member = login(scenario.member, password=FIXTURE_PASSWORD, csrf=True)
+    target = reverse(f"{CRM}:loyalty", kwargs=route)
+    addresses = {
+        "in the page": (reverse(f"{ORDERS}:customer", kwargs=route), {}),
+        "deferred": (panel_route(scenario.a, customer), {"X-Skeleton-Fragment": "1"}),
+    }
+    for name, (address, headers) in addresses.items():
+        with subtests.test(name):
+            body = member.get(address, headers=headers).content.decode()
+            form = body[body.index('id="ask"') :]
+            token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', form[: form.index("</form>")])
+            assert token, "the panel's form has no token"
+            assert member.post(target, {"csrfmiddlewaretoken": token[1]}).status_code == 200
+    assert member.post(target).status_code == 403
+
+
+def test_a_panel_without_a_form_creates_no_token(scenario):
+    """#1498: the token is lazy, so a page without a form keeps its cookie and ``Vary``."""
+    from django.test import RequestFactory
+
+    from skeleton.testing.service_api import acting_as
+    from skeleton.web.slots import render_slot_html
+
+    customer = scenario.create(scenario.a, title="Cliente sem formulário", code="C-plain").pk
+    request = RequestFactory().get("/")
+    request.user = scenario.member
+    with acting_as(scenario.member, scenario.a):
+        assert "Cliente sem formulário" in render_slot_html(request, PANELS, customer_id=customer)
+    assert "CSRF_COOKIE" not in request.META
