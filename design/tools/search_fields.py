@@ -251,7 +251,7 @@ def live_search(s: Script, icons, parent, atoms) -> dict:
                 pad=([8, 12, 8, 12] if state in ("Escolhidos", "Escolhendo") else [10, 12, 10, 12])
                 if many
                 else [0, 12, 0, 12],
-                sizing=("fixed", "hug") if many else ("fill", "fixed"),
+                sizing=("fill", "hug") if many else ("fill", "fixed"),
                 width=FIELD_W,
                 height=40,
             )
