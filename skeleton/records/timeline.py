@@ -19,8 +19,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from django.core.exceptions import FieldDoesNotExist
 from django.utils.translation import gettext, gettext_lazy
+
+from skeleton.records.labels import field_label  # noqa: F401  (its historical path)
 
 LIMIT = 50
 
@@ -32,11 +33,6 @@ OPERATION_TITLES = {
     "soft_delete": gettext_lazy("Removeu o registro"),
     "restore": gettext_lazy("Restaurou o registro"),
     "hard_delete": gettext_lazy("Apagou o registro"),
-}
-CORE_FIELD_LABELS = {
-    "owner": gettext_lazy("Responsável"),
-    "visibility": gettext_lazy("Visibilidade"),
-    "owning_group": gettext_lazy("Grupo responsável"),
 }
 
 
@@ -92,26 +88,6 @@ def _audit(user: Any, spec: Any, record: Any) -> Iterable[TimelineItem]:
         )
         for entry in page.items
     ]
-
-
-def field_label(spec: Any, column: str) -> str:
-    """The label a person reads for an audited column: the form's, the core's, or the model's."""
-    from skeleton.system.presentation import get_model_ui
-
-    model = spec.model
-    try:
-        field = model._meta.get_field(column)
-    except FieldDoesNotExist:
-        field = next((item for item in model._meta.concrete_fields if item.attname == column), None)
-    if field is None:
-        return column
-    for section in get_model_ui(model._meta.label_lower).form.sections:
-        for item in section.fields:
-            if item.name == field.name and item.label is not None:
-                return str(item.label)
-    if field.name in CORE_FIELD_LABELS:
-        return str(CORE_FIELD_LABELS[field.name])
-    return str(field.verbose_name).capitalize()
 
 
 def _attachments(user: Any, spec: Any, record: Any) -> Iterable[TimelineItem]:

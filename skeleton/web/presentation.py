@@ -17,6 +17,7 @@ from skeleton.access.capabilities import APPS_MANAGE, has_capability
 from skeleton.access.policies import has_table_permission
 from skeleton.common.markdown import MarkdownTooLong, context_images, render_html, to_plain_text
 from skeleton.common.models import SecuredRecord
+from skeleton.records.labels import ACCESS_LABELS, field_label, record_title_field
 from skeleton.records.references import target_queryset
 from skeleton.records.services import SYSTEM_FIELDS, records_data
 from skeleton.system.app_registry import get_app
@@ -29,25 +30,6 @@ from skeleton.web.form_widgets import MissingPrerequisite
 from skeleton.web.forms import CHANGE_PREFIX, formatted_text_features
 
 UNAVAILABLE = gettext_lazy("Referência indisponível")
-# The access fields of SecuredRecord keep Django's default verbose names in the abstract model
-# (changing them would touch every migration); the screens name them here (#945).
-ACCESS_LABELS = {
-    "owner": gettext_lazy("Responsável"),
-    "visibility": gettext_lazy("Visibilidade"),
-    "owning_group": gettext_lazy("Grupo responsável"),
-}
-# System columns in Portuguese on the detail page (#1301): the model's verbose_name is the
-# English column name, and renaming it would be a migration on every table.
-SYSTEM_LABELS = {
-    "sysid": gettext_lazy("Identificador"),
-    "created_at": gettext_lazy("Criado em"),
-    "updated_at": gettext_lazy("Atualizado em"),
-    "revision": gettext_lazy("Revisão"),
-    "deleted_at": gettext_lazy("Removido em"),
-    "created_by": gettext_lazy("Criado por"),
-    "updated_by": gettext_lazy("Atualizado por"),
-    "deleted_by": gettext_lazy("Removido por"),
-}
 AUTHOR_FIELDS = ("created_by", "updated_by", "deleted_by")
 ACCESS_HELP = {
     "owner": gettext_lazy("Pessoa da organização que responde pelo registro."),
@@ -63,22 +45,8 @@ VISIBILITY_CARDS = {
 }
 
 
-def _title_field(spec):
-    configured = get_model_ui(spec.model._meta.label_lower).list.title_field
-    if configured:
-        return configured
-    return next(
-        (
-            name
-            for name in ("title", "name", "code")
-            if name in spec.read_fields and not spec.model._meta.get_field(name).is_relation
-        ),
-        None,
-    )
-
-
 def safe_record_label(record, spec):
-    name = _title_field(spec)
+    name = record_title_field(spec)
     value = getattr(record, name) if name else None
     return str(value) if isinstance(value, (str, int, float)) and value != "" else str(record.sysid)
 
@@ -86,7 +54,7 @@ def safe_record_label(record, spec):
 def list_fields(spec):
     """Include every service metadata dependency to prevent deferred-load N+1."""
     columns = get_model_ui(spec.model._meta.label_lower).list.columns
-    title = _title_field(spec)
+    title = record_title_field(spec)
     return tuple(
         dict.fromkeys((*SYSTEM_FIELDS, *[name for name in columns if name != "__label__"], *([title] if title else [])))
     )
@@ -95,15 +63,7 @@ def list_fields(spec):
 def _field_label(spec, name):
     if name == "__label__":
         return gettext("Registro")
-    for section in get_model_ui(spec.model._meta.label_lower).form.sections:
-        for field in section.fields:
-            if field.name == name and field.label is not None:
-                return field.label
-    if name in ACCESS_LABELS:
-        return ACCESS_LABELS[name]
-    if name in SYSTEM_LABELS:
-        return SYSTEM_LABELS[name]
-    return str(spec.model._meta.get_field(name).verbose_name).capitalize()
+    return field_label(spec, name)
 
 
 def _value(field, value):
