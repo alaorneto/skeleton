@@ -633,10 +633,13 @@ class Composer:
     def segmented(self, seg, on, body):
         if self.shell == "portal":
             body = box(self.s, body, "Recorte", align="min", sizing=("fixed", "hug"), width=self.w)
-        bar = self.add(body, "Faixa segmentada")
+        frame = {}
         if self.mobile:
             i = seg.index(on) if on in seg else 0
             seg = seg[max(0, i - 2) :][:3]
+            if sum(8 * len(t) + 24 for t in seg) > self.w:  # too long for the phone: the bar scrolls, like the tabs
+                frame = {"width": self.w, "clip": True}
+        bar = self.add(body, "Faixa segmentada", **frame)
         for t in seg:
             self.put(
                 bar, "Opções", "Opção do segmentado", {"Estado": "Ativa" if t == on else "Inativa", "Rótulo": t}, t
@@ -812,7 +815,8 @@ class Composer:
             "Caixa irreversível",
             {
                 "Texto": "\n".join(f"• {t}" for t in b["items"]),
-                "Título": "O que muda, e não se desfaz" if FINAL.search(" | ".join(b["items"])) else "O que muda",
+                "Título": b.get("box")
+                or ("O que muda, e não se desfaz" if FINAL.search(" | ".join(b["items"])) else "O que muda"),
             },
             width=w,
         )
@@ -984,6 +988,8 @@ class Composer:
                     self.field(f, p, inner)
             if b.get("_submit"):
                 bar = self.put(p, "Conteúdo", "Barra de ações livre", width=inner)
+                if b.get("danger"):
+                    self.button(bar, "Ações", b["danger"], "Perigo contorno")
                 self.button(bar, "Ações", *b["_submit"])
         elif k == "values":
             p = self.panel(parent, title, w, help_text=b.get("help"), head=b.get("head"))
