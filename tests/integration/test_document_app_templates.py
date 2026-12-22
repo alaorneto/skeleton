@@ -127,7 +127,7 @@ def test_a_member_cannot_copy_and_the_page_copies_with_csrf(scenario, model):
     copy_url = reverse("documents:app-template-copy", kwargs={"organization_id": scenario.a.pk, "model_id": MODEL})
     client = support.login(scenario.admin_a, password=FIXTURE_PASSWORD)
     page = client.get(listing).content.decode()
-    assert "Modelos das apps" in page and copy_url in page
+    assert "Prontos nos aplicativos" in page and copy_url in page
     assert client.post(copy_url).status_code == 403
     response = client.post(copy_url, {"csrfmiddlewaretoken": client.cookies["csrftoken"].value})
     with system_context(reason="test:doc-app", organization_id=scenario.a.pk):

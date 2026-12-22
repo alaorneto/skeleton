@@ -193,7 +193,7 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
                 gettext_lazy("Página pública"),
                 "public_page",
                 "organization_admin",
-                editor_route_names("organization-page-public", "web"),
+                (*editor_route_names("organization-page-public", "web"), "web:organization-page-public-address"),
             ),
             # The configurable internal home (#624).
             SettingsItem(

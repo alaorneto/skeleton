@@ -259,7 +259,8 @@ def test_page_add_verify_and_instructions(scenario, monkeypatch):
     assert client.post(url, {"domain": "page.cliente.test", "csrfmiddlewaretoken": token}).status_code == 302
     page = client.get(url).content.decode()
     assert "_skeleton-site.page.cliente.test" in page and "skeleton-site=" in page and "app.example.test" in page
-    assert "O certificado é emitido pelo operador da instalação." in page
+    assert "O que falta em page.cliente.test" in page and "Peça o certificado a quem cuida da plataforma" in page
+    assert page.count("data-copy=") == 3  # The name, the value and the target of the records.
     record = rows(scenario)[0]
     dns = FakeDNS()
     dns.publish(record)
@@ -275,7 +276,7 @@ def test_page_add_verify_and_instructions(scenario, monkeypatch):
 def test_warning_when_the_address_is_off(scenario):
     client = support.login(scenario.admin_b, password=FIXTURE_PASSWORD)
     page = client.get(reverse("web:site-domains", args=[scenario.b.pk])).content.decode()
-    assert "O domínio só atende depois que o endereço próprio for ativado." in page
+    assert "O domínio só atende depois que o endereço próprio for ligado, em Geral." in page
 
 
 def test_email_domain_admission_is_a_different_proof(scenario):

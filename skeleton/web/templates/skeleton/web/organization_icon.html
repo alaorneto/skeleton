@@ -7,7 +7,7 @@
   <div class="min-w-0">
     {% include 'skeleton/web/components/breadcrumbs.html' %}
     <h1>{% translate "Ícone da organização" %}</h1>
-    <p class="page-description">{% translate "PNG quadrado de 512 × 512 pixels, até 256 KB. Aparece na aba do navegador e nos atalhos." %}</p>
+    <p class="page-description">{% translate "Aparece na aba do navegador e nos atalhos." %}</p>
   </div>
 </div>
 {% include "skeleton/web/components/error-summary.html" with errors=icon_errors title=_("Verifique o ícone") %}
@@ -19,12 +19,14 @@
 {% csrf_token %}
 <input type="hidden" name="revision" value="{{ revision }}">
 <div class="field">
-  <label for="icon-file">{% translate "Enviar ícone" %}</label>
-  <input id="icon-file" type="file" name="icon" accept="image/png" required>
+  <label for="icon-file">{% translate "Imagem" %}</label>
+  <input id="icon-file" type="file" name="icon" accept="image/png" aria-describedby="icon-file-help" required>
+  <p id="icon-file-help" class="helptext">{% translate "PNG quadrado de 512 × 512 pixels, até 256 KB." %}</p>
 </div>
 <div class="form-actions">
   <button class="btn btn-primary" type="submit" name="action" value="upload">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" %}{% translate "Enviar ícone" %}</button>
   <a class="btn btn-secondary" href="{{ settings_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a>
+  {% if has_icon %}<a class="btn btn-danger-outline" href="{% url 'web:organization-icon-update' organization_id %}?action=remove">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover ícone" %}</a>{% endif %}
 </div>
 </form>
 {% endif %}

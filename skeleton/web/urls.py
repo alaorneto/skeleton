@@ -84,6 +84,11 @@ urlpatterns = [
     path(f"{ORG}setup/", setup_wizard.organization_setup, name="organization-setup"),
     path(f"{ORG}admin/me/", settings_views.membership, name="membership"),
     *editor_urls(f"{ORG}admin/pages/public/", "organization-page-public", settings_views.organization_public_page),
+    path(
+        f"{ORG}admin/pages/public/address/",
+        settings_views.organization_public_page_address,
+        name="organization-page-public-address",
+    ),
     *editor_urls(f"{ORG}admin/pages/home/", "organization-page-home", settings_views.organization_home_page),
     path(f"{ORG}admission/", admission_views.admission_policy, name="admission"),
     # External people of the portal (#532).

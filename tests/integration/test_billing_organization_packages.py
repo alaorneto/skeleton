@@ -293,11 +293,10 @@ def test_the_page_in_the_free_period(billing, settings):
     assert chosen.status_code == 302
     html = text(overview(admin, scenario.a))
     assert "Grátis até 01/04/2026. Primeira fatura em 01/04/2026." in html
-    assert "Seu pacote" in html and "5 usuários incluídos" in html and "1.024 MB incluídos" in html
-    assert "adicional 15,00 BRL por usuário" in html and "MB adicional 0,0005 BRL" in html
-    assert "No período grátis, usuários e MB param na franquia." in html
+    assert "Seu pacote" in html and "5 usuários e 1 GB" in html
+    assert "No período grátis, o uso para na franquia." in html
     confirm = admin.get(action(scenario.a, "add-addon"), {"code": "relatorios"}).content.decode()
-    assert "Grátis até 01/04/2026; depois, 30,00 BRL por mês." in confirm and "Aceito os termos" in confirm
+    assert "Grátis até 01/04/2026; depois, R$ 30,00 por mês." in confirm and "Aceito os termos" in confirm
     assert admin.get(action(scenario.a, "add-addon"), {"code": "interno"}).status_code == 404
     no_terms = admin.post(action(scenario.a, "add-addon"), {"code": "relatorios", "csrfmiddlewaretoken": csrf})
     assert no_terms.status_code == 400
@@ -306,7 +305,7 @@ def test_the_page_in_the_free_period(billing, settings):
     )
     assert added.status_code == 302
     html = overview(admin, scenario.a).content.decode()
-    assert f"{action(scenario.a, 'remove-addon')}?code=relatorios" in html and "+2 usuários" in html
+    assert f"{action(scenario.a, 'remove-addon')}?code=relatorios" in html and "Mais 2 usuários e 512 MB" in html
     removal = admin.get(action(scenario.a, "remove-addon"), {"code": "relatorios"}).content.decode()
     assert "O add-on sai agora." in removal
     other = support.login(scenario.admin_b, password=scenario.password)
@@ -325,13 +324,18 @@ def test_the_page_after_the_free_period_with_extras_and_a_discount(billing, monk
     csrf = admin.cookies["csrftoken"].value
     html = text(overview(admin, scenario.a))
     assert "Grátis até" not in html
-    assert "Pico do período: 9" in html and "4 adicionais (60,00 BRL na próxima fatura)" in html
-    assert "1.024 MB adicionais (0,51 BRL na próxima fatura)" in html
+    assert "R$ 15,00 por usuário · R$ 0,51 por GB" in html
+    # What was used is on the consumption page (#1489).
+    use = re.sub(
+        r"\s+", " ", text(admin.get(reverse("billing-consumption", kwargs={"organization_id": scenario.a.pk})))
+    )
+    assert "Pico do período: 9. 4 acima da franquia: R$ 60,00 na próxima fatura." in use
+    assert "1 GB acima da franquia: R$ 0,51 na próxima fatura." in use
     assert "Próxima fatura (estimativa)" in html and "Valores de uso podem mudar até o fechamento." in html
     assert "VINTE" in html and "faltam 3 meses" in html
     page = admin.get(reverse("billing-package", kwargs={"organization_id": scenario.a.pk})).content.decode()
-    assert "Vale agora; a diferença proporcional vem na próxima fatura." in page and "+100,00 BRL por mês" in page
-    assert "Vale em 01/04/2026, no fim do período já pago." in page and "−50,00 BRL por mês" in page
+    assert "Vale agora; a diferença proporcional vem na próxima fatura." in page and "+R$ 100,00 por mês" in page
+    assert "Vale em 01/04/2026, no fim do período já pago." in page and "−R$ 50,00 por mês" in page
     package_url = reverse("billing-package", kwargs={"organization_id": scenario.a.pk})
     admin.post(package_url, {"code": "basico", "accept_terms": "on", "csrfmiddlewaretoken": csrf})
     html = text(overview(admin, scenario.a))
@@ -339,13 +343,14 @@ def test_the_page_after_the_free_period_with_extras_and_a_discount(billing, monk
     assert admin.post(action(scenario.a, "keep-package"), {"csrfmiddlewaretoken": csrf}).status_code == 302
     assert "Muda para" not in text(overview(admin, scenario.a))
     confirm = admin.get(action(scenario.a, "add-addon"), {"code": "relatorios"}).content.decode()
-    assert "30,00 BRL por mês; a próxima fatura cobra o proporcional de hoje até 01/04/2026." in confirm
+    assert "R$ 30,00 por mês, junto da sua fatura." in confirm and "Contratar por R$ 30,00 por mês" in confirm
+    assert "A próxima fatura, em 01/04/2026, inclui os dias usados até lá." in confirm
     admin.post(
         action(scenario.a, "add-addon"), {"code": "relatorios", "accept_terms": "on", "csrfmiddlewaretoken": csrf}
     )
     removal = admin.get(action(scenario.a, "remove-addon"), {"code": "relatorios"}).content.decode()
     assert "O add-on sai em 01/04/2026, no fim do período já pago, sem reembolso." in removal
-    assert "Saem junto as apps que só ele traz" in removal
+    assert "Saem junto os aplicativos que só ele traz" in removal
     admin.post(action(scenario.a, "remove-addon"), {"code": "relatorios", "csrfmiddlewaretoken": csrf})
     response = overview(admin, scenario.a)
     assert "Sai em 01/04/2026" in text(response) and action(scenario.a, "keep-addon") in response.content.decode()

@@ -248,6 +248,8 @@ def deliver(*, delivery_id: str, actor: Any) -> None:
         delivery.state = WebhookDelivery.State.RETRYING
         delivery.next_attempt_at = now + delay
         delivery.error_code = error or f"http_{status}"
+        # The log shows the answer of the last attempt while the next one waits (#1489).
+        delivery.status_code, delivery.response_snippet = status, snippet
         delivery.save(update_fields={"state", "next_attempt_at", "error_code", *common})
         enqueue_attempt(delivery, actor.pk, run_after=delivery.next_attempt_at)
         return

@@ -1,25 +1,37 @@
 {% extends 'skeleton/web/base.html' %}
 {% load i18n billing skeleton_format %}
-{% block title %}{% translate "Trocar de pacote" %} · {{ site_name }}{% endblock %}
+{% block title %}{{ page_title }} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Cobrança" %}</p><h1>{% translate "Trocar de pacote" %}</h1>
-<p class="page-description">{% translate "Um pacote de preço maior ou igual vale na hora; um mais barato, no fim do período já pago. As apps seguem o pacote." %}</p></div></div>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{{ page_title }}</h1>
+<p class="page-description">{% if packages.base %}{% translate "Compare com o que você tem hoje." %}{% else %}{% translate "O pacote libera os aplicativos, os usuários e o espaço da organização." %}{% endif %}</p></div></div>
 {% if free_until %}<div class="message info mb-5" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% blocktranslate with date=free_until|moment:"date" %}Grátis até {{ date }}: a troca vale agora e não tem custo até lá.{% endblocktranslate %}</div></div>{% endif %}
+{% with base=packages.base %}{% if base %}<section class="card mb-6" aria-labelledby="current-package"><h2 id="current-package" class="section-heading">{% translate "Seu pacote hoje" %}</h2>
+  <dl class="meta-list mt-4">
+    <div><dt>{{ base.name }}</dt><dd>{% if base.unit_amount is not None %}{% blocktranslate with price=base.unit_amount|price:base.currency %}{{ price }} por mês{% endblocktranslate %}{% else %}{% translate "Sem preço" %}{% endif %}</dd></div>
+    <div><dt>{% translate "Inclui" %}</dt><dd>{% include "skeleton/web/billing_package_includes.html" with offer=base only %}</dd></div>
+    <div><dt>{% translate "Aplicativos" %}</dt><dd>{% if base_apps %}{{ base_apps|join:", " }}{% else %}{% translate "Nenhum aplicativo pago" %}{% endif %}</dd></div>
+    {% if packages.scheduled_base %}<div><dt>{% translate "Troca agendada" %}</dt><dd>{% blocktranslate with name=packages.scheduled_base.name date=packages.scheduled_for|moment:"date" %}{{ name }}, em {{ date }}{% endblocktranslate %}</dd></div>{% endif %}
+  </dl></section>{% endif %}{% endwith %}
 <form method="post" class="card">{% csrf_token %}{% if back_hidden %}<input type="hidden" name="next" value="{{ back_hidden }}">{% endif %}
   {% include "skeleton/web/components/error-summary.html" with message=error extra_class="mb-4" %}
-  <fieldset><legend class="mb-3 text-sm/6 font-semibold text-heading">{% translate "Pacote base" %}</legend>
+  <fieldset><legend class="mb-3 text-sm/6 font-semibold text-heading">{% if packages.base %}{% translate "Trocar para" %}{% else %}{% translate "Pacote" %}{% endif %}</legend>
   <div class="choice-cards">
-  {% for option in options %}{% with offer=option.offer %}<label class="choice-card"><input type="radio" name="code" value="{{ offer.code }}" required{% if option.current %} disabled{% endif %}{% if chosen == offer.code %} checked{% endif %}><span class="choice-card-body"><span class="choice-card-title">{{ offer.name }}</span>
-    <span class="choice-card-text">{% if offer.unit_amount is not None %}{% blocktranslate with price=offer.unit_amount|money:offer.currency %}{{ price }} por mês{% endblocktranslate %}{% else %}{% translate "Sem preço nesta moeda" %}{% endif %}{% if option.difference %} · {{ option.difference }}{% endif %}</span>
-    <span class="choice-card-text">{% if offer.included_members is None %}{% translate "Usuários sem limite pelo pacote" %}{% else %}{% blocktranslate count n=offer.included_members %}{{ n }} usuário incluído{% plural %}{{ n }} usuários incluídos{% endblocktranslate %}{% endif %} · {% if offer.included_storage_bytes is None %}{% translate "armazenamento padrão" %}{% else %}{% blocktranslate with mb=offer.included_storage_bytes|megabytes %}{{ mb }} MB{% endblocktranslate %}{% endif %}</span>
-    {% if option.apps %}<span class="choice-card-text">{% blocktranslate with apps=option.apps|join:", " %}Apps: {{ apps }}{% endblocktranslate %}</span>{% endif %}
-    <span class="choice-card-text">{% if option.current %}{% if packages.scheduled_base %}{% blocktranslate with date=packages.scheduled_for|moment:"date" %}Seu pacote atual, até {{ date }}.{% endblocktranslate %}{% else %}{% translate "Seu pacote atual." %}{% endif %}{% elif option.scheduled %}{% blocktranslate with date=packages.scheduled_for|moment:"date" %}Já agendado para {{ date }}.{% endblocktranslate %}{% else %}{{ option.effect }}{% endif %}</span>
-  </span></label>{% endwith %}
+  {% for option in options %}{% if not option.current %}{% with offer=option.offer %}<label class="choice-card"><input type="radio" name="code" value="{{ offer.code }}" required{% if chosen == offer.code %} checked{% endif %}><span class="choice-card-body"><span class="choice-card-title">{{ offer.name }}{% if offer.unit_amount is not None %} · {% blocktranslate with price=offer.unit_amount|price:offer.currency %}{{ price }} por mês{% endblocktranslate %}{% endif %}</span>
+    {% if offer.unit_amount is None %}<span class="choice-card-text">{% translate "Sem preço nesta moeda" %}</span>{% elif option.difference %}<span class="choice-card-text">{{ option.difference }}</span>{% endif %}
+    <span class="choice-card-text">{% include "skeleton/web/billing_package_includes.html" with offer=offer only %}.{% if option.changes %} {{ option.changes|join:" " }}{% elif option.apps %} {{ option.apps|join:", " }}.{% endif %}</span>
+    {% if option.short %}<span class="choice-card-text">{% if offer.extra_member_amount is not None %}{% blocktranslate with price=offer.extra_member_amount|price:offer.currency count n=option.short %}Vocês são {{ n }} usuário: quem passa da franquia custa {{ price }} por mês.{% plural %}Vocês são {{ n }} usuários: cada um acima da franquia custa {{ price }} por mês.{% endblocktranslate %}{% else %}{% blocktranslate count n=option.short %}Vocês são {{ n }} usuário: ninguém sai, mas não entra mais ninguém enquanto passar da franquia.{% plural %}Vocês são {{ n }} usuários: ninguém sai, mas não entra mais ninguém enquanto passar da franquia.{% endblocktranslate %}{% endif %}</span>{% endif %}
+    <span class="choice-card-text">{% if option.scheduled %}{% blocktranslate with date=packages.scheduled_for|moment:"date" %}Já agendado para {{ date }}.{% endblocktranslate %}{% else %}{{ option.effect }}{% endif %}</span>
+  </span></label>{% endwith %}{% endif %}
   {% empty %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum pacote disponível.") hint=_("Peça a quem administra a plataforma para publicar um pacote.") icon="billing"|concept_icon %}{% endfor %}
   </div></fieldset>
+  <div class="consequences" role="note"><p class="consequences-title">{% include "skeleton/web/components/icon.html" with name="warning" %}{% translate "O que muda" %}</p><ul>
+    <li>{% translate "Um pacote de preço maior ou igual vale na hora; um mais barato, no fim do período já pago." %}</li>
+    <li>{% translate "Os aplicativos seguem o pacote: os que saem deixam de abrir, e nenhum dado é apagado." %}</li>
+    {% if packages.addons %}<li>{% translate "Os add-ons contratados continuam; remova os que o novo pacote já traz." %}</li>{% endif %}
+  </ul></div>
   <label class="mt-4 flex items-center gap-2 text-sm"><input type="checkbox" name="accept_terms" required> {% translate "Aceito os termos de uso" %}</label>
-  <div class="form-actions"><a class="btn btn-secondary" href="{{ back_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Trocar de pacote" %}</button></div>
+  <div class="form-actions"><a class="btn btn-secondary" href="{{ back_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{{ page_title }}</button></div>
 </form>
 </div>
 {% endblock %}

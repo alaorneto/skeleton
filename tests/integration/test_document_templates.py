@@ -290,7 +290,7 @@ def test_admin_creates_and_edits_a_template_through_the_pages(scenario):
     admin = login(scenario.admin_a)
     pages = urls(scenario.a)
     response = admin.get(pages["list"])
-    assert response.status_code == 200 and "Nenhum template cadastrado." in response.content.decode()
+    assert response.status_code == 200 and "Nenhum modelo cadastrado." in response.content.decode()
     response = admin.get(pages["create"])
     assert response.status_code == 200 and 'name="body_markdown"' in response.content.decode()
     response = admin.post(pages["create"], form_data(admin))
@@ -307,6 +307,25 @@ def test_admin_creates_and_edits_a_template_through_the_pages(scenario):
     assert response.status_code == 400
     assert reread(scenario.a, template.pk).name == "Renomeado"
     assert "Renomeado" in admin.get(pages["list"]).content.decode()
+
+
+def test_the_code_comes_from_the_name_and_a_blank_one_keeps_the_stored(scenario):
+    """People name a model and the system keeps its code (#1489), also in a copy."""
+    admin = login(scenario.admin_a)
+    pages = urls(scenario.a)
+    for _ in range(2):  # The same name twice: two codes.
+        assert admin.post(pages["create"], form_data(admin, name="Recibo Padrão", code="")).status_code == 302
+    with acting_as(scenario.admin_a, scenario.a):
+        assert set(DocumentTemplate.objects.values_list("code", flat=True)) == {"recibo-padrao", "recibo-padrao-2"}
+        template = DocumentTemplate.objects.get(code="recibo-padrao")
+    detail = urls(scenario.a, template)["detail"]
+    assert admin.post(detail, form_data(admin, name="Outro nome", code="", revision="1")).status_code == 302
+    assert reread(scenario.a, template.pk).code == "recibo-padrao"
+    duplicate = reverse("documents:template-duplicate", args=[scenario.a.pk, template.pk])
+    token = admin.cookies["csrftoken"].value
+    assert admin.post(duplicate, {"name": "Recibo de evento", "csrfmiddlewaretoken": token}).status_code == 302
+    with acting_as(scenario.admin_a, scenario.a):
+        assert DocumentTemplate.objects.filter(code="recibo-de-evento", is_default=False).exists()
 
 
 def test_pages_are_closed_without_the_capability_and_to_other_organizations(scenario):

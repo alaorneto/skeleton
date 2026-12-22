@@ -127,10 +127,16 @@ def _apply_error(form, error):
     return 400
 
 
-def _token_page(request, issued, *, done_url):
-    response = render(
-        request, TEMPLATES + "issued.html", {"token": issued.token, "text": issued.text, "done_url": done_url}
-    )
+def _token_page(request, issued, *, done_url, origin):
+    """The only page that ever shows a token: never cached, with what it is good for beside it."""
+    context = {
+        "token": issued.token,
+        "text": issued.text,
+        "scopes": scope_labels(issued.token.scopes),
+        "done_url": done_url,
+        "breadcrumbs": [{"label": origin, "url": done_url}, {"label": gettext("Token criado"), "url": ""}],
+    }
+    response = render(request, TEMPLATES + "issued.html", context)
     response.status_code = 201
     add_never_cache_headers(response)
     return response
@@ -181,7 +187,9 @@ def personal_tokens(request):
             else:
                 from django.urls import reverse
 
-                return _token_page(request, issued, done_url=reverse("integrations:personal-tokens"))
+                return _token_page(
+                    request, issued, done_url=reverse("integrations:personal-tokens"), origin=gettext("Tokens de API")
+                )
         else:
             status = 400
     from django.urls import reverse
@@ -326,7 +334,7 @@ def service_account(request, organization_id, sysid):
                 done = reverse(
                     "integrations:service-account", kwargs={"organization_id": organization_id, "sysid": sysid}
                 )
-                return _token_page(request, issued, done_url=done)
+                return _token_page(request, issued, done_url=done, origin=account.first_name or account.email)
         else:
             status = 400
     tokens = _rows(

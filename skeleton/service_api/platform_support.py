@@ -31,6 +31,7 @@ from django.http import Http404
 from django.utils.translation import gettext
 
 from skeleton.support.channel import SupportChannel, register_support_channel, support_channel
+from skeleton.support.drafts import TicketDraft, ticket_draft
 
 from .applications import require_owning_app
 from .base import ServiceAPI, service_method
@@ -42,8 +43,10 @@ __all__ = [
     "SupportChannel",
     "SupportQueueEntry",
     "SupportQueueTotals",
+    "TicketDraft",
     "in_organization",
     "register_support_channel",
+    "ticket_draft",
 ]
 
 AWAITING = ("platform", "organization", "nobody")

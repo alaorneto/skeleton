@@ -96,6 +96,22 @@ class InvoiceSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class OverdueInvoice:
+    """The oldest invoice past its due date and what is left to pay of it (#1489).
+
+    ``amount_due`` is in minor units of the invoice's currency. ``read_only_at`` is when the
+    organization becomes read only without the payment (the grace days, or the end of an extension
+    of the platform); ``None`` once the access is already limited or a payment is still clearing
+    (``payment_pending``).
+    """
+
+    invoice: InvoiceSummary
+    amount_due: int
+    read_only_at: datetime | None
+    payment_pending: bool
+
+
+@dataclass(frozen=True, slots=True)
 class PackageOffer:
     """A package (#1040): what it brings and its monthly price in the organization's currency.
 
@@ -653,6 +669,42 @@ class BillingService(ServiceAPI):
         _view(actor)
         queryset = Invoice.objects.order_by("-number")
         return paginate(queryset, convert=_invoice, page_size=page_size, cursor=cursor, key=("-number",))
+
+    @service_method(read_only=True, since="0.42.0")
+    def overdue_invoice(self, *, actor: AbstractBaseUser) -> OverdueInvoice | None:
+        """The oldest invoice past its due date (or given up on), with the day the access changes (#1489).
+
+        ``None`` when nothing is overdue. Paying it, and every other overdue one, restores the access.
+        Autorização: capacidade ``billing.view``.
+        Erros: ``NotFound`` sem a capacidade.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Q
+
+        from skeleton.billing import dunning, engine
+        from skeleton.billing.models import Invoice
+
+        _view(actor)
+        account = engine.account()
+        if account is None:
+            return None
+        now = engine.clock()
+        invoice = (
+            Invoice.objects.filter(
+                Q(status=Invoice.Status.OPEN, due_at__lt=now) | Q(status=Invoice.Status.UNCOLLECTIBLE)
+            )
+            .order_by("due_at", "number")
+            .first()
+        )
+        if invoice is None:
+            return None
+        when = dunning.read_only_at(account, invoice, now=now)
+        return OverdueInvoice(
+            invoice=_invoice(invoice),
+            amount_due=max(invoice.total - invoice.amount_paid, 0),
+            read_only_at=as_utc(when) if when is not None else None,
+            payment_pending=dunning._pending_payment(invoice, now),
+        )
 
     @service_method(read_only=True, since="0.14.0")
     def packages(self, *, actor: AbstractBaseUser) -> tuple[PackageOffer, ...]:

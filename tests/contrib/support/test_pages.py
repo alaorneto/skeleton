@@ -6,6 +6,8 @@ from django.urls import reverse
 
 from skeleton.contrib.support.models import Ticket
 from skeleton.tenancy.context import system_context
+from skeleton.testing.service_api import acting_as
+from tests.site_support import sites  # noqa: F401
 
 
 def org_url(name, organization, **kwargs):
@@ -171,3 +173,20 @@ def test_the_list_says_whose_turn_it_is_and_brings_it_first(desk, login):
     assert "Aguardando você" in listing and "Aguardando suporte" in listing
     assert "Espera a pessoa" in client.get(org_url("home", desk.a) + "?status=waiting_requester").text
     assert "Espera a pessoa" not in client.get(org_url("home", desk.a) + "?status=resolved").text
+
+
+def test_a_ready_ticket_is_prefilled_only_for_who_manages_the_domain(desk, login, sites):  # noqa: F811
+    """The certificate of a domain (#1489): the link carries a code and an id, never the text."""
+    from skeleton.support.drafts import SITE_CERTIFICATE, draft_url
+    from skeleton.tenancy import site_domains
+
+    sites.SKELETON_ORGANIZATION_CUSTOM_DOMAINS = True
+    with acting_as(desk.admin, desk.a):
+        record = site_domains.add_site_domain(actor=desk.admin, domain="portal.empresa.com")
+        url = draft_url(desk.admin, desk.a.pk, SITE_CERTIFICATE, record.pk)
+    assert url.startswith(org_url("new", desk.a) + "?") and "empresa" not in url
+    page = login(desk.admin).get(url)
+    assert page.status_code == 200 and "Certificado para portal.empresa.com" in page.text
+    assert "portal.empresa.com" not in login(desk.bob).get(org_url("new", desk.b) + url.split("new/")[-1]).text
+    unknown = login(desk.admin).get(org_url("new", desk.a) + "?draft=nothing&ref=x")
+    assert unknown.status_code == 200 and "Certificado para" not in unknown.text
