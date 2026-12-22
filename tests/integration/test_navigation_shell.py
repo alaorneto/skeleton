@@ -51,7 +51,7 @@ def test_home_lists_organizations_without_the_header_switcher():
     home = client.get("/").content.decode()
     # The body lists the organizations; the header switcher would repeat them (#1326).
     assert 'id="organization-menu-button"' not in home and "Suas organizações" not in home
-    assert "Org nav-home" in home and "Abrir organização" in home
+    assert "Org nav-home" in home and "Nada esperando por você" in home
     # The bootstrap identity administers the platform: it reaches /platform/ from the page itself.
     assert 'href="/platform/" data-platform-link' in home
     # Other pages without a rail keep the switcher.

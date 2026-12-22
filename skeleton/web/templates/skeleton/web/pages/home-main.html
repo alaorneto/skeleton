@@ -1,0 +1,7 @@
+{% load i18n %}{% comment %}A coluna principal do Início (#1483, #1484): o que as apps mostram, os primeiros passos de quem chegou, o que só quem administra resolve e os blocos.{% endcomment %}{% include "skeleton/web/pages/home-region.html" with boxes=regions.main region="main" %}{% if welcome %}<section class="card" aria-labelledby="home-first-steps">
+  <h2 id="home-first-steps" class="section-heading">{% translate "Para começar" %}</h2>
+  {% include "skeleton/web/components/action-list.html" with rows=welcome.rows %}
+</section>{% endif %}{% if attention %}<section class="card" aria-labelledby="home-attention">
+  <h2 id="home-attention" class="section-heading">{% translate "Precisa de você" %}</h2>
+  {% include "skeleton/web/components/action-list.html" with rows=attention %}
+</section>{% endif %}{% include "skeleton/web/pages/blocks.html" %}

@@ -14,7 +14,7 @@ from django.core.exceptions import PermissionDenied
 from django.db.models import Q, QuerySet
 
 from .errors import FlowUnavailable
-from .models import FlowActivity, FlowDefinition, FlowInstance, FlowTask
+from .models import FlowActivity, FlowInstance, FlowTask
 
 
 def require_flow_app(app_label: str) -> None:
@@ -30,16 +30,11 @@ def require_flow_app(app_label: str) -> None:
 
 
 def enabled_flow_apps() -> list[str]:
-    """Owner apps of the organization's definitions that are enabled right now."""
-    labels = FlowDefinition.objects.order_by().values_list("app_label", flat=True).distinct()
-    enabled = []
-    for label in labels:
-        try:
-            require_flow_app(label)
-        except FlowUnavailable:
-            continue
-        enabled.append(label)
-    return enabled
+    """The apps effective in the organization right now, so whose flows run: the test of ``require_flow_app``
+    for every app at once, from the states the request already read (#1484)."""
+    from skeleton.system.applications import application_states
+
+    return [label for label, state in application_states().items() if state["effective"]]
 
 
 def is_flow_admin(user: Any) -> bool:

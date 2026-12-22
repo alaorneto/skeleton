@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.utils.translation import gettext
+
 from skeleton.tenancy.context import memberships_for_user, own_rows
 
 LIMIT = 200
@@ -28,6 +30,16 @@ def open_task_count(user: Any, *, organization_ids: list[Any] | None = None) -> 
     if organization_ids is None:
         organization_ids = [row["organization_id"] for row in memberships_for_user(user)]
     return _open(user, list(organization_ids)).count() if organization_ids else 0
+
+
+def open_task_counts(user: Any, *, organization_ids: list[Any]) -> dict[Any, int]:
+    """How many open tasks the person has in each of ``organization_ids``, in one statement (#1484)."""
+    from django.db.models import Count
+
+    rows = open_task_queryset(user, organization_ids=organization_ids)
+    if rows is None:
+        return {}
+    return dict(rows.order_by().values_list("organization_id").annotate(total=Count("pk")))
 
 
 def open_tasks(user: Any) -> list[dict[str, Any]]:
@@ -55,11 +67,13 @@ def _requires_form(step: Any) -> bool:
     return bool(step.form and any(item.required for item in step.form.fields))
 
 
-def task_rows(user: Any, *, items: Any = None, approvals: bool = False, limit: int = LIMIT) -> list[dict[str, Any]]:
+def task_rows(
+    user: Any, *, items: Any = None, approvals: bool = False, mine: bool = False, limit: int = LIMIT
+) -> list[dict[str, Any]]:
     """The rows of the task lists, read in a fixed number of queries and without sensitive values.
 
     With ``items`` (a page of ``FlowService.tasks``) the same tasks, in the same order. Without them,
-    the open tasks the person may act on now, the oldest deadline first. ``claim`` and ``decide`` say
+    the open tasks the person may act on now, the oldest deadline first; ``mine`` leaves the queues out. ``claim`` and ``decide`` say
     what the row itself can do: a decision that asks for a required field is taken on the task.
     """
     from django.db.models import Count, Q
@@ -76,6 +90,8 @@ def task_rows(user: Any, *, items: Any = None, approvals: bool = False, limit: i
     if items is None:
         if approvals:
             allowed = allowed.filter(kind="approval")
+        if mine:
+            allowed = allowed.filter(assignee=user)
         rows = allowed.order_by("due_at", "created_at", "sysid")[:limit]
     else:
         ids = [item.sysid for item in items]
@@ -101,7 +117,7 @@ def task_rows(user: Any, *, items: Any = None, approvals: bool = False, limit: i
         else {}
     )
     specs = {row.pk: specification_of(row.instance.definition) for row in rows}
-    wanted = [row.instance.starter_id for row in rows]
+    wanted = [row.instance.starter_id for row in rows if row.instance.starter_id != user.pk]
     for row in rows:
         wanted += presentation.summary_people(specs[row.pk], row.instance.data)
     people = {str(key): name for key, name in _names(user, wanted).items()}
@@ -122,8 +138,11 @@ def task_rows(user: Any, *, items: Any = None, approvals: bool = False, limit: i
             "decide": can and approval and not _requires_form(step),
             "review": can and approval and _requires_form(step),
             "state": presentation.task_state(row, user_id=user.pk),
+            "due": presentation.due_words(row.due_at),
             "summary": presentation.summary(spec, row.instance.data, people),
-            "requested_by": people.get(str(row.instance.starter_id), ""),
+            "requested_by": gettext("você")
+            if row.instance.starter_id == user.pk
+            else people.get(str(row.instance.starter_id), ""),
             "requested_at": row.instance.created_at,
             "queue": queue.name if queue is not None else "",
             "policy": LABELS.get(step.policy, step.policy),
@@ -131,6 +150,17 @@ def task_rows(user: Any, *, items: Any = None, approvals: bool = False, limit: i
             "total": total,
         }
     return list(result.values()) if items is None else [result[t.sysid] for t in items if t.sysid in result]
+
+
+def task_querysets(user: Any) -> tuple[Any, Any, Any]:
+    """``(mine, late, available)`` of the current organization, to count with others (the home, #1484)."""
+    from django.utils import timezone
+
+    from .policies import actionable_tasks
+
+    allowed = actionable_tasks(user).filter(instance__status="running")
+    mine = allowed.filter(assignee=user)
+    return mine, mine.filter(due_at__lt=timezone.now()), allowed.filter(assignee__isnull=True)
 
 
 def across_organizations(request: Any, approvals: bool) -> list[dict[str, Any]]:

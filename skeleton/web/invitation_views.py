@@ -23,7 +23,7 @@ def resend(request, organization_id, sysid):
     if invitation is None:
         raise Http404
     form = ResendForm(request.POST)
-    if set(request.POST) - {"revision", "csrfmiddlewaretoken"} or not form.is_valid():
+    if set(request.POST) - {"revision", "from", "csrfmiddlewaretoken"} or not form.is_valid():
         from django.core.exceptions import ValidationError
 
         raise ValidationError(gettext("Revisão inválida."))
@@ -32,4 +32,8 @@ def resend(request, organization_id, sysid):
     except ConcurrentUpdate:
         return error_response(request, gettext("Convite alterado. Atualize a lista."), status=409)
     messages.success(request, gettext("Convite reenviado para %(email)s.") % {"email": invitation.email})
+    # From "Precisa de você" (#1484): back to what is left there.
+    origin = {"home": "web:dashboard", "settings": "web:organization-admin"}.get(request.POST.get("from", ""))
+    if origin:
+        return redirect(origin, organization_id=organization_id)
     return redirect("web:access-list", organization_id=organization_id, resource="invitations")

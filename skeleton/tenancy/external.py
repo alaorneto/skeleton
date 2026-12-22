@@ -675,6 +675,20 @@ def public_name(organization_id: Any) -> str:
         return _organization_name(organization) if organization is not None else ""
 
 
+def has_external_access(user: Any) -> bool:
+    """Whether the person has an active external access somewhere: her own rows, by self-discovery."""
+    from skeleton.tenancy.models import ExternalAccess
+
+    if not getattr(user, "is_authenticated", False):
+        return False
+    return _active_rows(ExternalAccess, user).exists()
+
+
+def _active_rows(model: Any, user: Any) -> Any:
+    rows = model.all_objects.filter(user_id=user.pk, is_active=True, deleted_at__isnull=True)
+    return rows.filter(organization__is_active=True, organization__deleted_at__isnull=True)
+
+
 def only_external(user: Any) -> bool:
     """Whether the person has a portal and no organization of their own, so the login goes to the portal (#1490).
 
@@ -682,16 +696,11 @@ def only_external(user: Any) -> bool:
     administers the platform is never sent to the portal.
     """
     from skeleton.accounts.platform import is_platform_admin
-    from skeleton.tenancy.models import ExternalAccess, Membership
+    from skeleton.tenancy.models import Membership
 
     if not getattr(user, "is_authenticated", False) or is_platform_admin(user):
         return False
-
-    def active(model: Any) -> bool:
-        rows = model.all_objects.filter(user_id=user.pk, is_active=True, deleted_at__isnull=True)
-        return rows.filter(organization__is_active=True, organization__deleted_at__isnull=True).exists()
-
-    return active(ExternalAccess) and not active(Membership)
+    return has_external_access(user) and not _active_rows(Membership, user).exists()
 
 
 def _verify_phone(user: Any, phone: str) -> None:

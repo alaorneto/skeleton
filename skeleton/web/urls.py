@@ -7,6 +7,7 @@ from skeleton.web import (
     brand_views,
     deferred_views,
     external_views,
+    home,
     identity_views,
     landing,
     portal_views,
@@ -41,6 +42,7 @@ urlpatterns = [
     path("me/appearance/", views.color_scheme, name="color-scheme"),
     # The portal of external people (#533); its app routes are mounted by app_routing.
     path("portal/", portal_views.portal, name="portal"),
+    path("portal/cards/", portal_views.portal_cards, name="portal-cards"),
     path("portal/<uuid:organization_id>/", portal_views.portal_organization, name="portal-organization"),
     path("profile/privacy/", privacy_views.privacy, name="privacy"),
     path("profile/privacy/export/", privacy_views.privacy_export, name="privacy-export"),
@@ -74,6 +76,7 @@ urlpatterns = [
     # The public page on the organization's own address for anonymous visitors (#623), else the home.
     path(ORG, views.organization_home, name="dashboard"),
     # Deferred widgets of the dashboard and deferred slot panels (#1166): they load after the page.
+    path(f"{ORG}dashboard/recents/", home.home_recents, name="dashboard-recents"),
     path(f"{ORG}dashboard/widgets/<str:name>/", deferred_views.dashboard_widget, name="dashboard-widget"),
     path(f"{ORG}slots/<str:slot>/<str:name>/", deferred_views.slot_panel, name="slot-panel"),
     # The settings area of the organization (#621): the hub; the entries keep their own routes.

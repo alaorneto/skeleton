@@ -3,10 +3,11 @@
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
 from django.urls import NoReverseMatch, Resolver404, resolve, reverse
+from django.utils.translation import gettext
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 
-from skeleton.tenancy.aggregate import aggregate_route, for_each_external_organization
+from skeleton.tenancy.aggregate import aggregate_route, for_each_external_organization, user_context
 from skeleton.web.views import portal_page
 
 
@@ -21,6 +22,31 @@ def portal(request):
     if len(organizations) == 1:  # Nothing to choose: straight to the only portal (#1490).
         return redirect("web:portal-organization", organization_id=organizations[0]["organization_id"])
     return render(request, "skeleton/portal/home.html", {"organizations": organizations})
+
+
+@aggregate_route
+@never_cache
+@login_required
+@require_safe
+def portal_cards(request):
+    """The portals of "Minhas organizações" (#1484): a region read apart, one external context per organization."""
+    from skeleton.web.fragments import render_fragment
+
+    def apps(organization_id):
+        return [str(item["name"]) for item in _portal_apps(organization_id)]
+
+    found = for_each_external_organization(request.user, apps, request_id=request.request_id)
+    portals = [
+        {"organization_id": item.organization_id, "name": item.organization_name, "apps": item.value} for item in found
+    ]
+    with user_context(request, source="web:portal-cards"):
+        return render_fragment(
+            request,
+            "skeleton/web/home-portals.html",
+            {"portals": portals},
+            title=gettext("Portais"),
+            back_url=reverse("web:home"),
+        )
 
 
 def _portal_apps(organization_id):

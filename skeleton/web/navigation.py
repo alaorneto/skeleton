@@ -1119,7 +1119,7 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
 
     values["header_shortcuts"] = shell_shortcuts(request, "skeleton.header", organization_id)
     values["user_menu_shortcuts"] = shell_shortcuts(request, "skeleton.user_menu", organization_id)
-    values["help_url"] = _organization_help_url(request, organization_id)
+    values["help_url"] = organization_help_url(request, organization_id)
     values["current_organization"] = next(
         (item for item in memberships if item["organization_id"] == organization_id),
         {"organization_id": organization_id, "organization_name": None},
@@ -1180,7 +1180,7 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
     return values
 
 
-def _organization_help_url(request: HttpRequest, organization_id: Any) -> str:
+def organization_help_url(request: HttpRequest, organization_id: Any) -> str:
     """The header's Ajuda button inside an organization (#1278): only where the help center is effective."""
     from skeleton.system.help import help_center
 
