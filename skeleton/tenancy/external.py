@@ -13,8 +13,16 @@ An invitation by phone (#1422) names a number in E.164 instead of an email. The 
 acceptance, a short-lived one-time code go out through the channel the inviting app declared
 (``register_external_phone_channel``), after the commit, with ready values; the core keeps only
 the digests. The account that asked for the code proves the number with it, within a limit of
-wrong attempts and of codes per number, account and IP; a wrong, expired, reused or foreign code
-answers like any other refusal. The accepting account gets the number as its verified phone.
+wrong attempts and of codes per number, account and IP. A wrong, expired, spent, foreign or never
+requested code has one single answer (``WrongPhoneCode``), so the page asks again without telling
+which one it was; an invitation that is not live keeps the neutral refusal. The accepting account gets the number as its verified phone.
+
+An invitation by email is also the permission to create the account of the invited address while
+the public sign-up is off (#1490), as a member invitation is: ``remember_invitation`` keeps in the
+anonymous session only identifiers and the digest, ``pending_invitation`` validates them again at
+every use, and the sign-up spends them. The token was sent only to that address, so having it is
+the same proof of possession an email confirmation gives. A phone invitation proves no email and
+opens nothing.
 """
 
 from __future__ import annotations
@@ -42,6 +50,7 @@ from skeleton.accounts.emails import normalize_email
 ACCEPT_ATTEMPTS_PER_HOUR = 20
 # The one-time code of a phone invitation (#1422): six digits, short-lived, few wrong attempts, and
 # few codes per number, account and IP in an hour.
+SESSION_KEY = "skeleton_external_invitation"
 PHONE_CODE_DIGITS = 6
 PHONE_CODE_TTL_MINUTES = 10
 PHONE_CODE_ATTEMPTS = 5
@@ -49,11 +58,19 @@ PHONE_CODES_PER_HOUR = 5
 PHONE_E164 = re.compile(r"\+[1-9][0-9]{7,14}")
 _handlers: dict[str, Callable[[UUID, UUID, UUID], None]] = {}
 _phone_channels: dict[str, Callable[[ExternalPhoneMessage], None]] = {}
+_portal_cards: dict[str, tuple[Any, str]] = {}
 
 
 class InvalidExternalInvitation(ValidationError):
     def __init__(self) -> None:
         super().__init__("Invalid invitation.", code="invalid_invitation")
+
+
+class WrongPhoneCode(InvalidExternalInvitation):
+    """No acceptance with this code: wrong, expired, spent, past the attempts or another account's (#1490).
+
+    One answer for all of them, so the page may ask again without telling which one it was.
+    """
 
 
 class ExternalDisabled(ValidationError):
@@ -75,6 +92,8 @@ class ExternalProof:
     subject_ref: UUID
     token_digest: str
     phone: str = field(default="", repr=False)
+    # The public name, shown only to who holds the link (#1490); the session never keeps it.
+    organization_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -109,6 +128,19 @@ def register_external_phone_channel(app_label: str, sender: Callable[[ExternalPh
     if existing is not None and existing is not sender:
         raise ValueError(f"{app_label} already registered an external phone channel.")
     _phone_channels[app_label] = sender
+
+
+def register_portal_card(app_label: str, *, description: Any, icon: str = "apps") -> None:
+    """What the app offers in the portal, in a few words of the person, and a concept of the icon map (#1490)."""
+    from skeleton.common.icons import CONCEPT_ICONS
+
+    if not isinstance(app_label, str) or not app_label or not description or icon not in CONCEPT_ICONS:
+        raise ValueError("register_portal_card(app_label, description=, icon=) requires a text and a concept icon.")
+    _portal_cards[app_label] = (description, icon)
+
+
+def portal_card(app_label: str) -> tuple[Any, str]:
+    return _portal_cards.get(app_label, ("", "apps"))
 
 
 def valid_phone(value: Any) -> bool:
@@ -286,9 +318,11 @@ def issue(
 
 
 def _organization_name(organization: Any) -> str:
-    from skeleton.tenancy.email_brand import email_brand
+    """The public name of the context organization, the same the invitation's message shows."""
+    from skeleton.tenancy.organization_settings import current_settings
 
-    return email_brand()["name"] or organization.name
+    record = current_settings()
+    return (record.display_name if record is not None else "") or organization.name
 
 
 def _invitation_text(organization: Any, url: str, hours: int) -> str:
@@ -345,17 +379,23 @@ def _schedule_phone(message: ExternalPhoneMessage) -> None:
 
 
 def validate(organization_id: Any, token: Any) -> ExternalProof:
-    """The proof of a live invitation; anything else is ``InvalidExternalInvitation``."""
+    """The proof of a live invitation of an open portal; anything else is ``InvalidExternalInvitation``."""
+    return _validate_digest(organization_id, _digest(token))
+
+
+def _validate_digest(organization_id: Any, digest: str, *, invitation_id: Any = None) -> ExternalProof:
     from skeleton.tenancy.context import system_context
     from skeleton.tenancy.models import ExternalInvitation, Organization
 
-    digest = _digest(token)
     with system_context(reason="external:validated", organization_id=organization_id):
         organization = Organization.objects.filter(pk=organization_id, is_active=True).first()
-        invitation = ExternalInvitation.objects.filter(
+        rows = ExternalInvitation.objects.filter(
             token_digest=digest, accepted_at__isnull=True, expires_at__gt=timezone.now()
-        ).first()
-        if organization is None or invitation is None:
+        )
+        if invitation_id is not None:
+            rows = rows.filter(pk=invitation_id)
+        invitation = rows.first()
+        if organization is None or invitation is None or not policy().enabled:
             raise InvalidExternalInvitation()
         return ExternalProof(
             invitation.pk,
@@ -365,7 +405,49 @@ def validate(organization_id: Any, token: Any) -> ExternalProof:
             invitation.subject_ref,
             digest,
             phone=invitation.phone,
+            organization_name=_organization_name(organization),
         )
+
+
+def remember_invitation(request: Any, proof: ExternalProof) -> None:
+    """Keep the invitation an anonymous person opened, to create the account with its email (#1490).
+
+    Only the identifiers and the digest: never the token, the email or a name. One invitation at a
+    time: the last link opened replaces a member invitation, and the other way round.
+    """
+    request.session.pop("skeleton_invitation", None)
+    if not proof.email:
+        request.session.pop(SESSION_KEY, None)  # A phone invitation proves no email address.
+        return
+    request.session[SESSION_KEY] = {
+        "organization": str(proof.organization_id),
+        "invitation": str(proof.sysid),
+        "digest": proof.token_digest,
+    }
+
+
+def forget_invitation(request: Any) -> None:
+    request.session.pop(SESSION_KEY, None)
+
+
+def pending_invitation(request: Any) -> ExternalProof | None:
+    """The live email invitation this session opened, validated again now; ``None`` closes the sign-up.
+
+    Accepted, expired, revoked, replaced or with the portal off since: the reference is dropped.
+    """
+    reference = request.session.get(SESSION_KEY)
+    if not isinstance(reference, dict) or set(reference) != {"organization", "invitation", "digest"}:
+        return None
+    try:
+        proof = _validate_digest(
+            UUID(reference["organization"]),
+            reference["digest"],
+            invitation_id=UUID(reference["invitation"]),
+        )
+    except (InvalidExternalInvitation, ValueError, TypeError, AttributeError):
+        forget_invitation(request)
+        return None
+    return proof if proof.email else None
 
 
 def _throttle(user: Any, ip: str | None) -> None:
@@ -379,20 +461,36 @@ def _throttle(user: Any, ip: str | None) -> None:
             raise TooManyAttempts()
 
 
-def accept(*, user: Any, organization_id: Any, token: Any, ip: str | None = None) -> Any:
-    """Accept an external invitation with the account whose verified email is the invited one."""
+def accept(
+    *,
+    user: Any,
+    organization_id: Any,
+    token: Any = None,
+    ip: str | None = None,
+    proof: ExternalProof | None = None,
+    verified_signup: bool = False,
+) -> Any:
+    """Accept an external invitation with the account whose verified email is the invited one.
+
+    ``verified_signup`` is only for the account being created from ``proof`` (#1490): allauth writes
+    its verified address right after, in the same request.
+    """
     from allauth.account.models import EmailAddress
 
     from skeleton.tenancy.context import system_context
     from skeleton.tenancy.models import Organization
 
     _throttle(user, ip)
-    proof = validate(organization_id, token)
+    if proof is None:
+        proof = validate(organization_id, token)
     if proof.phone or not proof.email:
         raise InvalidExternalInvitation()  # A phone invitation is accepted only with its code.
     if not user.is_active or user.deleted_at or normalize_email(user.email) != proof.email:
         raise InvalidExternalInvitation()
-    if not EmailAddress.objects.filter(user=user, email__iexact=proof.email, verified=True).exists():
+    if (
+        not verified_signup
+        and not EmailAddress.objects.filter(user=user, email__iexact=proof.email, verified=True).exists()
+    ):
         raise InvalidExternalInvitation()
     with system_context(reason="external:validated", organization_id=organization_id):
         with transaction.atomic():
@@ -527,16 +625,13 @@ def accept_phone(*, user: Any, organization_id: Any, token: Any, code: Any, ip: 
             invitation = _live_invitation(proof)
             if invitation is None or not policy().enabled:
                 raise InvalidExternalInvitation()
-            live = (
-                bool(invitation.code_digest)
-                and invitation.code_requested_by == user.pk
-                and invitation.code_expires_at is not None
-                and invitation.code_expires_at > timezone.now()
-                and invitation.code_attempts < PHONE_CODE_ATTEMPTS
+            # Compared before anything is decided, so every refusal of a code does the same work.
+            matches = hmac.compare_digest(
+                _code_digest(invitation.pk, code if well_formed else ""), invitation.code_digest
             )
-            if not live:
-                raise InvalidExternalInvitation()
-            if not well_formed or not hmac.compare_digest(_code_digest(invitation.pk, code), invitation.code_digest):
+            if not _code_is_live(invitation, user):
+                raise WrongPhoneCode()
+            if not well_formed or not matches:
                 invitation.code_attempts += 1
                 invitation.save(update_fields={"code_attempts"})
             else:
@@ -546,7 +641,56 @@ def accept_phone(*, user: Any, organization_id: Any, token: Any, code: Any, ip: 
                 _verify_phone(user, invitation.phone)
                 return access
     # A wrong code: refused after the block, so the attempt it counted is kept.
-    raise InvalidExternalInvitation()
+    raise WrongPhoneCode()
+
+
+def _code_is_live(invitation: Any, user: Any) -> bool:
+    return (
+        bool(invitation.code_digest)
+        and invitation.code_requested_by == user.pk
+        and invitation.code_expires_at is not None
+        and invitation.code_expires_at > timezone.now()
+        and invitation.code_attempts < PHONE_CODE_ATTEMPTS
+    )
+
+
+def phone_code_sent(*, user: Any, proof: ExternalProof) -> bool:
+    """Whether this account has a code it can still type, so a reload shows the field again (#1490)."""
+    from skeleton.tenancy.context import system_context
+    from skeleton.tenancy.models import ExternalInvitation
+
+    with system_context(reason="external:validated", organization_id=proof.organization_id):
+        invitation = ExternalInvitation.objects.filter(pk=proof.sysid, accepted_at__isnull=True).first()
+        return invitation is not None and _code_is_live(invitation, user)
+
+
+def public_name(organization_id: Any) -> str:
+    """The name the organization shows to outsiders, for a portal page opened by whoever may see it."""
+    from skeleton.tenancy.context import system_context
+    from skeleton.tenancy.models import Organization
+
+    with system_context(reason="external:validated", organization_id=organization_id):
+        organization = Organization.objects.filter(pk=organization_id, is_active=True).first()
+        return _organization_name(organization) if organization is not None else ""
+
+
+def only_external(user: Any) -> bool:
+    """Whether the person has a portal and no organization of her own, so the login goes to the portal (#1490).
+
+    Reads only the person's own rows (the self-discovery policies of both tables). Someone who
+    administers the platform is never sent to the portal.
+    """
+    from skeleton.accounts.platform import is_platform_admin
+    from skeleton.tenancy.models import ExternalAccess, Membership
+
+    if not getattr(user, "is_authenticated", False) or is_platform_admin(user):
+        return False
+
+    def active(model: Any) -> bool:
+        rows = model.all_objects.filter(user_id=user.pk, is_active=True, deleted_at__isnull=True)
+        return rows.filter(organization__is_active=True, organization__deleted_at__isnull=True).exists()
+
+    return active(ExternalAccess) and not active(Membership)
 
 
 def _verify_phone(user: Any, phone: str) -> None:

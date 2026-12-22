@@ -46,10 +46,15 @@ def test_the_portal_lists_only_the_persons_open_portals(scenario):
     grant_external_access(scenario.b, scenario.external)
     enable_portal(scenario.b, enabled=False)
     assert Client().get(reverse("web:portal")).status_code == 302  # Login first.
-    html = login(scenario.external, scenario.password).get(reverse("web:portal")).content.decode()
-    assert scenario.a.name in html and scenario.b.name not in html
+    external = login(scenario.external, scenario.password)
+    # One portal open: straight to it (#1490). The closed one is not mentioned.
+    alone = external.get(reverse("web:portal"))
+    assert alone["Location"] == reverse("web:portal-organization", kwargs={"organization_id": scenario.a.pk})
+    enable_portal(scenario.b)
+    html = external.get(reverse("web:portal")).content.decode()
+    assert scenario.a.name in html and scenario.b.name in html
     member = login(scenario.member, scenario.password).get(reverse("web:portal")).content.decode()
-    assert scenario.a.name not in member
+    assert scenario.a.name not in member and scenario.b.name not in member
 
 
 def test_the_organization_page_lists_the_active_app_with_a_portal_by_its_name(scenario, monkeypatch):
@@ -58,11 +63,33 @@ def test_the_organization_page_lists_the_active_app_with_a_portal_by_its_name(sc
 
     from skeleton.system import app_registry
 
+    external = login(scenario.external, scenario.password)  # First: it loads the URLs with the real registry.
     declared = dataclasses.replace(app_registry.get_app(APP), portal_urls="portal_fixture_urls")
     monkeypatch.setattr(app_registry, "all_apps", lambda: (declared,))
-    external = login(scenario.external, scenario.password)
     home = external.get(reverse("web:portal-organization", kwargs={"organization_id": scenario.a.pk}))
     assert home.status_code == 200 and declared.label in home.content.decode()
+
+
+def test_the_card_of_an_app_reads_as_the_app_declared(scenario, monkeypatch, settings):
+    """#1490: ``register_portal_card`` gives the text and icon; an app whose portal has no home is not listed."""
+    import dataclasses
+
+    from skeleton.service_api.external import register_portal_card
+    from skeleton.system import app_registry
+    from skeleton.tenancy import external as portal
+
+    monkeypatch.setattr(portal, "_portal_cards", {})
+    register_portal_card(APP, description="Seus documentos e pedidos", icon="files")
+    for wrong in ({"description": ""}, {"description": "Texto", "icon": "<svg>"}):
+        with pytest.raises(ValueError):
+            register_portal_card(APP, **wrong)
+    person = login(scenario.external, scenario.password)  # First: it loads the URLs with the real registry.
+    declared = dataclasses.replace(app_registry.get_app(APP), portal_urls="portal_fixture_urls")
+    monkeypatch.setattr(app_registry, "all_apps", lambda: (declared,))
+    home = reverse("web:portal-organization", kwargs={"organization_id": scenario.a.pk})
+    assert "Seus documentos e pedidos" in person.get(home).content.decode()
+    settings.ROOT_URLCONF = "config.urls"  # Where this app mounts no portal page.
+    assert "Seus documentos e pedidos" not in person.get(home).content.decode()
 
 
 def test_only_an_external_person_reaches_the_portal_of_an_active_app(scenario):

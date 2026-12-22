@@ -231,7 +231,12 @@ def test_attempts_are_limited_per_person_per_ip_and_per_organization(scenario, r
     assert calls == external_signup.SIGNUP_ATTEMPTS_PER_PERSON + 2  # Throttled attempts never reach the app.
 
 
-def test_the_pages(scenario, recognizer, handler):
+def test_the_pages(scenario, recognizer, handler, settings):
+    settings.SKELETON_PUBLIC_SIGNUP = False
+    # No button to a sign-up that is closed (#1490): only the way in.
+    closed = Client().get(page_of(scenario)).content.decode()
+    assert "Criar conta" not in closed and "Entrar" in closed
+    settings.SKELETON_PUBLIC_SIGNUP = True
     anonymous = Client().get(page_of(scenario))
     assert anonymous.status_code == 200 and "Criar conta" in anonymous.content.decode()
     assert 'name="document"' not in anonymous.content.decode()

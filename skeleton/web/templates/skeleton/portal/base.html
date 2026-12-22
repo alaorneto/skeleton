@@ -19,7 +19,10 @@
       {% if organization_brand.logo_url %}<img class="h-8 w-auto max-w-32 rounded-base object-contain" src="{{ organization_brand.logo_url }}" alt="">{% else %}<span class="grid size-7 place-items-center rounded-marker bg-brand text-white" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="logo" class="size-[1.125rem]" %}</span>{% endif %}
       <span class="text-[0.9375rem] font-semibold tracking-tight">{% firstof organization_brand.display_name _("Portal") %}</span>
     </a>
-    <nav aria-label="{% translate "Conta" %}" class="ms-auto">{% if user.is_authenticated %}<form method="post" action="{% url 'account_logout' %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="logout" class="size-4" only %}{% translate "Sair" %}</button></form>{% endif %}</nav>
+    {# O nome da pessoa com Meus dados e Sair (#1490): <details>, sem script. #}
+    {% if user.is_authenticated %}<nav aria-label="{% translate "Conta" %}" class="ms-auto min-w-0"><details class="more-menu"><summary class="btn btn-ghost btn-sm max-w-56">{% include "skeleton/web/components/avatar.html" with name=user.profile.display_name|default:user.email size="sm" %}<span class="min-w-0 truncate">{% firstof user.profile.display_name user.get_full_name user.email %}</span>{% include "skeleton/web/components/icon.html" with name="chevron-down" class="size-4 shrink-0" only %}</summary>
+      <div class="more-menu-panel"><a class="nav-link" href="{% url 'web:privacy' %}">{% include "skeleton/web/components/icon.html" with name="account"|concept_icon class="size-4" only %}{% translate "Meus dados" %}</a><form method="post" action="{% url 'account_logout' %}">{% csrf_token %}<button type="submit" class="nav-link">{% include "skeleton/web/components/icon.html" with name="logout" class="size-4" only %}{% translate "Sair" %}</button></form></div>
+    </details></nav>{% endif %}
   </div>
 </header>
 <main id="conteudo" tabindex="-1" class="mx-auto w-full max-w-5xl min-w-0 px-4 py-6 focus:outline-none sm:px-6 sm:py-8">

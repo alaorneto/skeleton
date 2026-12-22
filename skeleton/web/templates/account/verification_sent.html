@@ -1,2 +1,9 @@
-{% extends "account/base_entrance.html" %}{% load i18n skeleton_format %}{% block head_title %}{% translate "Verifique seu email" %}{% endblock %}
-{% block content %}<span class="mb-4 grid size-12 place-items-center rounded-base bg-brand-softer text-fg-brand">{% include "skeleton/web/components/icon.html" with name="email"|concept_icon %}</span><h1>{% translate "Verifique seu email" %}</h1><p class="mt-1.5 text-sm/6 text-body">{% translate "Enviamos instruções para confirmar seu endereço. Você só poderá entrar após a confirmação." %}</p>{% endblock %}
+{% extends "account/base_entrance.html" %}
+{% load i18n skeleton_format %}
+{% block head_title %}{% translate "Verifique seu e-mail" %}{% endblock %}
+{% block content %}
+<span class="mb-4 grid size-12 place-items-center rounded-base bg-brand-softer text-fg-brand">{% include "skeleton/web/components/icon.html" with name="email"|concept_icon %}</span>
+<h1>{% translate "Verifique seu e-mail" %}</h1>
+<p class="mt-1.5 text-sm/6 text-body">{% if sent_to %}{% blocktranslate trimmed with email=sent_to %}Enviamos um link para <strong class="break-all">{{ email }}</strong>. Abra-o para entrar. Se não chegou, confira o spam.{% endblocktranslate %}{% else %}{% translate "Enviamos um link para o seu e-mail. Abra-o para entrar. Se não chegou, confira o spam." %}{% endif %}</p>
+<p class="mt-6"><a class="btn btn-primary w-full" href="{% url 'account_login' %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar para o login" %}</a></p>
+{% endblock %}
