@@ -2,9 +2,9 @@ Por padrão, só a administração da organização abre chamados para a platafo
 
 ## Colocar pessoas no grupo
 
-1. Abra a **Administração** da organização e, nela, **Grupos**.
-2. Abra o grupo **Solicitantes à plataforma**. Ele aparece quando a app Chamados está ativa e é gerido pela app: você só escolhe quem faz parte dele.
-3. Acrescente as pessoas.
+1. Abra **Configuração** e, nela, **Grupos**.
+2. Abra o grupo **Solicitantes à plataforma**. Ele aparece quando o aplicativo Chamados está ativo e é cuidado por ele: você só escolhe quem faz parte.
+3. Use **Adicionar pessoas**, escolha quem entra e confirme.
 
 A partir daí, elas veem **Abrir chamado** na Ajuda e abrem chamados para a plataforma.
 
@@ -16,4 +16,4 @@ A partir daí, elas veem **Abrir chamado** na Ajuda e abrem chamados para a plat
 
 ## Tirar alguém do grupo
 
-Quem sai do grupo deixa de abrir chamados e de ver os que abriu, na hora. Os chamados dessa pessoa continuam abertos e com a administração da organização.
+Na página do grupo, use **Tirar** na linha da pessoa. Quem sai do grupo deixa de abrir chamados e de ver os que abriu, na hora. Os chamados dessa pessoa continuam abertos e com a administração da organização.

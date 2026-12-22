@@ -8,7 +8,6 @@ they exist. Only the Python standard library is used.
 
 from __future__ import annotations
 
-import json
 import subprocess
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -268,10 +267,8 @@ class Script:
             self.cmd("component.bindProperty", {"layer": layer, "property": prop, "field": field})
 
     # -- output -------------------------------------------------------
-    def dump(self, path: Path, prologue: list[dict] | None = None) -> None:
-        script = list(prologue or [])
-        script.append({"command": "command.batch", "params": {"label": "Gerar", "commands": self.steps}})
-        path.write_text(json.dumps(script, ensure_ascii=False, indent=1), encoding="utf-8")
+    def script(self) -> list[dict]:
+        return [{"command": "command.batch", "params": {"label": "Gerar", "commands": self.steps}}]
 
 
 def run(script: Path, out: Path, source: Path | None = None) -> str:

@@ -1,0 +1,14 @@
+{% extends "mfa/base_manage.html" %}
+{% load i18n skeleton_format %}{% comment %}Os dois fatores da conta (#1490), no lugar da página do allauth: o autenticador e os códigos de
+recuperação, com a situação de cada um. A chave de segurança só aparece onde o projeto a oferece.{% endcomment %}
+{% block head_title %}{% translate "Dois fatores" %}{% endblock %}
+{% block content %}
+<h1>{% translate "Dois fatores" %}</h1>
+<p class="page-description">{% translate "Além da senha, você digita um código do celular ao entrar." %}</p>
+<ul class="grid gap-3">
+<li><div class="link-card items-center"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name="security"|concept_icon %}</span><span class="min-w-0 flex-1"><span class="link-card-title">{% translate "Aplicativo autenticador" %}</span><span class="link-card-text">{% translate "É ele que gera o código no celular" %}</span></span>{% if authenticators.totp %}{{ "active"|status_badge }}{% else %}{{ "inactive"|status_badge:_("Desativado") }}{% endif %}</div></li>
+{% if is_mfa_enabled %}{% with codes=authenticators.recovery_codes %}<li><a class="link-card items-center" href="{% if codes %}{% url 'mfa_view_recovery_codes' %}{% else %}{% url 'mfa_generate_recovery_codes' %}{% endif %}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name="password"|concept_icon %}</span><span class="min-w-0 flex-1"><span class="link-card-title">{% translate "Códigos de recuperação" %}</span><span class="link-card-text">{% translate "Para entrar se perder o celular" %}</span></span>{% if codes %}{% blocktranslate asvar available with unused=codes.get_unused_codes|length total=codes.generate_codes|length %}{{ unused }} de {{ total }} disponíveis{% endblocktranslate %}{% if codes.get_unused_codes %}{{ "active"|status_badge:available }}{% else %}{{ "pending"|status_badge:available }}{% endif %}{% else %}{{ "pending"|status_badge:_("Gerar códigos") }}{% endif %}</a></li>{% endwith %}{% endif %}
+{% if "webauthn" in MFA_SUPPORTED_TYPES %}<li><a class="link-card items-center" href="{% url 'mfa_list_webauthn' %}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name="roles"|concept_icon %}</span><span class="link-card-title min-w-0 flex-1">{% translate "Chaves de segurança" %}</span></a></li>{% endif %}
+</ul>
+<div class="form-actions">{% if authenticators.totp %}<a class="btn btn-danger-outline" href="{% url 'mfa_deactivate_totp' %}">{% include "skeleton/web/components/icon.html" with name="warning" class="size-4" only %}{% translate "Desativar autenticador" %}</a>{% else %}<a class="btn btn-primary" href="{% url 'mfa_activate_totp' %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Ativar autenticador" %}</a>{% endif %}</div>
+{% endblock %}

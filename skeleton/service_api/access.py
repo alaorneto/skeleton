@@ -457,6 +457,31 @@ class AccessService(ServiceAPI):
                 granted.append(action)
         return tuple(granted)
 
+    @service_method(read_only=True, since="0.42.0")
+    def member_table_access(self, *, actor: AbstractBaseUser, table_key: str) -> tuple[str, ...]:
+        """Return the actions the built-in ``member`` role has on an exposed table, sorted (#1486).
+
+        What ``grant_member_table_access`` would find already given, so a settings screen can say
+        whether the team has access before offering to give it.
+        Autorização: ``apps.manage`` ou ``access.manage``.
+        Erros: Forbidden sem nenhuma das duas; InvalidInput para tabela não exposta.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.capabilities import ACCESS_MANAGE, APPS_MANAGE, capabilities_for
+        from skeleton.access.models import TablePermission
+        from skeleton.access.policies import table_definition
+
+        if not {ACCESS_MANAGE, APPS_MANAGE} & capabilities_for(_user(actor)):
+            raise Forbidden()
+        model = _model(table_key)
+        table = table_definition(model) if model is not None else None
+        if table is None:
+            raise InvalidInput({"table_key": [gettext("Tabela desconhecida ou não exposta.")]})
+        rows = TablePermission.objects.filter(
+            table=table, role__code="member", role__is_builtin=True, role__deleted_at__isnull=True
+        )
+        return tuple(sorted(set(rows.values_list("action", flat=True))))
+
     @service_method(read_only=True, since="0.18.0")
     def group_members(self, *, actor: AbstractBaseUser, group_id: UUID) -> tuple[GroupMemberInfo, ...]:
         """Return the live members of one access group in the current organization (#1106).

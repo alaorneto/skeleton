@@ -33,6 +33,8 @@ register_event_type(
 
 O check `skeleton.E022` reprova tipos duplicados, tabelas sem `TableSpec`, campos de payload ausentes de `read_fields` e campos marcados em `sensitive_fields`. A versão do payload é exigida antes de expor o evento a webhooks.
 
+Um tipo com `webhook=True` deve trazer também `label=gettext_lazy("Fatura paga")` (desde 0.42.0): é o nome que as telas de [webhooks](webhooks.md) mostram a quem configura. Sem ele, a tela mostra o código do evento.
+
 A tabela de um evento pode ser uma [tabela derivada](access-control.md#tabelas-derivadas): um registro filho publica eventos como qualquer outra tabela. `EventService.publish` exige que o ator tenha leitura sobre o filho (decidida pela âncora), o consumidor recebe o `table_key` e o `record_sysid` do filho, e a entrega por webhook reautoriza a leitura do filho pelo principal do endpoint segundo a mesma regra.
 
 ## Publicar

@@ -7,7 +7,7 @@
   <div class="form-actions"><a class="btn btn-secondary" href="{% url 'skeleton_support:home' organization_id %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Abrir chamado" %}</button></div></form></section>
 <aside class="card aside-note"><h2 class="help-panel-title">{% translate "Vai junto com o chamado" %}</h2>
   <dl class="aside-facts"><div><dt>{% translate "Organização" %}</dt><dd>{{ current_organization.organization_name|default:"—" }}</dd></div><div><dt>{% translate "Quem abre" %}</dt><dd>{% firstof user.display_name user.email %}</dd></div></dl>
-  <p class="help-panel-hint mt-3">{% translate "Preenchido pelo sistema; nada disto você precisa digitar. Não cole senhas, tokens nem códigos de resgate na descrição." %}</p>
+  <p class="help-panel-hint mt-3">{% translate "Preenchido pelo sistema; você não precisa digitar nada disto." %}</p>
 </aside>
 </div>
 {% endblock %}

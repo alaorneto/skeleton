@@ -13,6 +13,7 @@ Rules, each one only tightening the others (none loosens another):
 Service accounts never enrol MFA. A TOTP authenticator satisfies every rule.
 """
 
+from dataclasses import dataclass
 from typing import Any
 
 from django.conf import settings
@@ -31,6 +32,48 @@ def has_totp(user: Any) -> bool:
     from allauth.mfa.models import Authenticator
 
     return Authenticator.objects.filter(user=user, type=Authenticator.Type.TOTP).exists()
+
+
+@dataclass(frozen=True, slots=True)
+class EnrollmentCount:
+    """How many people a rule reaches in the organization and how many of them have no TOTP yet."""
+
+    people: int
+    missing: int
+
+
+def enrollment_counts() -> dict[str, EnrollmentCount]:
+    """``admins`` and ``all`` of the context organization, for who decides the policy (#1485).
+
+    Counts only: the page never says who has not enrolled. "admins" is who holds any capability,
+    the same reach of ``mfa_demand``.
+    """
+    from allauth.mfa.models import Authenticator
+
+    from skeleton.access.capabilities import BUILTIN_ROLES, memberships_holding
+    from skeleton.tenancy.models import Membership
+
+    from .models import AccountType
+
+    people = dict(
+        Membership.objects.filter(
+            is_active=True, user__is_active=True, user__deleted_at__isnull=True, user__account_type=AccountType.HUMAN
+        ).values_list("pk", "user_id")
+    )
+    enrolled = set(
+        Authenticator.objects.filter(user_id__in=list(people.values()), type=Authenticator.Type.TOTP).values_list(
+            "user_id", flat=True
+        )
+    )
+    admins = memberships_holding(frozenset().union(*(role.capabilities for role in BUILTIN_ROLES.values())))
+
+    def count(users: list[Any]) -> EnrollmentCount:
+        return EnrollmentCount(len(users), sum(user not in enrolled for user in users))
+
+    return {
+        "admins": count([user for membership, user in people.items() if membership in admins]),
+        "all": count(list(people.values())),
+    }
 
 
 def _person(user: Any) -> bool:

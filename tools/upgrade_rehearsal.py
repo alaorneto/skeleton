@@ -626,15 +626,26 @@ def wait_open(browser: Browser, *, timeout: float, interval: float = 5.0) -> Non
 
 
 def operator_update(browser: Browser, package: Path, *, timeout: float) -> dict:
-    """Send ``package``, prepare its plan, approve it and follow the operation, from the screens."""
+    """Send ``package``, prepare its plan, approve it and follow the operation, from the screens.
+
+    Since #1492 the plan page approves in one click; before it, that page only kept the plan and the
+    operation page approved it. The rehearsal starts on a published version, so it drives both.
+    """
     browser.get("/platform/updates/upload/")
     browser.submit(browser.form(action="/platform/updates/upload/"), files={"package": package})
     browser.submit(browser.form(action="/platform/updates/plan/"))
-    preview, deadline = browser.path, time.monotonic() + timeout
+    preview, deadline, approved = browser.path, time.monotonic() + timeout, False
     while "/operations/" not in browser.path:  # The plan is prepared in the agent; the page waits for it.
         if time.monotonic() > deadline:
             raise SystemExit(f"The plan at {preview} was never ready")
         forms = [form for form in browser.forms() if form["method"] == "post" and not form["action"]]
+        if forms and "plan_digest" in forms[0]["fields"]:
+            browser.submit({**forms[0], "target": browser.path}, {"intent": "approve"})
+            if "/operations/" not in browser.path:  # Sent back to look at the plan again.
+                said = " | ".join(browser.messages()) or "no message on the page"
+                raise SystemExit(f"The approval was refused at {browser.path}: {said}")
+            approved = True
+            continue
         if forms and set(forms[0]["fields"]) <= {"csrfmiddlewaretoken"}:
             browser.submit({**forms[0], "target": browser.path})
             continue
@@ -644,6 +655,9 @@ def operator_update(browser: Browser, package: Path, *, timeout: float) -> dict:
     if match is None:
         raise SystemExit(f"No operation page after the preview: {browser.path}")
     operation_id = match.group(1)
+    if approved:
+        never_started(browser, operation_id)
+        return follow(browser, operation_id, timeout=timeout)
     approval = next(
         (
             form

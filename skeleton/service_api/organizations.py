@@ -227,6 +227,36 @@ class OrganizationService(ServiceAPI):
             key=None if query and query.strip() else ("user__sysid",),
         )
 
+    @service_method(read_only=True, since="0.42.0")
+    def administrators(self, *, actor: AbstractBaseUser, limit: int = 10) -> tuple[PersonSummary, ...]:
+        """The people who administer the organization, by name (#1491).
+
+        Autorização: vínculo ativo do ator; o email só aparece com a capacidade ``members.view``,
+        como em ``members``. Contas de serviço não aparecem.
+        Erros: InvalidInput para limite fora de 1 a 50.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.capabilities import MEMBERS_VIEW, has_capability
+        from skeleton.access.policies import active_membership
+        from skeleton.access.services import administrator_memberships
+
+        user = _user(actor)
+        active_membership(user)
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise InvalidInput({"limit": [gettext("Use um limite de 1 a 50.")]})
+        show_email = has_capability(user, MEMBERS_VIEW)
+        rows = administrator_memberships().filter(pk__in=_active_members().values("pk"))
+        people = [
+            PersonSummary(
+                sysid=row.user.pk,
+                display_name=_display_name(row.user, getattr(row.user, "profile", None)),
+                email=row.user.email if show_email else None,
+                kind=_kind(row.user),
+            )
+            for row in rows.select_related("user", "user__profile").order_by("user__email")[:limit]
+        ]
+        return tuple(sorted(people, key=lambda person: person.display_name.casefold()))
+
     @service_method(read_only=True, since="0.6.0")
     def limits(self, *, actor: AbstractBaseUser) -> tuple[LimitInfo, ...]:
         """Return usage and limit of every limited metric of the organization (#698).

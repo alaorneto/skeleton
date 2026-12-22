@@ -4,14 +4,19 @@ from skeleton.common.health import probe_response
 from skeleton.tenancy.routing import ORG
 from skeleton.web import (
     admission_views,
+    audit_views,
     brand_views,
     deferred_views,
     external_views,
+    home,
     identity_views,
     landing,
+    people_views,
     portal_views,
     privacy_views,
+    role_views,
     settings_views,
+    setup_team,
     setup_wizard,
     signup_views,
     site_domain_views,
@@ -41,6 +46,7 @@ urlpatterns = [
     path("me/appearance/", views.color_scheme, name="color-scheme"),
     # The portal of external people (#533); its app routes are mounted by app_routing.
     path("portal/", portal_views.portal, name="portal"),
+    path("portal/cards/", portal_views.portal_cards, name="portal-cards"),
     path("portal/<uuid:organization_id>/", portal_views.portal_organization, name="portal-organization"),
     path("profile/privacy/", privacy_views.privacy, name="privacy"),
     path("profile/privacy/export/", privacy_views.privacy_export, name="privacy-export"),
@@ -74,13 +80,20 @@ urlpatterns = [
     # The public page on the organization's own address for anonymous visitors (#623), else the home.
     path(ORG, views.organization_home, name="dashboard"),
     # Deferred widgets of the dashboard and deferred slot panels (#1166): they load after the page.
+    path(f"{ORG}dashboard/recents/", home.home_recents, name="dashboard-recents"),
     path(f"{ORG}dashboard/widgets/<str:name>/", deferred_views.dashboard_widget, name="dashboard-widget"),
     path(f"{ORG}slots/<str:slot>/<str:name>/", deferred_views.slot_panel, name="slot-panel"),
     # The settings area of the organization (#621): the hub; the entries keep their own routes.
     path(f"{ORG}admin/", settings_views.organization_admin, name="organization-admin"),
     path(f"{ORG}setup/", setup_wizard.organization_setup, name="organization-setup"),
+    path(f"{ORG}setup/team/", setup_team.setup_team, name="setup-team"),
     path(f"{ORG}admin/me/", settings_views.membership, name="membership"),
     *editor_urls(f"{ORG}admin/pages/public/", "organization-page-public", settings_views.organization_public_page),
+    path(
+        f"{ORG}admin/pages/public/address/",
+        settings_views.organization_public_page_address,
+        name="organization-page-public-address",
+    ),
     *editor_urls(f"{ORG}admin/pages/home/", "organization-page-home", settings_views.organization_home_page),
     path(f"{ORG}admission/", admission_views.admission_policy, name="admission"),
     # External people of the portal (#532).
@@ -121,6 +134,11 @@ urlpatterns = [
     ),
     path(f"{ORG}requests/", admission_views.join_requests, name="join-requests"),
     path(
+        f"{ORG}requests/<uuid:sysid>/approve/",
+        admission_views.join_request_approve,
+        name="join-request-approve",
+    ),
+    path(
         f"{ORG}requests/<uuid:sysid>/decide/",
         admission_views.join_request_decide,
         name="join-request-decide",
@@ -148,8 +166,35 @@ urlpatterns = [
     path(f"{ORG}search/recent/remove/", views.global_search_recent_remove, name="search-recent-remove"),
     path(f"{ORG}search/recent/clear/", views.global_search_recent_clear, name="search-recent-clear"),
     path(f"{ORG}search/recent/undo/", views.global_search_recent_undo, name="search-recent-undo"),
-    path(f"{ORG}audit/", views.audit, name="audit"),
+    path(f"{ORG}audit/", audit_views.audit, name="audit"),
+    path(f"{ORG}audit/search/<str:kind>/", audit_views.audit_search, name="audit-search"),
     path(f"{ORG}invitations/<uuid:sysid>/resend/", resend, name="invitation-resend"),
+    # People, groups and roles as pages (#1485); the generic routes below hand them their resources.
+    path(f"{ORG}access/people/search/", people_views.people_search, name="people-search"),
+    path(
+        f"{ORG}access/memberships/<uuid:sysid>/copy/",
+        people_views.member_copy,
+        {"resource": "memberships"},
+        name="member-copy",
+    ),
+    path(
+        f"{ORG}access/memberships/<uuid:sysid>/tasks/",
+        people_views.member_tasks,
+        {"resource": "memberships"},
+        name="member-tasks",
+    ),
+    path(
+        f"{ORG}access/groups/<uuid:sysid>/people/",
+        role_views.group_people,
+        {"resource": "groups"},
+        name="group-people",
+    ),
+    path(
+        f"{ORG}access/groups/<uuid:sysid>/people/<uuid:membership_id>/",
+        role_views.group_person,
+        {"resource": "groups"},
+        name="group-person",
+    ),
     path(f"{ORG}access/<str:resource>/", views.access_list, name="access-list"),
     path(f"{ORG}access/<str:resource>/new/", views.access_edit, name="access-create"),
     path(f"{ORG}access/<str:resource>/<uuid:sysid>/edit/", views.access_edit, name="access-edit"),

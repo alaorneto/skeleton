@@ -1,12 +1,13 @@
 {% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}{% block title %}{% translate "Token criado" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Tokens de API" %}</p><h1>{% translate "Token criado" %}</h1></div></div>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{% translate "Token criado" %}</h1><p class="page-description">{% translate "Copie o token agora; ele só aparece uma vez." %}</p></div></div>
 <section class="card" aria-labelledby="token-text">
   <h2 id="token-text">{{ token.name }}</h2>
-  <p class="mt-1 text-sm/6">{% translate "Copie agora: o token não aparece de novo. Envie-o no cabeçalho" %} <code>Authorization: Bearer</code> {% translate "das requisições a" %} <code>/api/v1/</code> {% translate "e guarde-o como uma senha." %}</p>
-  <p class="mt-4"><code class="break-all select-all" data-token>{{ text }}</code></p>
-  <p class="mt-2 text-sm/6 text-body-subtle">{% translate "Válido até" %} {{ token.expires_at|moment }}. {% translate "Escopos:" %} {{ token.scopes|join:", " }}.</p>
+  <p class="mt-4 flex flex-wrap items-center gap-3"><code class="break-all select-all" data-token>{{ text }}</code>{% include "skeleton/web/components/copy-button.html" with value=text label=_("Copiar token") only %}</p>
+  <p class="help mt-2">{% translate "Envie no cabeçalho" %} <code>Authorization: Bearer</code> {% translate "das requisições a" %} <code>/api/v1/</code>. {% translate "Guarde-o como uma senha." %}</p>
+  <h3 class="section-heading mt-6">{% translate "Detalhes" %}</h3>
+  <dl class="form-grid value-grid"><div class="field field-span-4"><dt>{% translate "Válido até" %}</dt><dd>{{ token.expires_at|moment }}</dd></div><div class="field field-span-8"><dt>{% translate "Escopos" %}</dt><dd>{{ scopes|join:" · " }}</dd></div></dl>
   <div class="form-actions"><a class="btn btn-primary" href="{{ done_url }}">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %}{% translate "Concluir" %}</a></div>
 </section>
 </div>

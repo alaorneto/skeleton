@@ -1,0 +1,14 @@
+{% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format crud_forms %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block extrahead %}{{ block.super }}{{ form.media }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0">{% include 'skeleton/web/components/breadcrumbs.html' %}<h1>{{ title }}</h1><p class="page-description">{{ description }}</p></div></div>
+{% if notice %}<div class="message info mb-6" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{{ notice }}</div></div>{% endif %}
+{% include "skeleton/web/components/limit_meter.html" %}
+<form method="post" class="record-form" data-record-form data-warn-unsaved>{% csrf_token %}
+  {% include 'skeleton/web/components/form-errors.html' %}
+  {% if former %}<dl class="meta-list mb-6"><div><dt>{% translate "Nome" %}</dt><dd>{{ former_name }}</dd></div><div><dt>{% translate "E-mail" %}</dt><dd class="break-all">{{ former.user.email }}</dd></div></dl>{% endif %}
+  {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}{% crud_form_fields form %}
+  <p class="helptext mt-3">{% if without_groups %}{% translate "Grupos e outros papéis são escolhidos por quem administra os acessos, na página da pessoa." %}{% else %}{% translate "Você muda depois, na página da pessoa." %}{% endif %}</p>
+  <div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% if former %}{% include "skeleton/web/components/icon.html" with name="restore" class="size-4" only %}{% else %}{% include "skeleton/web/components/icon.html" with name="email"|concept_icon class="size-4" only %}{% endif %}{{ submit_label }}</button></div>
+</form>
+{% endblock %}

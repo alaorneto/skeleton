@@ -214,7 +214,9 @@ def test_a_csv_import_reports_a_sealed_row_without_failing_the_job(scenario):
     with scenario.as_member() as actor:
         _apply_rows(user=actor, spec=registry.get_spec(TABLE), header=header, rows=iter(rows), outcome=outcome)
     assert not outcome.fatal and outcome.rows == 2
-    assert outcome.errors == [(3, "record_sealed", "O registro está selado e não pode mais ser alterado.")]
+    assert [error[:3] for error in outcome.errors] == [
+        (3, "record_sealed", "O registro está selado e não pode mais ser alterado.")
+    ]
 
 
 def test_the_pages_refuse_frozen_columns_and_deletion_of_a_sealed_record(scenario):

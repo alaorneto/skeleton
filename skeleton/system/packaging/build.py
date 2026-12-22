@@ -28,6 +28,7 @@ from .limits import (
     SERVICE_API_CORE_MINIMUM,
 )
 from .manifest import (
+    CONNECTION_STEPS_CORE_MINIMUM,
     MANY_OUTBOUND_HOSTS_CORE_MINIMUM,
     PERMANENT_PUBLIC_LINKS_CORE_MINIMUM,
     POSTING_PUBLIC_LINKS_CORE_MINIMUM,
@@ -100,6 +101,9 @@ def build_artifact(manifest, payloads, output_path, private_key_path):
         # A permanent public link that takes a form (#1453): only a core that answers its POST.
         if any("accepts_post" in entry for entry in m["runtime"].get("public_links", ())):
             minimum = max(minimum, POSTING_PUBLIC_LINKS_CORE_MINIMUM, key=Version)
+        # The steps to connect the app (#1486): only a core that shows them.
+        if "connection_steps" in m["runtime"]:
+            minimum = max(minimum, CONNECTION_STEPS_CORE_MINIMUM, key=Version)
         m["compatibility"]["skeleton"] = _specifier(m["compatibility"]["skeleton"] + ",>=" + minimum)
     m["files"] = []
     contents = {}

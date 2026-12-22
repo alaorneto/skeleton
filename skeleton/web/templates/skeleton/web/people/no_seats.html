@@ -1,0 +1,5 @@
+{% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0">{% include 'skeleton/web/components/breadcrumbs.html' %}<h1>{{ title }}</h1></div></div>
+{% include "skeleton/web/components/now-panel.html" with eyebrow=_("Sem vagas") title=full_title detail=detail primary=more secondary=members %}
+{% endblock %}

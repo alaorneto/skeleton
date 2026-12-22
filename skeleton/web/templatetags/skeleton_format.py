@@ -13,6 +13,7 @@ from datetime import date, datetime, time
 from django import template
 from django.utils import formats, timezone
 from django.utils.html import format_html
+from django.utils.translation import gettext, ngettext
 from django.utils.translation import gettext_lazy as _
 
 from skeleton.flows.labels import LABELS as FLOW_LABELS
@@ -51,6 +52,31 @@ def moment(value, kind="datetime"):
     return format_html('<time datetime="{}">{}</time>', iso, text)
 
 
+@register.filter
+def elapsed(value):
+    """How long since ``value``, short and in one unit (#1491): "35 min", "3 h", "2 dias".
+
+    Always the time already gone by: write the "há" (or "espera há") around it in the template. A
+    moment in the future or less than a minute ago is "menos de 1 min"; anything else gives "—".
+    """
+    if isinstance(value, datetime):
+        seconds = int((timezone.now() - value).total_seconds()) if timezone.is_aware(value) else None
+    elif isinstance(value, date):
+        seconds = (timezone.localdate() - value).days * 86400
+    else:
+        seconds = None
+    if seconds is None:
+        return EMPTY
+    if seconds < 60:
+        return gettext("menos de 1 min")
+    if seconds < 3600:
+        return gettext("%(n)d min") % {"n": seconds // 60}
+    if seconds < 86400:
+        return gettext("%(n)d h") % {"n": seconds // 3600}
+    days = seconds // 86400
+    return ngettext("%(n)d dia", "%(n)d dias", days) % {"n": days}
+
+
 # State code -> (label, tone) for every *Status/*State TextChoices of the core (#469). Tone rule:
 # done/active/paid/delivered -> success; running/queued/waiting -> brand; needs action/late/trial ->
 # warning; failed/dead/refused/suspended -> danger; cancelled/expired/draft/archived -> neutral.
@@ -87,6 +113,15 @@ STATUS = {
     "applied": (_("Aplicado"), "success"),
     "suspended": (_("Suspensa"), "danger"),
     "active": (_("Ativo"), "success"),
+    # A member who sees nothing yet, and one who is no longer here (#1485).
+    "no_access": (_("Sem acesso ainda"), "warning"),
+    "left": (_("Já saiu"), "neutral"),
+    # What a change of roles and groups gives, takes and keeps, before it is saved (#1485).
+    "gain": (_("Passa a poder"), "success"),
+    "lose": (_("Deixa de poder"), "warning"),
+    "same": (_("Não muda"), "neutral"),
+    "off": (_("Desligado"), "neutral"),
+    "failing": (_("Falhando"), "danger"),
     "waiting": (_("Aguardando ramos"), "brand"),
     "open": (_("Aberta"), "brand"),
     "past_due": (_("Em atraso"), "warning"),
@@ -126,6 +161,9 @@ STATUS = {
     # Announcements of the platform (#789): masculine in Portuguese.
     "announcement:sent": (_("Enviado"), "success"),
     # Notification and webhook deliveries.
+    "webhooks:active": (_("Ativo"), "success"),
+    "webhooks:off": (_("Desligado"), "neutral"),
+    "webhooks:failing": (_("Falhando"), "danger"),
     "deliveries:pending": (_("Na fila"), "brand"),
     "deliveries:succeeded": (_("Entregue"), "success"),
     "deliveries:dead": (_("Falhou"), "danger"),
@@ -142,9 +180,37 @@ STATUS = {
     "flows:cancelled": (_("Cancelada"), "neutral"),
     "flows:failed": (_("Com falha"), "danger"),
     "flows:open": (_("Aberta"), "brand"),
+    # What stops a process, in the operations list (#1487).
+    "unassigned": (_("Sem responsável"), "warning"),
+    "overdue": (_("Atrasada"), "danger"),
+    "due_soon": (_("Vence em 24 horas"), "warning"),
+    "working": (_("Funcionando"), "success"),
+    "step_ok": (_("Certo"), "success"),
+    "step_missing": (_("Falta completar"), "warning"),
+    "scheduled": (_("Agendada"), "neutral"),
+    "flows:unassigned": (_("Sem responsável"), "warning"),
+    "flows:overdue": (_("Atrasada"), "danger"),
+    "flows:due_soon": (_("Vence em 24 horas"), "warning"),
+    # How a flow, a draft or a step of one is set up (#1487).
+    "flow_setup:working": (_("Funcionando"), "success"),
+    "flow_setup:unassigned": (_("Etapa sem responsável"), "warning"),
+    "flow_setup:published": (_("Publicado"), "neutral"),
+    "flow_setup:ready": (_("Pronto para publicar"), "success"),
+    "flow_setup:step_ok": (_("Certo"), "success"),
+    "flow_setup:step_missing": (_("Falta completar"), "warning"),
+    "absence:current": (_("Em vigor"), "brand"),
+    "absence:scheduled": (_("Agendada"), "neutral"),
+    "absence:ended": (_("Encerrada"), "neutral"),
     "assigned": (_("Atribuída"), "warning"),
     "tasks:assigned": (_("Aberta"), "warning"),
     "tasks:queued": (_("Na fila"), "neutral"),
+    # What the lists say of an open task before anything else (#1484).
+    "mine": (_("Com você"), "brand"),
+    "due_today": (_("Vence hoje"), "warning"),
+    "due_tomorrow": (_("Vence amanhã"), "warning"),
+    "tasks:mine": (_("Com você"), "brand"),
+    "tasks:due_today": (_("Vence hoje"), "warning"),
+    "tasks:due_tomorrow": (_("Vence amanhã"), "warning"),
     "tasks:completed": (_("Concluída"), "success"),
     "tasks:cancelled": (_("Cancelada"), "neutral"),
     # Billing.
@@ -152,6 +218,9 @@ STATUS = {
     "subscription:active": (_("Ativa"), "success"),
     "subscription:canceled": (_("Cancelada"), "neutral"),
     "invoice:open": (_("Em aberto"), "warning"),
+    "invoice:overdue": (_("Vencida"), "warning"),
+    "contracted": (_("Contratado"), "success"),
+    "addon:available": (_("Disponível"), "neutral"),
     "payment:succeeded": (_("Confirmado"), "success"),
     "payment:failed": (_("Recusado"), "danger"),
     "item:pending": (_("Aguardando pagamento"), "warning"),
@@ -163,6 +232,8 @@ STATUS = {
     "disabled": (_("Desativado"), "neutral"),
     "published": (_("Publicada"), "success"),
     "unpublished": (_("Não publicada"), "neutral"),
+    "off_air": (_("Publicada, fora do ar"), "warning"),
+    "on_air": (_("No ar"), "success"),
     "unavailable": (_("Indisponível"), "warning"),
     "over_limit": (_("Acima do limite"), "warning"),
     "alive": (_("Com sinal"), "success"),
@@ -195,10 +266,10 @@ STATUS = {
     "selected": (_("Selecionadas"), "brand"),
     "none": (_("Nenhuma"), "neutral"),
     # Apps of an organization.
-    "apps:active": (_("Ativa"), "success"),
-    "apps:disabled": (_("Desativada"), "neutral"),
-    "apps:not_contracted": (_("Não contratada"), "warning"),
-    "apps:unavailable": (_("Indisponibilizada pela plataforma"), "warning"),
+    "apps:active": (_("Ativo"), "success"),
+    "apps:disabled": (_("Desligado"), "neutral"),
+    "apps:not_contracted": (_("Não contratado"), "warning"),
+    "apps:unavailable": (_("Retirado pela plataforma"), "warning"),
     # Availability of an installed app to the organizations.
     "availability:all": (_("Todas as organizações"), "success"),
     "availability:selected": (_("Organizações selecionadas"), "brand"),
@@ -209,6 +280,10 @@ STATUS = {
     "setup:pending": (_("Pendente"), "neutral"),
     # Deployment operations and installed components.
     # A plan awaiting approval asks for an action (#821); closed previews never run.
+    "update_step:done": (_("Feito"), "success"),
+    "update_step:running": (_("Em andamento"), "brand"),
+    "update_step:failed": (_("Falhou"), "danger"),
+    "update_step:waiting": (_("Falta"), "neutral"),
     "updates:preview": (_("Aguardando aprovação"), "warning"),
     "updates:discarded": (_("Descartada"), "neutral"),
     "updates:superseded": (_("Substituída"), "neutral"),
@@ -606,14 +681,15 @@ def person(user_id, people):
     """``{{ row.actor_sysid|person:people }}``: the member's name, or "Pessoa indisponível" (#475).
 
     ``people`` comes from ``skeleton.web.people.people_labels`` (one lookup per page) and only
-    holds active members of the current organization.
+    holds active members of the current organization. A named person carries no identifier: a
+    ``title`` could be read instead of the name, and the details of the row already show it.
     """
     if not user_id:
         return _("Sistema")
     key = str(user_id)
     name = (people or {}).get(key)
     if name:
-        return format_html('<span title="{}">{}</span>', key, name)
+        return format_html("<span>{}</span>", name)
     return format_html(
         '<span class="text-body-subtle">{}</span> <code class="uuid" title="{}">{}</code>',
         _("Pessoa indisponível"),

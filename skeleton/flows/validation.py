@@ -35,6 +35,7 @@ EVENT_CODE = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
 CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]*")
 MAX_STEPS = 200
 MAX_FIELDS = 100
+MAX_DESCRIPTION = 500
 RESULTS = {
     "task": ("expired",),
     "approval": ("approved", "rejected", "expired"),
@@ -222,6 +223,10 @@ def _step_problems(step: Step, spec: FlowSpec) -> list[str]:
     kind = step.kind
     if type(step.assignees_configurable) is not bool or (step.assignees_configurable and kind not in HUMAN_KINDS):
         problems.append(f"{where}: assignees_configurable is a boolean for human steps")
+    if not isinstance(step.description, str) or len(step.description) > MAX_DESCRIPTION:
+        problems.append(f"{where}: description is a text of up to {MAX_DESCRIPTION} characters")
+    elif step.description and kind not in HUMAN_KINDS:
+        problems.append(f"{where}: description belongs to human steps")
     if kind not in ("exclusive", "inclusive") and any(item.default for item in out):
         problems.append(f"{where}: only exclusive and inclusive gateways have a default transition")
     if kind not in ("exclusive", "inclusive", "task") and any(item.condition is not None for item in out):

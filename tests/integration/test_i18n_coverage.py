@@ -28,6 +28,8 @@ ALWAYS_ALLOWED = {
     "sex",
     "sab",
     "dom",
+    # The name of a job queue, an option of the filter: what the operator writes in the settings.
+    "default",
     "source",
     "read",
     "delete",
@@ -181,6 +183,7 @@ def test_organization_pages_are_translated(scenario, pseudo):
         reverse("web:audit", kwargs={"organization_id": organization}),
         reverse("web:organization-settings", kwargs={"organization_id": organization}),
         reverse("application-list", kwargs={"organization_id": organization}),
+        reverse("web:organization-admin", kwargs={"organization_id": organization}),
         reverse("integrations:webhooks", kwargs={"organization_id": organization}),
         reverse("integrations:service-accounts", kwargs={"organization_id": organization}),
         reverse("web:profile"),

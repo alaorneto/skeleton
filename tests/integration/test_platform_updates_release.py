@@ -20,6 +20,7 @@ from tests import support
 pytestmark = pytest.mark.usefixtures("skeleton_db")
 PASSWORD = "Release-package-Password!495"
 RELEASE_DIGEST, CORE_DIGEST = "a" * 64, "b" * 64
+PLAN_ID = "11111111-2222-4333-8444-555555555555"
 
 
 def release_result(target="cp314-linux-x86_64"):
@@ -48,7 +49,15 @@ def post_upload(client, monkeypatch, result):
         calls.append(path)
         return result
 
-    monkeypatch.setattr(updates, "agent_client", lambda: SimpleNamespace(upload=upload))
+    def preview(action, artifacts=None, app_ids=None):
+        calls.append(("preview", action, artifacts))
+        return {"id": PLAN_ID, "state": "preparing"}
+
+    from skeleton.system import releases
+
+    double = SimpleNamespace(upload=upload, preview=preview, inventory=lambda: {"apps": []})
+    monkeypatch.setattr(updates, "agent_client", lambda: double)
+    monkeypatch.setattr(releases, "agent_client", lambda: double)
     package = SimpleUploadedFile("release.skapp", b"PK\x05\x06" + b"\0" * 18, content_type="application/octet-stream")
     return client.post(reverse("platform:updates-upload"), {"package": package}), calls
 
@@ -59,15 +68,12 @@ def test_plan_artifact_of_each_kind():
     assert plan_artifact({"digest": RELEASE_DIGEST, "manifest": {}}) == (RELEASE_DIGEST, None)
 
 
-def test_release_upload_opens_a_core_update_plan(admin, monkeypatch):
+def test_release_upload_goes_straight_to_the_preview_of_the_core(admin, monkeypatch):
     client = support.login(admin, password=PASSWORD, csrf=False)
     response, calls = post_upload(client, monkeypatch, release_result())
-    assert response.status_code == 200 and len(calls) == 1
-    form = response.context["plan_form"]
-    assert form.initial == {"artifacts": CORE_DIGEST, "action": "core_update"}
-    body = response.content.decode()
-    assert CORE_DIGEST in body
-    assert "não traz dependências para a plataforma deste servidor" not in body
+    # Nothing is missing (#1492): straight to the preview, without a page that only asks to go on.
+    assert response.status_code == 302 and response["Location"] == reverse("platform:updates-preview", args=[PLAN_ID])
+    assert calls[1:] == [("preview", "core_update", [CORE_DIGEST])]
 
 
 def test_release_without_this_target_warns_about_the_operator_lock(admin, monkeypatch):
@@ -80,8 +86,9 @@ def test_release_without_this_target_warns_about_the_operator_lock(admin, monkey
 def test_app_upload_keeps_the_install_plan(admin, monkeypatch):
     client = support.login(admin, password=PASSWORD, csrf=False)
     app = {"digest": RELEASE_DIGEST, "kind": "app", "manifest": {"name": "Notes", "version": "1.0.0"}}
-    response, _ = post_upload(client, monkeypatch, app)
-    assert response.context["plan_form"].initial == {"artifacts": RELEASE_DIGEST, "action": "install"}
+    response, calls = post_upload(client, monkeypatch, app)
+    assert response["Location"] == reverse("platform:updates-preview", args=[PLAN_ID])
+    assert calls[1:] == [("preview", "install", [RELEASE_DIGEST])]
 
 
 def test_upload_still_requires_the_release_capability(admin, monkeypatch):
@@ -471,8 +478,8 @@ def test_platform_overview_shows_the_last_check_and_one_step_at_a_time(admin, mo
     with subtests.test("core steps in order, only the first with a button"):
         card = response.context["core_card"]
         assert [step["version"] for step in card["steps"]] == ["0.6.4", "0.7.1"]
-        assert body.count("Preparar atualização para") == 1 and "Depois: versão 0.7.1" in body
-        assert body.index("Preparar atualização para 0.6.4") < body.index("Depois: versão 0.7.1")
+        assert "O núcleo 0.6.4 está disponível" in body and body.count("Conferir a atualização") == 1
+        assert body.index("Conferir a atualização") < body.index("Depois: versão 0.7.1")
         assert 'name="version" value="0.6.4"' in body and 'name="source_id" value="official"' in body
     with subtests.test("only the core: apps are counted and linked"):
         assert "org.example.calc" not in body and "2 aplicativos têm atualização" in body
@@ -651,7 +658,7 @@ def test_step_needing_a_newer_agent_stops_before_the_preview(admin, monkeypatch)
     assert not any(call[0] == "preview" for call in double.calls if isinstance(call, tuple))
     double = path_agent(monkeypatch, agent={"version": "0.6.4", "self_update": False}, fetched=release_fetch())
     body = fetch(client).content.decode()
-    assert "Atualize o agente primeiro" in body and "O agente instalado é 0.6.4" in body
+    assert "Atualize o agente primeiro" in body and ">0.6.4</dd>" in body
     assert "docker compose pull agent" in body and reverse("platform:updates-agent") not in body
     assert not any(call[0] == "update_agent" for call in double.calls if isinstance(call, tuple))
 
@@ -700,9 +707,8 @@ def test_preparing_the_step_updates_the_agent_and_the_wait_ends_in_the_plan(admi
         double.calls.clear()
         response = client.get(wait)
         body = response.content.decode()
-        assert response.status_code == 200 and "Conferir o impacto" in body
-        assert response.context["plan_form"].initial == {"action": "core_update", "artifacts": CORE_DIGEST}
-        assert "Agente atualizado para 0.7.1" in body and 'http-equiv="refresh"' not in body
+        assert response["Location"] == reverse("platform:updates-preview", args=[PLAN_ID]) and not body
+        assert ("preview", "core_update", [CORE_DIGEST]) in double.calls
         assert ("fetch_release", kept["identifiers"]) in double.calls and not has_call(double, "update_agent")
         assert continuation(client) is None
     with subtests.test("without a continuation the wait goes back to the platform overview"):
@@ -731,7 +737,8 @@ def test_the_wait_ends_only_with_every_alive_node_on_the_new_agent(admin, monkey
     assert "node-b" in body and "node-c" not in body and "atualize a imagem dele" in body
     cluster["nodes"][1]["agent_version"] = "0.7.1"
     response = client.get(reverse("platform:updates-agent-wait"))
-    assert "Conferir o impacto" in response.content.decode() and continuation(client) is None
+    assert response["Location"] == reverse("platform:updates-preview", args=[PLAN_ID])
+    assert continuation(client) is None
 
 
 TARGET = "a" * 64
@@ -814,8 +821,8 @@ def test_the_upload_button_also_waits_and_ends_in_the_core_plan(admin, monkeypat
     assert continuation(client)["identifiers"] is None
     double.agent["version"] = "0.7.1"
     response = client.get(reverse("platform:updates-agent-wait"))
-    assert response.context["plan_form"].initial == {"artifacts": CORE_DIGEST, "action": "core_update"}
-    assert "Agente atualizado para 0.7.1" in response.content.decode()
+    assert response["Location"] == reverse("platform:updates-preview", args=[PLAN_ID])
+    assert ("preview", "core_update", [CORE_DIGEST]) in double.calls
     assert not has_call(double, "fetch_release")
 
 
@@ -870,7 +877,8 @@ def test_the_chosen_target_survives_the_agent_update(admin, monkeypatch):
     )
     assert response["Location"] == reverse("platform:updates-agent-wait")
     double.agent["version"] = "0.6.4"
-    assert "Conferir o impacto" in client.get(reverse("platform:updates-agent-wait")).content.decode()
+    response = client.get(reverse("platform:updates-agent-wait"))
+    assert response["Location"] == reverse("platform:updates-preview", args=[PLAN_ID])
     assert client.session[updates.TARGET_SESSION_KEY] == "0.7.1"
 
 
@@ -933,10 +941,11 @@ def test_step_with_a_current_agent_goes_to_the_plan(admin, monkeypatch):
 
 def test_app_step_goes_straight_to_the_plan(admin, monkeypatch):
     app = {"digest": RELEASE_DIGEST, "kind": "app", "manifest": {"name": "Notas", "version": "1.4.0"}}
-    path_agent(monkeypatch, fetched=app)
+    double = path_agent(monkeypatch, fetched=app)
     client = support.login(admin, password=PASSWORD, csrf=False)
     response = fetch(client, "org.example.notes", "1.4.0")
-    assert response.context["plan_form"].initial == {"action": "update", "artifacts": RELEASE_DIGEST}
+    assert response["Location"] == reverse("platform:updates-preview", args=[PLAN_ID])
+    assert ("preview", "update", [RELEASE_DIGEST]) in double.calls
 
 
 def test_jump_refusal_is_translated(admin, monkeypatch):
@@ -986,7 +995,7 @@ def test_finished_operation_offers_the_next_step(admin, monkeypatch, subtests):
     url = reverse("platform:updates-operation", args=[row.pk])
     with subtests.test("next step"):
         body = client.get(url).content.decode()
-        assert "Próximo passo" in body and "Preparar atualização para 0.6.4" in body
+        assert "Depois desta" in body and "Conferir a atualização para 0.6.4" in body
     with subtests.test("nothing left"):
         double.status = {
             "paths": [{"component_id": "django-skeleton", "installed": "0.7.1", "latest": None, "steps": []}]
@@ -997,7 +1006,7 @@ def test_finished_operation_offers_the_next_step(admin, monkeypatch, subtests):
 
         double.status = DeploymentUnavailable("x")
         response = client.get(url)
-        assert response.status_code == 200 and "Próximo passo" not in response.content.decode()
+        assert response.status_code == 200 and "Depois desta" not in response.content.decode()
 
 
 @pytest.fixture
@@ -1035,11 +1044,11 @@ def test_platform_banner_for_release_operators(admin, monkeypatch, notice_cache,
         body = client.get(reverse("platform:overview")).content.decode()
         assert "Há uma versão nova do núcleo: 0.7.1." in body
         assert f'href="{reverse("platform:updates")}"' in body
-    with subtests.test("the menu marks the area with the update with a point of attention (#815, #822, #1277)"):
-        link = re.search(r'<a class="sidebar-link" href="/platform/instance/"[^>]*>(.*?)</a>', body, re.S)
-        assert link and 'class="attention-dot' in link[1] and "há atualização disponível" in link[1]
+    with subtests.test("the menu marks the area with the update and its tab (#815, #822, #1277, #1483)"):
+        link = re.search(r'<a class="sidebar-link" href="/platform/updates/"[^>]*>(.*?)</a>', body, re.S)
+        assert link and 'aria-hidden="true">1</span>' in link[1] and "há atualização disponível" in link[1]
         apps = re.search(r'<a class="sidebar-link" href="/platform/apps/"[^>]*>(.*?)</a>', body, re.S)
-        assert apps and "attention-dot" not in apps[1]  # STATUS has no app with a step to take.
+        assert apps and "counter" not in apps[1]  # STATUS has no app with a step to take.
         tabs = client.get(reverse("platform:instance")).content.decode()
         tab = re.search(r'<a href="/platform/updates/"[^>]*>(.*?)</a>', tabs.split('class="link-tabs"', 1)[1], re.S)
         assert tab and 'class="attention-dot' in tab[1]

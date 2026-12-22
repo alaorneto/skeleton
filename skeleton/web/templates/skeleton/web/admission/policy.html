@@ -1,18 +1,18 @@
 {% extends 'skeleton/web/base.html' %}{% load i18n %}
-{% block title %}{% translate "Admissão" %} · {{ site_name }}{% endblock %}
+{% block title %}{% translate "Entrada de novas pessoas" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
 <div class="page-header"><div class="min-w-0">
 {% include "skeleton/web/components/settings-eyebrow.html" %}
-<h1>{% translate "Admissão" %}</h1>
-<p class="page-description">{% translate "Como pessoas de fora pedem para entrar. Convites continuam valendo independentemente desta política." %}</p></div></div>
+<h1>{% translate "Entrada de novas pessoas" %}</h1>
+<p class="page-description">{% translate "Como alguém de fora pode entrar. Convites valem sempre." %}</p></div></div>
 {% include "skeleton/web/components/settings-tabs.html" %}
 <form method="post" class="card" data-warn-unsaved>
 {% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}
 {% include "skeleton/web/components/form-fields.html" %}
-<p class="mt-4 text-sm/6 text-body-subtle">{% translate "Endereço para pedidos" %}: <code class="uuid">{{ join_url }}</code></p>
-<div class="form-actions"><a class="btn btn-secondary" href="{% url 'web:dashboard' organization_id %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar política" %}</button></div>
+<div class="mt-5"><p class="text-sm/6 font-medium text-heading">{% translate "Endereço para pedidos" %}</p><div class="mt-1 flex flex-wrap items-center gap-3"><code class="uuid min-w-0 break-all">{{ join_url }}</code>{% include "skeleton/web/components/copy-button.html" with value=join_url label=_("Copiar endereço") %}</div></div>
+<div class="form-actions"><a class="btn btn-secondary" href="{% url 'web:dashboard' organization_id %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar entrada" %}</button></div>
 </form>
 </div>
 {% endblock %}

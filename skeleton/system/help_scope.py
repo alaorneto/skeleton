@@ -7,7 +7,9 @@ opened. Its rule needs facts of every organization of the person:
   help center is effective too;
 - ``organization_admin`` articles: the same, in an organization she administers (``apps.manage``
   or ``members.manage``);
-- ``platform`` articles: she holds a platform role (who sees "Administrar plataforma").
+- ``platform`` articles: she holds a platform role (who sees "Administrar plataforma");
+- who is in no organization reads the ``member`` articles of the help center itself (#1491): how to
+  accept an invitation, ask to join and change the password.
 
 A request selects one tenant only, and another organization's apps are behind its RLS. So those
 facts are copied, outside the request, into :class:`~skeleton.system.models.HelpScope`: one row per
@@ -199,7 +201,8 @@ def _load(user: Any, center_app: str, organization_ids: Any) -> PersonHelpScope:
         organization_ids = [item["organization_id"] for item in memberships_for_user(user)]
     organization_ids = set(organization_ids)
     current = current_context().organization_id
-    member: set[str] = set()
+    # Who is in no organization yet reads only the help center's own articles: how to get in (#1491).
+    member: set[str] = set() if organization_ids else {center_app}
     admin: set[str] = set()
     others = organization_ids - {current}
     if others:

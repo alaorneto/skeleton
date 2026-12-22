@@ -15,6 +15,7 @@ PASSWORD = "Mosaic-47!River-Pebble"
 
 PLATFORM_PAGES = (
     ("platform:overview", {}),
+    ("platform:overview-state", {}),
     ("platform:users", {}),
     ("platform:user-create", {}),
     ("platform:organizations", {}),

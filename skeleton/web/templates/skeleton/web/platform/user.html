@@ -6,15 +6,15 @@
 <div class="page-header">
   <div class="min-w-0">
     <nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'platform:users' %}">{% translate "Usuários" %}</a></li><li><span aria-current="page">{{ subject.email }}</span></li></ol></nav>
-    <h1 class="break-all">{{ subject.email }}</h1>
+    <h1 class="[overflow-wrap:anywhere]">{{ subject.email }}</h1>
     <p class="mt-2 flex flex-wrap gap-1.5">{% if subject.is_active %}{{ "active"|status_badge:_("Ativa") }}{% else %}{{ "inactive"|status_badge:_("Inativa") }}{% endif %}{% if subject|is_platform_admin %}{{ "platform_admin"|marker }}{% endif %}</p>
+    <p class="page-description">{% translate "Identidade da instância. O email só muda pelo fluxo verificado da própria conta." %}</p>
   </div>
-  <nav class="toolbar" aria-label="{% translate "Ações" %}">{% if mfa_methods and not is_self %}<a class="btn btn-danger-outline" href="{% url 'platform:user-mfa-reset' subject.pk %}">{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Redefinir MFA" %}</a>{% endif %}<a class="btn btn-danger-outline" href="{% url 'platform:user-delete' subject.pk %}">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover identidade" %}</a></nav>
+  <nav class="toolbar" aria-label="{% translate "Ações" %}">{% if mfa_methods and not is_self %}<a class="btn btn-danger-outline" href="{% url 'platform:user-mfa-reset' subject.pk %}">{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Redefinir os dois fatores" %}</a>{% endif %}<a class="btn btn-danger-outline" href="{% url 'platform:user-delete' subject.pk %}">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover identidade" %}</a></nav>
 </div>
 <div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
   <section class="card" aria-labelledby="user-edit">
     <h2 id="user-edit">{% translate "Dados e acesso" %}</h2>
-    <p class="mt-1 text-sm/6 text-body">{% translate "O email só muda pelo fluxo verificado da própria conta." %}</p>
     <form method="post" class="mt-5">
       {% csrf_token %}
       {% include "skeleton/web/components/form-errors.html" %}
@@ -29,7 +29,7 @@
       <div><dt>{% translate "Nome de exibição" %}</dt><dd>{{ profile.display_name|default:"—" }}</dd></div>
       <div><dt>{% translate "Fuso horário / idioma" %}</dt><dd>{{ profile.timezone|default:"—" }} · {{ profile.language|default:"—" }}</dd></div>
       <div><dt>{% translate "Senha local" %}</dt><dd>{% if subject.local_password_allowed %}{% translate "Permitida" %}{% else %}{% translate "Somente SSO" %}{% endif %}</dd></div>
-      <div><dt>{% translate "MFA" %}</dt><dd>{% if mfa_methods %}{% for method in mfa_methods %}{% if method == "totp" %}{% translate "Aplicativo autenticador" %}{% elif method == "recovery_codes" %}{% translate "Códigos de recuperação" %}{% else %}{{ method }}{% endif %}{% if not forloop.last %} · {% endif %}{% endfor %}{% else %}{% translate "Não cadastrado" %}{% endif %}{% if subject.mfa_reset_at %}<br><span class="text-body-subtle">{% translate "Redefinido em" %} {{ subject.mfa_reset_at|moment }}</span>{% endif %}</dd></div>
+      <div><dt>{% translate "Dois fatores" %}</dt><dd>{% if mfa_methods %}{% for method in mfa_methods %}{% if method == "totp" %}{% translate "Aplicativo autenticador" %}{% elif method == "recovery_codes" %}{% translate "Códigos de recuperação" %}{% else %}{{ method }}{% endif %}{% if not forloop.last %} · {% endif %}{% endfor %}{% else %}{% translate "Não cadastrado" %}{% endif %}{% if subject.mfa_reset_at %}<br><span class="text-body-subtle">{% translate "Redefinido em" %} {{ subject.mfa_reset_at|moment }}</span>{% endif %}</dd></div>
       <div><dt>{% translate "Último acesso" %}</dt><dd>{{ subject.last_login|moment }}</dd></div>
       <div><dt>{% translate "Criada em" %}</dt><dd>{{ subject.created_at|moment }}</dd></div>
       <div><dt>{% translate "Revisão" %}</dt><dd>{{ subject.revision }}</dd></div>

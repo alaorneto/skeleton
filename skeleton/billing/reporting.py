@@ -147,6 +147,28 @@ def organization_invoices(*, status: str | None = None, issued_since: datetime |
     ]
 
 
+def overdue_invoices() -> Any:
+    """The open invoices of the context organization past their due date, the oldest first (#1484);
+    ``None`` with billing off."""
+    if not enabled():
+        return None
+    from django.utils import timezone
+
+    from .models import Invoice
+
+    return Invoice.objects.filter(status=Invoice.Status.OPEN, due_at__lt=timezone.now()).order_by("due_at", "number")
+
+
+def oldest_overdue_invoice() -> dict[str, Any] | None:
+    """What the home says of the invoice overdue the longest, or ``None``."""
+    rows = overdue_invoices()
+    row = rows.first() if rows is not None else None
+    if row is None:
+        return None
+    due = row.total - row.amount_paid
+    return {"id": row.pk, "number": row.number, "currency": row.currency, "due": due, "due_at": row.due_at}
+
+
 def organization_payments() -> list[dict[str, Any]]:
     """The payments of the context organization; never the provider reference or the payment method data."""
     if not enabled():

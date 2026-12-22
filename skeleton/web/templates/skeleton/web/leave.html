@@ -12,7 +12,7 @@
   {% csrf_token %}
   <input type="hidden" name="revision" value="{{ revision }}">
   {% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível sair") extra_class="mb-4" %}
-  <p class="confirmation">{% translate "Ao sair, você perde na hora o acesso a esta organização: seus papéis, grupos e concessões nela são revogados. Os registros e o histórico continuam na organização. Para voltar, você vai precisar de um novo convite ou da aprovação de quem a administra." %}</p>
+  <div class="consequences" role="note"><p class="consequences-title">{% include "skeleton/web/components/icon.html" with name="warning" %}{% translate "O que muda" %}</p><ul><li>{% translate "Você fica sem acesso a esta organização na hora." %}</li><li>{% translate "Seus papéis, grupos e acessos diretos são retirados." %}</li><li>{% translate "O que você cadastrou continua na organização." %}</li><li>{% translate "Para voltar, é preciso um convite ou um pedido aprovado." %}</li></ul></div>
   <div class="form-actions"><a class="btn btn-secondary" href="{% url 'web:membership' organization_id %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-danger">{% include "skeleton/web/components/icon.html" with name="logout" class="size-4" only %}{% translate "Sair da organização" %}</button></div>
 </form>
 </div>

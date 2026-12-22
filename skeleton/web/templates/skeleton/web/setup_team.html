@@ -1,0 +1,19 @@
+{% extends "skeleton/web/setup_wizard_step.html" %}
+{% load i18n skeleton_format %}{% comment %}
+O passo "Equipe" do núcleo (#1486): vários convites de uma vez, uma linha por pessoa. Uma linha recusada continua
+na tela com o motivo; as outras já foram enviadas. Incluir outra linha é um envio comum, sem script.
+{% endcomment %}
+{% block extrahead %}{{ block.super }}{{ formset.media }}{% endblock %}
+{% block wizard_title %}{% translate "Convidar a equipe" %}{% endblock %}
+{% block wizard_body %}
+<form method="post" id="setup-team" class="record-form card" data-record-form>{% csrf_token %}{{ formset.management_form }}
+<button type="submit" class="sr-only" tabindex="-1" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="email"|concept_icon class="size-4" only %}{% translate "Enviar convites" %}</button>
+<h2 class="card-heading">{% translate "Quem vai trabalhar com você" %}</h2>
+{% if meter %}<p class="mb-4 text-sm/6 text-body-subtle">{% blocktranslate with taken=meter.taken limit=meter.limit %}{{ taken }} de {{ limit }} vagas em uso.{% endblocktranslate %}{% if meter.full %} {% translate "Sem vaga livre, nenhum convite sai." %}{% endif %}</p>{% endif %}
+{% include "skeleton/web/components/error-summary.html" with errors=formset.non_form_errors only %}
+{% include "skeleton/web/components/form-errors.html" with error_forms=lines %}
+<div class="space-y-4">{% for line in lines %}<fieldset><legend class="sr-only">{% blocktranslate with number=forloop.counter %}Pessoa {{ number }}{% endblocktranslate %}</legend>{% include "skeleton/web/components/form-fields.html" with form=line hide_marks=True %}</fieldset>{% endfor %}</div>
+{% if can_add %}<p class="mt-4"><button type="submit" name="add" value="1" formnovalidate class="btn btn-soft btn-sm">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Incluir outra pessoa" %}</button></p>{% endif %}
+</form>
+{% endblock %}
+{% block wizard_footer %}{% include "skeleton/web/components/wizard-actions.html" with form_id="setup-team" submit_label=_("Enviar convites") submit_icon="email"|concept_icon %}{% endblock %}

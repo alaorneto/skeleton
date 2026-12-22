@@ -1,38 +1,39 @@
 {% extends "skeleton/web/base.html" %}
 {% load i18n skeleton_format %}{% comment %}
-Visão geral da área de configuração da organização (#1323), no modelo da visão geral da plataforma:
-primeiro o que espera uma decisão, depois os números da organização e o índice das áreas do trilho,
-cada cartão dizendo o que há dentro. Números e pendências só aparecem para quem passa na porta da
-tela a que levam (skeleton/web/settings_views.py); o membro comum vê só o índice.
+Visão geral da área de configuração da organização (#1323, #1486): os números, o que espera uma decisão e as
+configurações dos aplicativos, que não estão no trilho. Números e pendências só aparecem para quem passa na porta
+da tela a que levam (skeleton/web/settings_views.py). O índice das áreas só aparece para quem não teria mais nada
+aqui. Quem só tem a seção Você não passa por esta tela (#1483).
 {% endcomment %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <div class="min-w-0">
-    <p class="page-eyebrow">{{ current_organization.organization_name|default:_("Organização") }}</p>
     <h1>{{ title }}</h1>
-    <p class="page-description">{% if shows_pending %}{% translate "A organização de relance: o que precisa de você e onde ajustar cada coisa." %}{% else %}{% translate "Suas preferências e o que você pode consultar nesta organização." %}{% endif %}</p>
-  </div>
+    <p class="page-description">{% if shows_pending %}{% translate "O que precisa de você e como está a organização." %}{% else %}{% translate "O que você pode ajustar nesta organização." %}{% endif %}</p>
+  </div>{% if invite_url %}
+  <div class="toolbar"><a class="btn btn-primary" href="{{ invite_url }}">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Convidar pessoa" %}</a></div>{% endif %}
 </div>
 {% if stats %}<dl class="stat-grid">
-  {% for stat in stats %}{% if stat.key == "members" %}{% include "skeleton/web/components/stat.html" with label=_("Membros ativos") value=stat.value href=stat.url icon="people"|concept_icon %}{% elif stat.key == "invitations" %}{% if stat.value %}{% include "skeleton/web/components/stat.html" with label=_("Convites em aberto") value=stat.value href=stat.url icon="email"|concept_icon hint=_("Aguardando aceite") %}{% else %}{% include "skeleton/web/components/stat.html" with label=_("Convites em aberto") value=stat.value href=stat.url icon="email"|concept_icon hint=_("Nenhum") %}{% endif %}{% elif stat.key == "requests" %}{% if stat.value %}{% include "skeleton/web/components/stat.html" with label=_("Solicitações de ingresso") value=stat.value href=stat.url icon="join_requests"|concept_icon badge_state="pending" badge_label=_("Precisa de decisão") %}{% else %}{% include "skeleton/web/components/stat.html" with label=_("Solicitações de ingresso") value=stat.value href=stat.url icon="join_requests"|concept_icon hint=_("Nenhuma aberta") %}{% endif %}{% elif stat.key == "apps" %}{% include "skeleton/web/components/stat.html" with label=_("Aplicativos ativos") value=stat.value href=stat.url icon="apps"|concept_icon %}{% endif %}{% endfor %}
+  {% for stat in stats %}{% if stat.key == "members" %}{% include "skeleton/web/components/stat.html" with label=_("Pessoas") value=stat.value href=stat.url icon="people"|concept_icon hint=stat.hint %}{% elif stat.key == "invitations" %}{% include "skeleton/web/components/stat.html" with label=_("Convites em aberto") value=stat.value href=stat.url icon="email"|concept_icon hint=stat.hint %}{% elif stat.key == "requests" %}{% include "skeleton/web/components/stat.html" with label=_("Pedidos para entrar") value=stat.value href=stat.url icon="join_requests"|concept_icon hint=stat.hint %}{% elif stat.key == "apps" %}{% include "skeleton/web/components/stat.html" with label=_("Aplicativos ativos") value=stat.value href=stat.url icon="apps"|concept_icon %}{% endif %}{% endfor %}
 </dl>{% endif %}
 {% if shows_pending %}
 <section class="card mb-8" aria-labelledby="settings-pending">
-  <div class="card-heading flex-col items-start! gap-0!"><h2 id="settings-pending">{% translate "Precisa de você" %}</h2><p class="text-sm/5 text-body-subtle">{% translate "O que só quem administra a organização resolve." %}</p></div>
-  {% if join_requests or setup_wizard_card %}
-  <ul class="pending-list">
-    {% if join_requests %}<li class="pending-item"><span class="pending-icon tone-warning" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="join_requests"|concept_icon class="size-5" %}</span><span class="pending-text"><span class="pending-title">{% blocktranslate trimmed count n=join_requests %}{{ n }} solicitação de ingresso aguardando{% plural %}{{ n }} solicitações de ingresso aguardando{% endblocktranslate %}</span><span class="pending-detail">{% translate "Aprovar cria o vínculo; recusar não apaga nada." %}</span></span><a class="btn btn-soft btn-sm" href="{{ join_requests_url }}">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %}{% translate "Decidir" %}</a></li>{% endif %}
-    {% if setup_wizard_card %}<li class="pending-item"><span class="pending-icon tone-brand" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="configuration"|concept_icon class="size-5" %}</span><span class="pending-text"><span class="pending-title">{% blocktranslate trimmed with current=setup_wizard_card.current_number total=setup_wizard_card.total %}Configuração inicial: passo {{ current }} de {{ total }}{% endblocktranslate %}</span><span class="pending-detail">{{ setup_wizard_card.step_label }}</span></span><a class="btn btn-ghost btn-sm" href="{{ setup_wizard_card.wizard_url }}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Continuar" %}</a></li>{% endif %}
-  </ul>
-  {% else %}<p class="flex items-center gap-2 text-sm text-body">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-5 text-fg-success" %}{% translate "Nada precisa de você agora." %}</p>{% endif %}
+  <h2 id="settings-pending" class="card-heading">{% translate "Precisa de você" %}</h2>
+  {% include "skeleton/web/components/action-list.html" with rows=pending %}
 </section>
 {% endif %}
+{% if app_cards %}<section aria-labelledby="settings-apps">
+  <h2 id="settings-apps" class="section-heading">{% translate "Configurações dos aplicativos" %}</h2>
+  <ul class="cards grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+    {% for card in app_cards %}<li>{% include "skeleton/web/components/settings-card.html" %}</li>{% endfor %}
+  </ul>
+</section>{% endif %}
 <div class="space-y-8">
   {% for section in sections %}
   <section aria-labelledby="settings-{{ section.id }}">
     <h2 id="settings-{{ section.id }}" class="section-heading{% if section.icon_svg %} flex items-center gap-2{% endif %}">{% if section.icon_svg %}{% include "skeleton/web/components/icon.html" with name="apps"|concept_icon app_icon_markup=section.icon_svg class="size-5" %}{% endif %}{{ section.label }}</h2>
     <ul class="cards grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-      {% for card in section.cards %}<li><a class="link-card" href="{{ card.url }}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name=card.icon|concept_icon app_icon_markup=card.icon_svg %}</span><span class="min-w-0"><span class="link-card-title">{{ card.label }}</span>{% if card.text %}<span class="link-card-text">{{ card.text }}</span>{% endif %}</span></a></li>{% endfor %}
+      {% for card in section.cards %}<li>{% include "skeleton/web/components/settings-card.html" %}</li>{% endfor %}
     </ul>
   </section>
   {% endfor %}

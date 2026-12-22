@@ -1,33 +1,30 @@
 {% extends "skeleton/web/base.html" %}
-{% load i18n skeleton_format %}{% block title %}{{ draft.key }} · {{ site_name }}{% endblock %}
-{% block content %}<a href="{% url 'flows:editor' organization_id draft.sysid %}">{% translate "Editar por formulários" %}</a>
-<nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'flows:drafts' organization_id %}">{% translate "Fluxos em dados" %}</a></li><li><span aria-current="page">{{ draft.key }}</span></li></ol></nav>
-<div class="page-header"><div class="min-w-0"><h1>{{ draft.label|default:draft.key }}</h1><p class="page-description"><code>{{ draft.key }}</code> · {% translate "Versão publicada:" %} {{ draft.published_version|default:"—" }}</p></div></div>
+{% load i18n skeleton_format %}{% block title %}{% translate "Edição em JSON" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0">
+  <nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'flows:catalog' organization_id %}">{% translate "Fluxos" %}</a></li><li><a href="{% url 'flows:drafts' organization_id %}">{% translate "Rascunhos" %}</a></li><li><a href="{% url 'flows:editor' organization_id draft.sysid %}">{{ draft.label|default:_("Fluxo sem nome") }}</a></li><li><span aria-current="page">{% translate "Edição em JSON" %}</span></li></ol></nav>
+  <h1>{% translate "Edição em JSON" %} {{ "draft"|status_badge }}</h1>
+  <p class="page-description">{% translate "Para quem cuida da parte técnica." %} {% if draft.published_version %}{% blocktranslate with version=draft.published_version %}A versão {{ version }} continua valendo.{% endblocktranslate %}{% else %}{% translate "O fluxo só vale depois de publicar." %}{% endif %}</p></div>
+  <nav class="toolbar" aria-label="{% translate "Ações do rascunho" %}"><a class="btn btn-secondary" href="{% url 'flows:editor' organization_id draft.sysid %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar ao editor" %}</a></nav></div>
 {% include "skeleton/web/components/error-summary.html" with errors=errors extra_class="mb-4" %}
-{% if draft.problems %}<section class="card mb-4" aria-labelledby="draft-problems"><h2 id="draft-problems" class="section-heading">{% translate "Problemas de validação" %}</h2><ul class="list-disc ps-5">{% for problem in draft.problems %}<li><code>{{ problem }}</code></li>{% endfor %}</ul></section>{% endif %}
-<div class="grid gap-4 lg:grid-cols-2">
-  <section aria-labelledby="draft-steps"><h2 id="draft-steps" class="section-heading">{% translate "Etapas" %}</h2>
-    <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Chave" %}</th><th scope="col">{% translate "Tipo" %}</th><th scope="col">{% translate "Rótulo" %}</th></tr></thead><tbody>
-    {% for step in steps %}<tr><td data-label="{% translate "Chave" %}"><code>{{ step.key }}</code></td><td data-label="{% translate "Tipo" %}">{{ step.kind }}</td><td data-label="{% translate "Rótulo" %}">{{ step.label }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma etapa.") hint=_("Acrescente a primeira etapa do fluxo.") icon="flows"|concept_icon %}{% endfor %}
-    </tbody></table></div>
-    <h3 class="section-heading mt-6">{% translate "Transições" %}</h3>
-    <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "De" %}</th><th scope="col">{% translate "Para" %}</th><th scope="col">{% translate "Quando" %}</th></tr></thead><tbody>
-    {% for item in transitions %}<tr><td data-label="{% translate "De" %}"><code>{{ item.source }}</code></td><td data-label="{% translate "Para" %}"><code>{{ item.target }}</code></td><td data-label="{% translate "Quando" %}">{{ item.on|default:item.key|default:"—" }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma transição.") hint=_("Com duas etapas ou mais, ligue-as por uma transição.") icon="flows"|concept_icon %}{% endfor %}
-    </tbody></table></div>
-  </section>
-  <section class="card" aria-labelledby="draft-registered"><h2 id="draft-registered" class="section-heading">{% translate "O que as apps registraram" %}</h2>
-    <p class="text-sm text-body-subtle">{% translate "Um fluxo em dados só referencia estes nomes; nada do que é enviado é executado como código." %}</p>
-    {% for kind, names in registered.items %}<h3 class="mt-3 text-sm font-medium text-heading">{% if kind == "handlers" %}{% translate "Etapas automáticas (handlers)" %}{% elif kind == "conditions" %}{% translate "Condições" %}{% else %}{% translate "Regras de atribuição" %}{% endif %}</h3>
-    <ul class="text-sm">{% for name, owner in names %}<li><code>{{ name }}</code> <span class="text-body-subtle">({{ owner }})</span></li>{% empty %}<li class="text-body-subtle">{% translate "Nenhum." %}</li>{% endfor %}</ul>{% endfor %}
-  </section>
-</div>
-<section class="card mt-4" aria-labelledby="draft-edit"><h2 id="draft-edit" class="section-heading">{% translate "Especificação" %}</h2>
+{% if missing %}<div class="message warning mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div><p class="font-medium">{% translate "Falta para publicar" %}</p><ul class="list-disc ps-5">{% for row in missing %}<li>{{ row.text }}</li>{% endfor %}</ul>
+<details class="mt-2"><summary>{% translate "Mensagens técnicas" %}</summary><ul class="list-disc ps-5">{% for problem in draft.problems %}<li><code>{{ problem }}</code></li>{% endfor %}</ul></details></div></div>{% endif %}
+<section class="card" aria-labelledby="draft-edit"><h2 id="draft-edit" class="section-heading">{% translate "Especificação" %}</h2>
   <form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
-    <label class="sr-only" for="draft-text">{% translate "Especificação (JSON, sem a versão)" %}</label>
-    <textarea id="draft-text" name="specification" rows="24" class="font-mono" required>{{ text }}</textarea>
-    <p class="mt-2 text-sm text-body-subtle" id="draft-publish-help">{% if draft.problems %}{% translate "Há problemas de validação: corrija-os para publicar. Publicar salva o texto antes e mostra o que ainda impede a publicação." %}{% else %}{% translate "Publicar salva o texto desta tela e publica a versão seguinte." %}{% endif %}</p>
-    <div class="toolbar mt-2"><button type="submit" name="intent" value="save" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar rascunho" %}</button>
-    <button type="submit" name="intent" value="publish" class="btn btn-primary" aria-describedby="draft-publish-help">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% translate "Publicar versão nova" %}</button></div>
+    <label class="mb-1 block text-sm font-medium text-heading" for="draft-text">{% translate "Conteúdo em JSON, sem a versão" %}</label>
+    <textarea id="draft-text" name="specification" rows="24" class="font-mono" aria-describedby="draft-publish-help" required>{{ text }}</textarea>
+    <p class="mt-2 text-sm text-body-subtle" id="draft-publish-help">{% translate "Nada do que é enviado é executado como código. Publicar salva antes o texto desta tela." %}</p>
+    <div class="form-actions"><a class="btn btn-ghost" href="{% url 'flows:editor' organization_id draft.sysid %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar ao editor" %}</a><button type="submit" name="intent" value="save" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar rascunho" %}</button>
+    <button type="submit" name="intent" value="publish" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% blocktranslate with version=next_version %}Publicar versão {{ version }}{% endblocktranslate %}</button></div>
   </form>
+</section>
+<h2 class="section-heading mt-6">{% translate "O que foi lido" %}</h2>
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "De" %}</th><th scope="col">{% translate "Para" %}</th><th scope="col">{% translate "Quando" %}</th></tr></thead><tbody>
+{% for item in paths %}<tr><td data-label="{% translate "De" %}">{{ item.source_name }}<code class="cell-secondary">{{ item.source }}</code></td><td data-label="{% translate "Para" %}">{{ item.target_name }}<code class="cell-secondary">{{ item.target }}</code></td><td data-label="{% translate "Quando" %}">{{ item.when }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum caminho.") hint=_("Com duas etapas ou mais, diga o que acontece depois de cada uma.") icon="flows"|concept_icon %}{% endfor %}
+</tbody></table></div>
+<section class="card mt-6" aria-labelledby="draft-registered"><h2 id="draft-registered" class="section-heading">{% translate "Nomes que os aplicativos oferecem" %}</h2>
+  <p class="text-sm text-body-subtle">{% translate "O JSON só pode citar estes nomes, e só os do aplicativo dono do fluxo." %}</p>
+  {% for group in registered %}<h3 class="mt-3 text-sm font-medium text-heading">{{ group.title }}</h3>
+  <ul class="text-sm">{% for name in group.names %}<li><code>{{ name }}</code></li>{% empty %}<li class="text-body-subtle">{% translate "Nenhum." %}</li>{% endfor %}</ul>{% endfor %}
 </section>
 {% endblock %}

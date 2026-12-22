@@ -188,8 +188,8 @@ def test_people_group_needs_the_member_list(scenario, subtests):
     with subtests.test("administrator"):
         people = groups_by_key(login(scenario.admin_a).get(url(scenario.a), {"q": "denied@"}))["skeleton.people"]
         assert people["label"] == "Pessoas" and "table_key" not in people
-        # A person without a name is shown by the e-mail, which is then not repeated as the detail.
-        assert [(item["label"], item["detail"]) for item in people["items"]] == [(scenario.denied.email, "")]
+        # Without a name the person is shown by the e-mail, not repeated in the detail; the role says who she is (#1484).
+        assert [(item["label"], item["detail"]) for item in people["items"]] == [(scenario.denied.email, "Membro")]
         assert all("sysid" not in item and item["url"].startswith("/") for item in people["items"])
     with subtests.test("member without members.view"):
         assert login(scenario.member).get(url(scenario.a), {"q": "denied@"}).json() == {"results": []}

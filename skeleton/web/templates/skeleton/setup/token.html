@@ -1,6 +1,6 @@
 {% extends "skeleton/setup/base.html" %}
 {% load i18n %}{% block content %}
-<p class="page-description">{% translate "Esta instância ainda não foi configurada. Para entrar na configuração, informe o token de uso único que o processo gerou ao iniciar." %}</p>
+<p class="page-description">{% translate "Esta instância ainda não foi configurada. Para entrar na configuração, informe o token de primeiro acesso." %}</p>
 {% include "skeleton/web/components/error-summary.html" with title=error show=error extra_class="mt-4" %}
 <form method="post" class="mt-6 record-form">
 {% csrf_token %}
@@ -13,7 +13,6 @@
 <li>{% translate "Docker Compose:" %} <code>docker compose logs web</code>.</li>
 <li>{% translate "Coolify ou outro painel: nos logs do serviço web." %}</li>
 <li>{% translate "Servidor ou máquina local: no terminal em que o processo foi iniciado, ou no arquivo" %} <code>setup-token</code>, {% translate "na mesma pasta do banco de configuração da instância." %}</li>
-<li>{% translate "O token vale 24 horas e só pode ser usado uma vez." %}</li>
 </ul>
 <p class="mt-4 text-sm/6">{% translate "Perdeu o token ou ele expirou? No servidor, rode" %} <code>python manage.py instance setup-token</code> ({% translate "no Docker Compose:" %} <code>docker compose exec web python manage.py instance setup-token</code>). {% translate "Reiniciar o serviço também gera um token novo quando não há um válido." %}</p>
 </section>

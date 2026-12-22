@@ -43,7 +43,7 @@ def sidebar(html, menu="org-sidebar"):
 
 
 def apps_group(response):
-    return next((group for group in response.context["groups"] if group["id"] == "apps"), None)
+    return next((group for group in response.context["settings_navigation"] if group["id"] == "apps"), None)
 
 
 def test_hub_lists_the_screens_of_effective_apps_for_the_app_manager(org, subtests):
@@ -66,12 +66,15 @@ def test_hub_lists_the_screens_of_effective_apps_for_the_app_manager(org, subtes
         current = re.findall(
             r'<a class="sidebar-link" href="([^"]+)" aria-current="page"', sidebar(page.content.decode())
         )
-        assert current == [configuration_url]  # The app's entry, not "Aplicativos" as well.
+        # An app screen outside every area is reached from "Aplicativos", which the rail marks (#1483).
+        assert current == [url("application-list", organization)]
+        assert configuration_url in {item["url"] for item in apps_group(hub)["items"]}
     with subtests.test("member"):
         member_client = login(member, password=FIXTURE_PASSWORD)
         hub = member_client.get(url("web:organization-admin", organization))
-        assert hub.status_code == 200 and apps_group(hub) is None
-        assert configuration_url not in hub.content.decode()
+        assert hub.status_code == 302 and hub["Location"] == url("web:membership", organization)
+        own = member_client.get(hub["Location"])
+        assert apps_group(own) is None and configuration_url not in own.content.decode()
         assert member_client.get(configuration_url).status_code == 404  # Authorization is unchanged.
     with subtests.test("disabled app"):
         with tenant_context(organization_id=organization.pk, actor=admin, source="test:app-settings-disable"):
@@ -316,7 +319,5 @@ def test_app_screen_and_subroute_stay_in_settings_area_with_custom_gate(org, mon
         outsider = make_person(email="no-gate@app-settings.example.test")
         add_member(organization=organization, user=outsider)
         outsider_client = login(outsider, password=FIXTURE_PASSWORD)
-        hub = outsider_client.get(url("web:organization-admin", organization))
-        assert hub.status_code == 200
-        assert apps_group(hub) is None
+        assert apps_group(outsider_client.get(url("web:membership", organization))) is None
         assert outsider_client.get(screen_url).status_code == 403

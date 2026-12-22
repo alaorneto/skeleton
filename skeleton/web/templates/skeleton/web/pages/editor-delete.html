@@ -2,10 +2,12 @@
 {% load i18n %}{% block title %}{% translate "Excluir bloco" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{{ editor.title }}</p><h1>{% blocktranslate trimmed %}Excluir o bloco {{ number }}{% endblocktranslate %}</h1>{% if block_summary %}<p class="page-description break-words">{{ block_label }}: {{ block_summary }}</p>{% else %}<p class="page-description">{{ block_label }}</p>{% endif %}</div></div>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1 class="break-words">{{ form_title }}</h1><p class="page-description">{% blocktranslate trimmed %}{{ block_label }}, bloco {{ number }}{% endblocktranslate %}</p></div></div>
 <form method="post" action="{{ delete_action }}" class="card">
   {% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">
-  <p class="confirmation">{% if state.published %}{% translate "O bloco sai da página publicada assim que for excluído." %}{% else %}{% translate "O bloco sai da página." %}{% endif %}</p>
+  {% if block_lines %}<h2 class="section-heading">{% translate "Texto do bloco" %}</h2>
+  <div class="mb-4 space-y-2 text-sm/6 break-words">{% for line in block_lines %}<p>{{ line|linebreaksbr }}</p>{% endfor %}</div>{% endif %}
+  <p class="confirmation">{% if state.published %}{% translate "O bloco sai da página publicada assim que for excluído; para voltar, é preciso escrever de novo." %}{% else %}{% translate "O bloco sai da página; para voltar, é preciso escrever de novo." %}{% endif %}</p>
   <div class="form-actions"><a class="btn btn-secondary" href="{{ index_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-danger">{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Excluir bloco" %}</button></div>
 </form>
 </div>

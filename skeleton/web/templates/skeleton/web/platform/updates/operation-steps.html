@@ -1,0 +1,4 @@
+{% load i18n skeleton_format %}{% comment %}Every step of an operation (#1492): what was done, where it is or stopped and what remains, with the time the agent told.{% endcomment %}<section class="card" aria-labelledby="operation-steps">
+  <h2 id="operation-steps" class="mb-4">{% if outcome == "running" %}{% translate "Etapas" %}{% else %}{% translate "O que aconteceu" %}{% endif %}</h2>
+  <ol class="pending-list">{% for item in steps %}<li class="pending-item"{% if item.state == "running" %} aria-current="step"{% endif %}><span class="pending-text"><span class="pending-title">{{ item.label }}</span>{% if item.at %}<span class="pending-detail">{{ item.at|date:"H:i" }}</span>{% endif %}</span>{{ item.state|status_badge:"update_step" }}</li>{% endfor %}</ol>
+</section>

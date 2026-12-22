@@ -10,6 +10,7 @@ import pytest
 from skeleton.system.packages import PackageError, canonical_json, manifest_template, validate_manifest
 from skeleton.system.packaging.limits import APP_INTEGRATIONS_CORE_MINIMUM, INSTANCE_SECRETS_CORE_MINIMUM
 from skeleton.system.packaging.manifest import (
+    CONNECTION_STEPS_CORE_MINIMUM,
     MANY_OUTBOUND_HOSTS_CORE_MINIMUM,
     PERMANENT_PUBLIC_LINKS_CORE_MINIMUM,
     POSTING_PUBLIC_LINKS_CORE_MINIMUM,
@@ -189,6 +190,39 @@ def test_a_permanent_scope_that_takes_a_form_is_accepted():
     assert POSTING_PUBLIC_LINKS_CORE_MINIMUM == "0.37.0"
 
 
+WEBHOOK = {"code": "status", "label": "Status de mensagens"}
+STEPS = [
+    {"title": "Crie a conta no provedor", "detail": "Use o e-mail da organização."},
+    {"title": "Cole o endereço no painel do provedor", "webhook": "status"},
+    {"title": "Grave a chave", "secret": "api_token"},
+]
+
+
+def test_the_connection_steps_point_only_to_what_the_app_declares():
+    declared = {"secret_fields": [SECRET], "inbound_webhooks": [WEBHOOK]}
+    accepted = validate_manifest(manifest(**declared, connection_steps=STEPS))
+    assert accepted["runtime"]["connection_steps"] == STEPS
+    assert CONNECTION_STEPS_CORE_MINIMUM == "0.42.0"
+    refused = [
+        [],
+        [{"title": "Passo"}] * 9,
+        [{"detail": "Sem título"}],
+        [{"title": "Passo", "url": "https://provider.example"}],
+        [{"title": "Passo", "webhook": "outro"}],
+        [{"title": "Passo", "secret": "outra"}],
+        [{"title": "Passo", "secret": ["api_token"]}],
+        [{"title": "Passo", "webhook": "status", "secret": "api_token"}],
+        [{"title": "Um", "webhook": "status"}, {"title": "Dois", "webhook": "status"}],
+    ]
+    for steps in refused:
+        with pytest.raises(PackageError):
+            validate_manifest(manifest(**declared, connection_steps=steps))
+    # A secret of the instance is the platform's: the organization has nothing to do about it.
+    instance = {**declared, "secret_fields": [{**SECRET, "scope": "instance"}]}
+    with pytest.raises(PackageError):
+        validate_manifest(manifest(**instance, connection_steps=STEPS))
+
+
 @pytest.mark.posix
 def test_the_build_raises_the_floor_of_an_app_with_integrations(tmp_path):
     from skeleton.system.packages import build_package, initialize_keys, validate_package
@@ -246,6 +280,14 @@ def test_the_build_raises_the_floor_of_an_app_with_integrations(tmp_path):
     published = validate_package(package, {"test-publisher": public}).manifest
     assert version_satisfies(POSTING_PUBLIC_LINKS_CORE_MINIMUM, published["compatibility"]["skeleton"])
     assert not version_satisfies("0.36.0", published["compatibility"]["skeleton"])
+    # The steps to connect the app (#1486), to the core that shows them.
+    value["runtime"]["connection_steps"] = [{"title": "Crie a conta no provedor"}]
+    path.write_bytes(canonical_json(value))
+    package = build_package(root, path, tmp_path / "provider-steps.skapp", private)
+    published = validate_package(package, {"test-publisher": public}).manifest
+    assert version_satisfies(CONNECTION_STEPS_CORE_MINIMUM, published["compatibility"]["skeleton"])
+    assert not version_satisfies("0.41.0", published["compatibility"]["skeleton"])
+    del value["runtime"]["connection_steps"]
     # More than 16 hosts (#1476), to the core that accepts them; 16 keep the floor.
     for count, accepted in ((16, True), (17, False)):
         value["runtime"]["outbound_hosts"] = hosts(count)

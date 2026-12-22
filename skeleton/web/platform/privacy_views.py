@@ -1,7 +1,8 @@
 """Erasure requests at /platform/privacy/ (#191): explicit views over ``skeleton.accounts.erasure``.
 
 Only the platform administrator sees and decides them. The list shows who asked (by the identity's
-current email, which becomes ``anon-…@erased.invalid`` once anonymized), the status and the dates. Each
+current email, which becomes ``anon-…@erased.invalid`` once anonymized), the status and the dates, and
+one screen per request says what the system checked before the irreversible word (#1491). Each
 decision needs a recent authentication, POST with CSRF and the revision the administrator saw
 (CAS); GET never changes state. Approving anonymizes the identity at once, which cannot be undone.
 """
@@ -34,56 +35,115 @@ class DecisionForm(forms.Form):
 @platform_page()
 @require_safe
 def privacy(request: HttpRequest) -> HttpResponse:
+    from django.db.models import Case, IntegerField, Value, When
+
     from skeleton.accounts.models import ErasureRequest
 
-    rows = ErasureRequest.objects.select_related("user").order_by("-created_at")[:200]
+    pending = ErasureRequest.Status.PENDING
+    rows = (
+        ErasureRequest.objects.select_related("user")
+        .annotate(turn=Case(When(status=pending, then=Value(0)), default=Value(1), output_field=IntegerField()))
+        .order_by("turn", "-created_at")[:200]
+    )
     return render(
         request,
         "skeleton/web/platform/privacy.html",
-        {"platform_section": "privacy", "rows": rows, "open_states": ErasureRequest.OPEN},
+        {
+            "platform_section": "privacy",
+            # Waiting ones first, the oldest on top; then what was decided, the newest first.
+            "rows": [
+                *sorted((row for row in rows if row.turn == 0), key=lambda row: row.created_at),
+                *(row for row in rows if row.turn),
+            ],
+        },
     )
 
 
+def _trail(title: str) -> list[dict[str, str]]:
+    return [{"label": gettext("Pedidos de eliminação"), "url": reverse("platform:privacy")}, {"label": title}]
+
+
 def _describe_decision(request: Any, sysid: Any) -> Confirmation | None:
-    """Approving erases an identity for good: it is confirmed first. Refusing needs no step."""
+    """One screen decides the request (#1491): what the system checked, what changes and the typed word.
+
+    ``?decision=reject`` confirms the refusal. A POST that refuses needs no word.
+    """
     from skeleton.accounts.models import ErasureRequest
 
+    posted = request.method == "POST"
     # On the POST the decision comes in the form: the level-4 word is checked whatever the URL says.
-    decision = request.POST.get("decision") if request.method == "POST" else request.GET.get("decision")
-    if decision != "approve":
+    decision = request.POST.get("decision") if posted else request.GET.get("decision", "approve")
+    if decision not in ("approve", "reject") or (posted and decision == "reject"):
         return None
     rows = ErasureRequest.objects.select_related("user").filter(pk=sysid, status__in=ErasureRequest.OPEN)
-    if request.method == "POST":
+    if posted:
         row = rows.first()
         if row is None:
             return None  # A request already decided: the view answers "Pedido indisponível", as before.
     else:
         row = get_object_or_404(rows)
+    return _reject(row) if decision == "reject" else _approve(request, row)
+
+
+def _reject(row: Any) -> Confirmation:
+    title = gettext("Recusar o pedido de eliminação?")
     return Confirmation(
-        title=gettext("Aprovar a eliminação"),
+        title=title,
         subject=row.user.email,
-        message=gettext(
-            "O email e os nomes da pessoa são substituídos, os logins, sessões e tokens deixam de funcionar e as "
-            "notificações e preferências dela são apagadas. Os registros de negócio continuam, ligados a uma "
-            "identidade anônima. Não há como desfazer."
-        ),
+        message=gettext("Avise a pessoa do motivo: o sistema não manda uma mensagem por você."),
         consequences=(
-            gettext("Logins, sessões e tokens da pessoa deixam de funcionar agora."),
-            gettext("Email e nomes são substituídos; notificações e preferências são apagadas."),
+            gettext("A conta continua ativa e nada muda nela"),
+            gettext("O pedido sai da fila como recusado"),
+            gettext("A pessoa pode pedir de novo quando quiser"),
+        ),
+        reversible=True,
+        submit_label=gettext("Recusar pedido"),
+        cancel_url=reverse("platform:privacy-decide", args=(row.pk,)),
+        hidden={"decision": "reject", "revision": row.revision},
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "privacy", "breadcrumbs": _trail(gettext("Recusar"))},
+    )
+
+
+def _approve(request: Any, row: Any) -> Confirmation:
+    from skeleton.access.administration import is_sole_administrator
+
+    person = row.user
+    own = person.pk == request.user.pk
+    human = not person.is_service_account
+    alone = human and is_sole_administrator(actor=request.user, user=person)
+    # decide_erasure refuses all of these; here they are said before the person types.
+    checks = [
+        (gettext("É a conta de uma pessoa"), human),
+        (gettext("Nenhuma organização fica sem administrador"), not alone),
+    ]
+    if own:
+        checks.append((gettext("Outro administrador decide o pedido da sua própria conta"), False))
+    title = gettext("Decidir o pedido de eliminação")
+    return Confirmation(
+        title=title,
+        subject=person.email,
+        message="",
+        consequences=(
+            gettext("O email e os nomes são substituídos e não podem ser recuperados"),
+            gettext("Logins, sessões e tokens deixam de funcionar agora"),
+            gettext("Notificações e preferências são apagadas"),
+            gettext("Os registros das organizações continuam, ligados a uma identidade anônima"),
         ),
         confirm_word=gettext("ELIMINAR"),  # Level 4 (#1279): destroys the data of a person.
-        checks=(
-            # decide_erasure refuses a service account; here it is said before the person types.
-            (gettext("A conta é de uma pessoa, não de serviço."), not row.user.is_service_account),
-        ),
-        aside_title=gettext("Autenticação recente"),
-        aside_lines=(gettext("Ações que não se desfazem pedem a senha de novo depois de alguns minutos."),),
-        submit_label=gettext("Aprovar e eliminar"),
+        checks=tuple(checks),
+        submit_label=gettext("Eliminar os dados"),
         cancel_url=reverse("platform:privacy"),
-        eyebrow=gettext("Pedidos de eliminação"),
         hidden={"decision": "approve", "revision": row.revision},
-        template=PLATFORM_TEMPLATE,
-        context={"platform_section": "privacy"},
+        template="skeleton/web/platform/privacy_decide.html",
+        context={
+            "platform_section": "privacy",
+            "breadcrumbs": _trail(title),
+            "erasure": row,
+            "alone": alone,
+            "own": own,
+            "reject_url": reverse("platform:privacy-decide", args=(row.pk,)) + "?decision=reject",
+        },
     )
 
 
@@ -114,7 +174,7 @@ def privacy_decide(request: Any, sysid: Any) -> HttpResponse:
         messages.error(request, "; ".join(getattr(error, "messages", None) or [str(error)]))
     else:
         if form.cleaned_data["decision"] == "approve":
-            messages.success(request, gettext("Pedido aprovado: a identidade foi anonimizada."))
+            messages.success(request, gettext("Os dados foram eliminados: a conta virou uma identidade anônima."))
         else:
             messages.success(request, gettext("Pedido recusado."))
     return redirect("platform:privacy")

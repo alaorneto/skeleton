@@ -30,6 +30,22 @@ class ConfigField:
 
 
 @dataclass(frozen=True)
+class MenuVariant:
+    """How a menu entry looks to whoever passes ``capability`` and ``permission`` (#1483).
+
+    An empty field keeps what the entry declares; ``order`` ``None`` too. The first variant that
+    fits the person wins. It changes only the menu: the route still authorizes on the server.
+    """
+
+    capability: str = ""
+    permission: str = ""
+    label: str = ""
+    url_name: str = ""
+    subject: str = ""
+    order: int | None = None
+
+
+@dataclass(frozen=True)
 class MenuEntry:
     label: str
     url_name: str
@@ -42,6 +58,14 @@ class MenuEntry:
     # The subject the entry is grouped under in the organization's rail (#1276): a short label
     # shared by the apps of one domain ("Financeiro"), never a suite name. Empty: no subject.
     subject: str = ""
+    # Position in the rail (#1483): entries by order, then by the order of the apps; a subject stands
+    # where its first entry does. The default keeps the order of the apps.
+    order: int = 100
+    # Gates besides ``table_key``/``action`` (#1483): a capability and a ``<table_key>:<action>`` pair.
+    # They only hide the entry from whom does not use the screen; they never grant or refuse access.
+    capability: str = ""
+    permission: str = ""
+    variants: tuple[MenuVariant, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -66,6 +90,20 @@ class InboundWebhookDeclaration:
 
     code: str
     label: str
+
+
+@dataclass(frozen=True)
+class ConnectionStep:
+    """One step to connect the app to its provider (runtime.connection_steps, #1486), shown on its page.
+
+    ``webhook`` is the code of the inbound webhook whose address the step shows; ``secret`` is the
+    name of the organization's secret whose state the step tells (set or not, never the value).
+    """
+
+    title: str
+    detail: str = ""
+    webhook: str = ""
+    secret: str = ""
 
 
 @dataclass(frozen=True)
@@ -188,6 +226,8 @@ class AppManifest:
     public_link_query: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # Of the permanent scopes, those that take a POST and their refused answers an hour (#1453).
     posting_public_links: tuple[tuple[str, int], ...] = ()
+    # What who manages the apps does to connect this one to its provider, in order (#1486).
+    connection_steps: tuple[ConnectionStep, ...] = ()
     # Absolute and resolved package directory of the app; never shown, logged or put in a URL.
     root: str | None = None
 
@@ -285,7 +325,13 @@ class AppManifest:
                 )
                 for field in runtime["configuration_fields"]
             ),
-            navigation=tuple(MenuEntry(**entry) for entry in runtime["navigation"]),
+            navigation=tuple(
+                MenuEntry(
+                    **{key: value for key, value in entry.items() if key != "variants"},
+                    variants=tuple(MenuVariant(**variant) for variant in entry.get("variants", ())),
+                )
+                for entry in runtime["navigation"]
+            ),
             urls=module(runtime.get("urls")),
             api_urls=module(runtime.get("api_urls")),
             default_enabled=default_enabled,
@@ -346,6 +392,10 @@ class AppManifest:
                 (entry["scope"], int(entry.get("failure_limit", 10)))
                 for entry in runtime.get("public_links", ())
                 if entry.get("permanent") is True and entry.get("accepts_post") is True
+            ),
+            connection_steps=tuple(
+                ConnectionStep(step["title"], step.get("detail", ""), step.get("webhook", ""), step.get("secret", ""))
+                for step in runtime.get("connection_steps", ())
             ),
             root=str(root),
         )

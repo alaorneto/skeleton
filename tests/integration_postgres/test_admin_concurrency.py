@@ -9,6 +9,7 @@ from django.db import connection, connections
 from django.test import Client
 from django.urls import reverse
 
+from skeleton.access.assignments import member_access_version
 from skeleton.access.models import GroupMember, MemberRole
 from skeleton.tenancy.models import Membership, Organization
 from tools.integration_database import disposable_database_pair
@@ -36,6 +37,7 @@ def test_admin_mutation_after_concurrent_membership_post_conflicts_without_deadl
     etag = clients[1].get(detail)["ETag"]
     with actor_tenant(fixture.admin, fixture.a):
         original_revision = Membership.objects.get(pk=fixture.bob_membership.pk).revision
+        version = member_access_version(fixture.bob_membership)  # What the page of the person showed (#1485).
     organization_locked, mutation_started = Event(), Event()
 
     def request(kind):
@@ -95,7 +97,8 @@ def test_admin_mutation_after_concurrent_membership_post_conflicts_without_deadl
                         "sysid": fixture.bob_membership.pk,
                     },
                 )
-                return clients[1].post(path, {"revision": original_revision}).status_code
+                data = {"version": version} if surface == "html-edit" else {"revision": original_revision}
+                return clients[1].post(path, data).status_code
         finally:
             connections.close_all()
 

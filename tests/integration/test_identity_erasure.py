@@ -177,6 +177,11 @@ def test_the_last_administrator_cannot_be_anonymized(scenario, platform):
     ask(login(scenario.admin_b))  # admin-b is the only administrator of B.
     record = ErasureRequest.objects.get(user=scenario.admin_b)
     client = login(platform, PLATFORM_PASSWORD)
+    # The screen says it before the word is typed, and what has to happen first.
+    screen = client.get(reverse("platform:privacy-decide", args=[record.pk]))
+    html = screen.content.decode()
+    assert screen.context["alone"] and 'name="confirm_word"' not in html
+    assert "Peça que ela passe a administração a outra pessoa" in html  # Never which organization.
     response = decide(client, record, "approve")
     assert response.status_code in {302, 409}, response.status_code
     record.refresh_from_db()
@@ -243,7 +248,7 @@ def test_only_the_platform_sees_and_decides(scenario, platform):
     assert response.status_code == 403
     client = login(platform, PLATFORM_PASSWORD)
     page = client.get(reverse("platform:privacy")).content.decode()
-    assert "member@erasure.example.test" in page and "Aprovar" in page
+    assert "member@erasure.example.test" in page and "Analisar" in page and "espera há" in page
     for word in ("", "eliminar já"):  # Level 4 (#1279): without the typed word, nothing changes.
         refused = client.post(
             reverse("platform:privacy-decide", args=[record.pk]),
@@ -269,4 +274,11 @@ def test_only_the_platform_sees_and_decides(scenario, platform):
     assert stale.status_code == 302
     record.refresh_from_db()
     assert record.status == "pending"  # CAS: a decision on another revision changes nothing.
-    assert client.get(reverse("platform:privacy-decide", args=[record.pk])).status_code == 405
+    decision = reverse("platform:privacy-decide", args=[record.pk])
+    screen = client.get(decision).content.decode()  # Looking decides nothing.
+    assert "Conferido pelo sistema" in screen and 'name="confirm_word"' in screen
+    refusal = client.get(decision, {"decision": "reject"}).content.decode()
+    assert "A conta continua ativa" in refusal and 'name="confirm_word"' not in refusal
+    assert admin.get(decision).status_code == 403
+    record.refresh_from_db()
+    assert record.status == "pending"

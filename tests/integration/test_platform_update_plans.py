@@ -339,10 +339,8 @@ def test_an_uploaded_app_package_updates_the_installed_app(admin, monkeypatch):
     client = support.login(admin, password=PASSWORD, csrf=False)
     package = SimpleUploadedFile("app.skapp", b"PK\x05\x06" + b"\0" * 18)
     response = client.post(reverse("platform:updates-upload"), {"package": package, "area": "apps"})
-    assert response.context["plan_form"].initial == {"artifacts": APP, "action": "update"}
-    body = response.content.decode()
-    assert "Conferir o impacto" in body and response.context["platform_section"] == "updates-apps"
-    assert not response.context["plan_manual"]  # The summary and one button, the form in "Avançado".
+    assert "/platform/updates/plan/" in response["Location"]  # Nothing missing: straight to the preview (#1492).
+    assert double.calls == [("update", [APP], [])]
 
 
 def test_retry_submission_accepts_window_mode_and_rejects_unknown_keys(admin, monkeypatch, subtests):

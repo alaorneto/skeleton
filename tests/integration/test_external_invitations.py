@@ -329,7 +329,7 @@ def test_revoking_from_the_page_asks_first(scenario, django_capture_on_commit_ca
     )
     listing = admin.get(reverse("web:external", kwargs={"organization_id": scenario.a.pk})).content.decode()
     assert access_url in listing and invitation_url in listing
-    assert "second-guest@example.test" in listing and "Salvar política do portal" in listing
+    assert "second-guest@example.test" in listing and "Salvar portal" in listing
     confirmation = admin.get(access_url)
     assert confirmation.status_code == 200 and 'name="revision"' in confirmation.content.decode()
     assert admin.get(invitation_url).content.decode().count("second-guest@example.test") >= 1

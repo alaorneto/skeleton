@@ -25,32 +25,29 @@ class ProviderAdmissionForm(forms.Form):
     first login, so it hides while that is off (``show_when``); the service decides what it means."""
 
     jit_provisioning = forms.BooleanField(
-        label=gettext_lazy("Criar acesso no primeiro login (JIT)"),
+        label=gettext_lazy("Criar acesso no primeiro login"),
         required=False,
         help_text=gettext_lazy("Sem isso, só entra quem já é membro ou foi convidado."),
     )
     jit_requires_approval = forms.BooleanField(
         label=gettext_lazy("Pedir aprovação antes"),
         required=False,
-        help_text=gettext_lazy(
-            "Vale com a criação de acesso no primeiro login: o primeiro login cria um pedido de ingresso em vez do"
-            " vínculo."
-        ),
+        help_text=gettext_lazy("O primeiro login cria um pedido, e alguém da organização decide."),
     )
     default_role = forms.ModelChoiceField(
         label=gettext_lazy("Papel padrão"),
         queryset=None,
         required=False,
-        empty_label=gettext_lazy("Membro (sem permissões)"),
-        help_text=gettext_lazy("Nunca vem de um atributo do provedor."),
+        empty_label=gettext_lazy("Membro, sem acesso ainda"),
+        help_text=gettext_lazy("É o papel de quem entra pela primeira vez por este provedor."),
     )
     allowed_email_domains = forms.CharField(
-        label=gettext_lazy("Domínios de email permitidos"),
+        label=gettext_lazy("Domínios de e-mail aceitos"),
         required=False,
         widget=forms.Textarea(
             attrs={"rows": 3, "placeholder": "empresa.com.br", "spellcheck": "false", "autocapitalize": "none"}
         ),
-        help_text=gettext_lazy("Um por linha, até 50. Em branco, qualquer email que o provedor ateste."),
+        help_text=gettext_lazy("Um por linha, até 50. Em branco, vale qualquer e-mail confirmado pelo provedor."),
     )
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
 
@@ -96,7 +93,7 @@ def _page(request, organization_id, *, forms_by_id=None, status=200, error=None)
                 for item in items
             ],
             "error": error,
-            "breadcrumbs": [{"label": gettext("Início"), "url": dashboard}, {"label": gettext("Identidade")}],
+            "breadcrumbs": [{"label": gettext("Início"), "url": dashboard}, {"label": gettext("Provedores de login")}],
         },
         status=status,
     )
@@ -128,7 +125,10 @@ def identity_admission_update(request, organization_id, sysid):
     except identity_admission.ProviderNotFound:
         raise Http404 from None
     except PermissionDenied:
-        form.add_error("default_role", gettext("Só o administrador escolhe um papel com capacidades administrativas."))
+        form.add_error(
+            "default_role",
+            gettext("Só quem administra a organização escolhe um papel que administra pessoas ou aplicativos."),
+        )
         return _page(request, organization_id, forms_by_id={item.sysid: form}, status=403)
     except ConcurrentUpdate:
         form.add_error(None, gettext("As regras mudaram desde que a página foi aberta. Atualize e tente de novo."))

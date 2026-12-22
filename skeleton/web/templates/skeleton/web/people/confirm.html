@@ -1,0 +1,17 @@
+{% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format crud_forms skeleton_slots %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block extrahead %}{{ block.super }}{{ form.media }}{% endblock %}
+{% comment %}Confirmação de retirar alguém ou um acesso (#1485): dá para refazer, então a caixa diz só "O que muda".
+Parâmetros: title, subtitle, consequences, form (campos ocultos e o que a tela pergunta), form_title, form_help,
+blocked (por que ainda não dá; troca o botão), submit_label, cancel_url e leaving (a pessoa que sai, para o encaixe).{% endcomment %}
+{% block content %}
+<div class="page-header"><div class="min-w-0">{% include 'skeleton/web/components/breadcrumbs.html' %}<h1>{{ title }}</h1>{% if subtitle %}<p class="page-description">{{ subtitle }}</p>{% endif %}</div></div>
+<form method="post" class="card">{% csrf_token %}
+  {% include 'skeleton/web/components/form-errors.html' %}
+  {% if blocked %}<p class="confirmation">{{ blocked }}</p>{% else %}<div class="consequences" role="note"><p class="consequences-title">{% include "skeleton/web/components/icon.html" with name="warning" %}{% translate "O que muda" %}</p><ul>{% for item in consequences %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
+  {% if form_title %}<h2 class="card-heading mt-6">{{ form_title }}</h2>{% endif %}
+  {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}{% crud_form_fields form %}
+  {% if form_help %}<p class="helptext mt-2">{{ form_help }}</p>{% endif %}
+  {% if leaving %}{% render_slot "skeleton.member_leaving" membership_id=leaving.pk user_id=leaving.user_id %}{% endif %}
+  <div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% if blocked %}{% translate "Voltar" %}{% else %}{% translate "Cancelar" %}{% endif %}</a>{% if not blocked %}<button type="submit" class="btn btn-danger">{% include "skeleton/web/components/icon.html" with name=submit_icon|default:"trash" class="size-4" only %}{{ submit_label }}</button>{% endif %}</div>
+</form>
+{% endblock %}

@@ -86,7 +86,7 @@ def test_the_profile_page(subtests):
     client = login(user)
     html = client.get(reverse("web:profile")).content.decode()
     with subtests.test("two sections"):
-        assert re.search(r"<legend>\s*Nome\s*</legend>", html) and re.search(
+        assert re.search(r"<legend>\s*Identificação\s*</legend>", html) and re.search(
             r"<legend>\s*Preferências\s*</legend>", html
         )
     with subtests.test("name and surname side by side, with autocomplete"):

@@ -19,12 +19,14 @@ from skeleton.accounts.mfa import cipher
 from skeleton.accounts.providers import admission_for, binding_for_sociallogin
 from skeleton.accounts.services import ensure_profile, normalized_email, password_allowed
 from skeleton.common.logging import security_event
+from skeleton.tenancy.external import pending_invitation as pending_external_invitation
 from skeleton.tenancy.invitations import accept_invitation, pending_invitation
 
 if TYPE_CHECKING:
     from skeleton.access.models import Role
     from skeleton.accounts.models import User
     from skeleton.accounts.providers import ProviderBinding
+    from skeleton.tenancy.external import ExternalProof
     from skeleton.tenancy.links import JoinLinkProof
     from skeleton.tenancy.models import JoinRequest, Membership, Organization
 
@@ -67,6 +69,52 @@ def _accept_pending(request: Any, user: User) -> bool:
     return True
 
 
+def _accept_external(request: Any, user: User, proof: ExternalProof) -> None:
+    """Admit the account just created from a portal invitation, in the sign-up's transaction (#1490).
+
+    The proof was validated again in this request, and its token was sent only to that address: the
+    address is written as verified. A plan without room (or too many attempts from the IP) keeps the
+    account and the invitation, to be accepted later by the same link; an invitation that ended
+    meanwhile undoes the whole sign-up, with the same neutral page as its link.
+    """
+    from django.contrib import messages
+    from django.shortcuts import render
+    from django.urls import reverse
+
+    from skeleton.common.client_ip import client_ip
+    from skeleton.common.exceptions import QuotaLimitExceeded
+    from skeleton.tenancy import external
+
+    external.forget_invitation(request)
+    try:
+        with transaction.atomic():
+            external.accept(
+                user=user,
+                organization_id=proof.organization_id,
+                proof=proof,
+                ip=client_ip(request),
+                verified_signup=True,
+            )
+    except (QuotaLimitExceeded, external.TooManyAttempts):
+        security_event("external.signup_not_admitted", record_sysid=str(proof.organization_id), status=409)
+        messages.warning(
+            request,
+            gettext(
+                "Sua conta foi criada, mas o convite não pôde ser aceito agora. Abra de novo o link do convite mais"
+                " tarde ou fale com quem o enviou."
+            ),
+        )
+    except external.InvalidExternalInvitation as ended:
+        raise ImmediateHttpResponse(
+            render(request, "account/invitation_invalid.html", {"portal": True}, status=400)
+        ) from ended
+    else:
+        request._skeleton_portal_url = reverse(
+            "web:portal-organization", kwargs={"organization_id": proof.organization_id}
+        )
+    request._skeleton_verified_invitation_email = proof.email
+
+
 def _name_from_invitation(user: User, form: Any) -> None:
     """The name of an account created from an invitation (#1076): the "Nome" of the sign-up form.
 
@@ -102,7 +150,25 @@ class AccountAdapter(DefaultAccountAdapter):
             pending_invitation(request) is not None
             or getattr(settings, "SKELETON_PUBLIC_SIGNUP", False)
             or _link_signup(request) is not None
+            # The invited email of a portal invitation, and only it (#1490): the form fixes the address.
+            or pending_external_invitation(request) is not None
         )
+
+    def get_signup_redirect_url(self, request: HttpRequest) -> str:
+        """The portal just opened by the invitation the account was created from (#1490)."""
+        return getattr(request, "_skeleton_portal_url", None) or super().get_signup_redirect_url(request)
+
+    def get_login_redirect_url(self, request: HttpRequest) -> str:
+        """Someone who only has a portal lands on it, not on an empty list of organizations (#1490)."""
+        from django.shortcuts import resolve_url
+        from django.urls import reverse
+
+        from skeleton.tenancy.external import only_external
+
+        url = super().get_login_redirect_url(request)
+        if url == resolve_url(settings.LOGIN_REDIRECT_URL) and only_external(request.user):
+            return reverse("web:portal")
+        return url
 
     def clean_email(self, email: str) -> str:
         return normalized_email(super().clean_email(email))
@@ -129,14 +195,20 @@ class AccountAdapter(DefaultAccountAdapter):
             user = super().save_user(request, user, form, commit=False)
             user.email = normalized_email(user.email)
             proof = pending_invitation(request)
-            if proof is not None and user.email != proof.email:
+            # Only the local sign-up spends a portal invitation: a provider's sign-up (commit=False)
+            # keeps its own admission rules (#1490).
+            portal = pending_external_invitation(request) if commit and proof is None else None
+            invited = proof or portal
+            if invited is not None and user.email != invited.email:
                 raise ValidationError({"email": gettext("O email do convite não pode ser alterado.")})
-            if proof is not None:
+            if invited is not None:
                 _name_from_invitation(user, form)
             if commit:
                 user.save()
                 ensure_profile(user)
-                if not _accept_pending(request, user):
+                if portal is not None:
+                    _accept_external(request, user, portal)
+                elif not _accept_pending(request, user):
                     link = _link_signup(request)
                     if link is not None:
                         from skeleton.tenancy.links import forget, start_link_signup

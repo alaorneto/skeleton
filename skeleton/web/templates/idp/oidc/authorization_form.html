@@ -1,0 +1,11 @@
+{% extends "idp/oidc/base.html" %}
+{% load i18n skeleton_format %}{% comment %}O consentimento de um aplicativo (#603, #1490), no lugar da página do allauth: diz qual conta vai ser usada.{% endcomment %}
+{% block head_title %}{% blocktranslate with name=client.name %}Autorizar {{ name }}{% endblocktranslate %}{% endblock %}
+{% block content %}
+<div class="mb-6"><span class="mb-4 grid size-12 place-items-center rounded-base bg-brand-softer text-fg-brand">{% include "skeleton/web/components/icon.html" with name="security"|concept_icon %}</span>
+<h1>{% blocktranslate with name=client.name %}Autorizar {{ name }}{% endblocktranslate %}</h1>
+<p class="mt-1.5 text-sm/6 text-body">{% blocktranslate trimmed with email=request.user.email %}Você entrou como <strong>{{ email }}</strong>.{% endblocktranslate %} {% blocktranslate trimmed with name=client.name %}{{ name }} quer usar esta conta para entrar. Autorize só se foi você que pediu.{% endblocktranslate %}</p></div>
+<form method="post" action="{% url 'idp:oidc:authorization' %}">{% csrf_token %}{{ form }}
+<button type="submit" name="action" value="grant" class="btn btn-primary mt-6 w-full">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Autorizar acesso" %}</button>
+<button type="submit" name="action" value="cancel" class="btn btn-secondary mt-3 w-full">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</button></form>
+{% endblock %}

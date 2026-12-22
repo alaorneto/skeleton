@@ -1,0 +1,1 @@
+{% load i18n %}{% comment %}Contador de etapas (#1483): "Passo 2 de 3", com `number`, `total` e `label` opcional. A lista das etapas é flow-steps.html.{% endcomment %}<p class="step-counter">{% blocktranslate %}Passo {{ number }} de {{ total }}{% endblocktranslate %}{% if label %} · {{ label }}{% endif %}</p>

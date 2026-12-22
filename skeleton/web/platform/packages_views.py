@@ -23,6 +23,7 @@ from django.utils.translation import gettext
 from django.views.decorators.http import require_http_methods, require_POST
 
 from skeleton.accounts.reauthentication import recent_authentication_required
+from skeleton.billing import platform as billing_platform
 from skeleton.common import money
 from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.system import bundles, product_packages
@@ -30,6 +31,7 @@ from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_s
 from skeleton.web.forms import form_error
 
 from .guards import platform_page
+from .package_text import summaries
 from .packages_forms import BASE, PackageForm, PackagePriceForm, billing_on, default_currency, suite_values
 
 STALE = "Os dados mudaram desde que a página foi aberta. Recarregue e tente de novo."
@@ -317,6 +319,58 @@ def _limit_text(value):
     return gettext("ilimitado") if value is None else str(value)
 
 
+def _organization(sysid):
+    from skeleton.tenancy.models import Organization
+
+    return get_object_or_404(Organization.objects, pk=sysid, is_active=True)
+
+
+def _choose_page(request, organization, *, bundle, choices, current=None, addon=False):
+    """Choose a package and see what changes, on one page (#1491): the choice is a GET, the change a POST."""
+    preview = fees = None
+    if bundle is not None and bundle != current:
+        if billing_on():
+            fees = billing_platform.monthly_change(request.user, organization.pk, bundle)
+        preview = bundles.bundle_change_preview(actor=request.user, organization_id=organization.pk, bundle=bundle)
+    texts = summaries(choices)
+    title = (
+        gettext("Adicionar add-on") if addon else gettext("Trocar o pacote de %(name)s") % {"name": organization.name}
+    )
+    return render(
+        request,
+        "skeleton/web/platform/organization_bundle.html",
+        {
+            "platform_section": "organizations",
+            "breadcrumbs": [
+                {"label": gettext("Organizações"), "url": reverse("platform:organizations")},
+                {"label": organization.name, "url": reverse("platform:organization", args=(organization.pk,))},
+                {"label": gettext("Adicionar add-on") if addon else gettext("Trocar o pacote")},
+            ],
+            "title": title,
+            "description": gettext("Para %(name)s. Vale a partir de agora.") % {"name": organization.name}
+            if addon
+            else gettext("Escolha o pacote e confira o que muda antes de trocar."),
+            "subject": organization,
+            "addon": addon,
+            "choices": [{"bundle": row, "text": texts[row.pk], "current": row == current} for row in choices],
+            "current": current,
+            "bundle": bundle,
+            "preview": preview,
+            "entering": _named(preview.entering) if preview else [],
+            "leaving": _named(preview.leaving) if preview else [],
+            "fees": fees,
+            "action": reverse(
+                "platform:organization-addons" if addon else "platform:organization-bundle", args=(organization.pk,)
+            ),
+        },
+    )
+
+
+def _named(labels):
+    names = _app_labels()
+    return [str(names.get(label, label)) for label in labels]
+
+
 @platform_page
 @require_http_methods(["GET", "POST"])
 @recent_authentication_required(allow_get=True)
@@ -324,20 +378,18 @@ def _limit_text(value):
 def organization_bundle(request, sysid):
     """GET ``?bundle=<code>`` previews the base package change; POST applies it (``lock_apps`` optional)."""
     from skeleton.system.models import AppBundle
-    from skeleton.tenancy.models import Organization
 
-    organization = get_object_or_404(Organization.objects, pk=sysid, is_active=True)
-    code = request.POST.get("bundle") if request.method == "POST" else request.GET.get("bundle")
-    bundle = AppBundle.objects.filter(code=code or "", kind=AppBundle.Kind.BASE, is_active=True).first()
-    if bundle is None:
+    organization = _organization(sysid)
+    posted = request.method == "POST"
+    code = (request.POST if posted else request.GET).get("bundle") or ""
+    active = AppBundle.objects.filter(kind=AppBundle.Kind.BASE, is_active=True).order_by("position", "label")
+    choices = list(active)
+    bundle = next((row for row in choices if row.code == code), None)
+    if bundle is None and (posted or code):
         raise Http404
-    if request.method != "POST":
-        preview = bundles.bundle_change_preview(actor=request.user, organization_id=organization.pk, bundle=bundle)
-        return render(
-            request,
-            "skeleton/web/platform/organization_bundle.html",
-            {"platform_section": "organizations", "subject": organization, "bundle": bundle, "preview": preview},
-        )
+    if not posted:
+        current = product_packages.bundle_of(organization.pk)
+        return _choose_page(request, organization, bundle=bundle, choices=choices, current=current)
     before = bundles.bundle_change_preview(actor=request.user, organization_id=organization.pk, bundle=bundle)
     try:
         with transaction.atomic():
@@ -367,15 +419,23 @@ def organization_bundle(request, sysid):
 
 
 @platform_page
-@require_http_methods(["POST"])
-@recent_authentication_required
+@require_http_methods(["GET", "HEAD", "POST"])
+@recent_authentication_required(allow_get=True)
 @transaction.atomic
 def organization_addons(request, sysid):
-    """POST ``bundle=<code>`` and ``action=add|remove``: the platform contracts or removes an add-on (#1032)."""
+    """GET chooses an add-on and shows what changes; POST ``action=add|remove`` contracts or removes it (#1032)."""
     from skeleton.system.models import AppBundle
-    from skeleton.tenancy.models import Organization
 
-    organization = get_object_or_404(Organization.objects, pk=sysid, is_active=True)
+    organization = _organization(sysid)
+    if request.method != "POST":
+        held = {row.pk for row in product_packages.organization_packages(organization.pk).addons}
+        active = AppBundle.objects.filter(kind=AppBundle.Kind.ADDON, is_active=True).order_by("position", "label")
+        choices = [row for row in active if row.pk not in held]
+        code = request.GET.get("bundle") or ""
+        bundle = next((row for row in choices if row.code == code), None)
+        if code and bundle is None:
+            raise Http404
+        return _choose_page(request, organization, bundle=bundle, choices=choices, addon=True)
     action = request.POST.get("action")
     if action not in ("add", "remove"):
         raise Http404

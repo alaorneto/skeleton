@@ -193,6 +193,32 @@ def test_the_app_reads_its_own_types(scenario):
     }
 
 
+def test_reach_counts_the_choices_of_the_members_of_this_organization_only(scenario, monkeypatch):
+    """Totals per way (#1489): the person's own choice, then the platform's, then the type's defaults."""
+    from skeleton.notifications.preferences import set_preference
+    from skeleton.tenancy.models import Membership
+
+    with scenario.acting(scenario.admin_a):
+        total = Membership.objects.filter(is_active=True, user__is_active=True).count()
+
+        def reach():
+            config = service.type_config(actor=scenario.admin_a, type_code=APP_TYPE)
+            return service.reach(actor=scenario.admin_a, config=config)
+
+        monkeypatch.setattr(service, "REACH_MINIMUM", total + 1)
+        assert reach() == service.Reach(total=total, by_way=False)  # So few people: the choice of one would show.
+        monkeypatch.setattr(service, "REACH_MINIMUM", total)
+        assert reach() == service.Reach(total=total, both=total)
+    with request_context(actor=scenario.member, request_id=uuid4(), source="test"):
+        set_preference(scenario.member, type_code=APP_TYPE, channel="email", mode="off", expected_revision=None)
+    with request_context(actor=scenario.admin_b, request_id=uuid4(), source="test"):
+        set_preference(scenario.admin_b, type_code=APP_TYPE, channel="email", mode="off", expected_revision=None)
+    with scenario.acting(scenario.admin_a):
+        assert reach() == service.Reach(total=total, both=total - 1, in_app=1)
+    with scenario.acting(scenario.member), pytest.raises(PermissionDenied):
+        service.reach(actor=scenario.member, config=None)
+
+
 def post(client, url, data=None):
     return client.post(url, {**(data or {}), "csrfmiddlewaretoken": client.cookies["csrftoken"].value})
 
@@ -210,14 +236,22 @@ def test_pages_and_api(scenario, subtests):
             "Notificações"
             in admin.get(reverse("web:organization-admin", kwargs={"organization_id": org})).content.decode()
         )
-    with subtests.test("turn off through the confirmation"):
+    with subtests.test("turn off at once, with an undo on the same screen (#1489)"):
         switch = reverse(
             "notifications:organization-setting-switch",
             kwargs={"organization_id": org, "type_code": APP_TYPE, "action": "disable"},
         )
-        assert "Nenhum membro da organização" in admin.get(switch).content.decode()
+        assert admin.get(switch)["Location"] == detail  # An old link changes nothing and opens the page.
+        assert "Desligar para todos" in admin.get(detail).content.decode()
         assert post(admin, switch, {"revision": ""}).status_code == 302
+        page = admin.get(detail).content.decode()
+        enable = switch.replace("/disable/", "/enable/")
+        assert "Ninguém recebe Evento" in page and "Ligar para todos" in page
+        assert "Aviso desligado para todos." in page and "Desfazer" in page and page.count(f'action="{enable}"') == 2
         assert post(admin, switch, {"revision": ""}).status_code == 409  # Stale: the row exists now.
+        assert post(admin, enable, {"revision": "1"}).status_code == 302
+        assert "Ninguém recebe" not in admin.get(detail).content.decode()
+        assert post(admin, switch, {"revision": "2"}).status_code == 302
     with subtests.test("text"):
         url = reverse(
             "notifications:organization-setting-text",

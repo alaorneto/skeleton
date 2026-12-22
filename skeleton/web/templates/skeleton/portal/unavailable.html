@@ -4,5 +4,6 @@
   <span class="mx-auto mb-5 grid size-12 place-items-center rounded-base bg-warning-soft text-fg-warning">{% include "skeleton/web/components/icon.html" with name="warning" class="size-6" %}</span>
   <h1>{% translate "Serviço indisponível" %}</h1>
   <p role="alert" class="mx-auto mt-2 max-w-prose text-body-subtle">{{ detail }}</p>
+  <p class="mt-6"><a class="btn btn-primary" href="{% url 'web:portal' %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar ao portal" %}</a></p>
 </div>
 {% endblock %}

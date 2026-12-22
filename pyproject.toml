@@ -21,7 +21,7 @@ dependencies = [
     "whitenoise[brotli]==6.12.0",
     "packaging>=24.2,<27",
     # The protocol library (#1152): a wheel of its own, at the core version; each release target carries it.
-    "skeleton-protocol==0.20.0",
+    "skeleton-protocol==1.0.0",
     # Calendar recurrence (skeleton/contrib/calendar, #70).
     "python-dateutil>=4.0.0,<5",
     # Calendar export and feed (skeleton/contrib/calendar, #76).

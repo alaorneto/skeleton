@@ -1,18 +1,20 @@
 {% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}{% block title %}{% translate "Tarefas" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Fluxos de processo" %}</p><h1>{% translate "Tarefas" %}</h1><p class="page-description">{% translate "Tarefas e aprovações dos processos desta organização." %}</p></div>
-  <div class="toolbar">{% include "skeleton/web/components/segmented.html" with options=scope_options label=_("Quais tarefas mostrar") %}</div>
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Tarefas" %}</h1><p class="page-description">{% translate "O que espera por você nesta organização." %}</p></div>
+  <div class="toolbar"><a class="btn btn-secondary" href="{% url 'flows:my-absences' organization_id %}">{% include "skeleton/web/components/icon.html" with name="calendar"|concept_icon class="size-4" only %}{% translate "Minhas ausências" %}</a></div>
 </div>
 {% include "skeleton/flows/_nav.html" %}
-<a href="?scope={{ scope }}{% if not approvals %}&amp;approvals=1{% endif %}">{% if approvals %}{% translate "Todas as tarefas" %}{% else %}{% translate "Só aprovações" %}{% endif %}</a>
-<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Tarefa" %}</th><th scope="col">{% translate "Processo" %}</th><th scope="col">{% translate "Estado" %}</th><th scope="col" class="col-date">{% translate "Prazo" %}</th><th scope="col" class="col-date">{% translate "Criada em" %}</th></tr></thead><tbody>
+<div class="filter-row">{% include "skeleton/web/components/segmented.html" with options=scope_options label=_("Quais tarefas mostrar") %}{% include "skeleton/web/components/filter-chips.html" with chips=kind_chips label=_("Filtro") %}</div>
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Tarefa" %}</th><th scope="col">{% translate "Processo" %}</th>{% if scope == "available" %}<th scope="col">{% translate "Fila" %}</th><th scope="col" class="col-date">{% translate "Criada em" %}</th>{% endif %}<th scope="col" class="col-date">{% translate "Prazo" %}</th>{% if scope != "available" %}<th scope="col">{% translate "Situação" %}</th>{% endif %}<th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
 {% for row in rows %}{% with task=row.task %}<tr>
-  <td data-label="{% translate "Tarefa" %}"><a class="cell-primary" href="{% url 'flows:task' organization_id task.sysid %}">{{ task.step_label }}</a>{% include "skeleton/flows/quick.html" with inbox="local" %}</td>
+  <td data-label="{% translate "Tarefa" %}">{% include "skeleton/flows/task_cell.html" %}</td>
   <td data-label="{% translate "Processo" %}"><a href="{% url 'flows:instance' organization_id task.instance_id %}">{{ task.flow_label }}{% if task.number %} {{ task.number }}{% endif %}</a></td>
-  <td data-label="{% translate "Estado" %}">{% if task.status == "open" %}{% if task.assignee_id %}{{ "assigned"|status_badge:"tasks" }}{% else %}{{ "queued"|status_badge:"tasks" }}{% endif %}{% else %}{{ task.status|status_badge:"tasks" }}{% endif %}</td>
-  <td data-label="{% translate "Prazo" %}" class="col-date">{{ task.due_at|moment }}</td>
-  <td data-label="{% translate "Criada em" %}" class="col-date">{{ task.created_at|moment }}</td>
-</tr>{% endwith %}{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma tarefa.") hint=_("Quando um processo pedir algo a você ou ao seu grupo, a tarefa aparece aqui.") icon="tasks"|concept_icon %}{% endfor %}
+  {% if scope == "available" %}<td data-label="{% translate "Fila" %}">{{ row.queue|default:"—" }}</td>
+  <td data-label="{% translate "Criada em" %}" class="col-date">{{ task.created_at|moment }}</td>{% endif %}
+  <td data-label="{% translate "Prazo" %}" class="col-date">{% if task.due_at %}{{ task.due_at|moment }}{% else %}{% translate "Sem prazo" %}{% endif %}</td>
+  {% if scope != "available" %}<td data-label="{% translate "Situação" %}">{{ row.state|status_badge:"tasks" }}</td>{% endif %}
+  <td data-label="" class="col-actions">{% include "skeleton/flows/quick.html" with inbox="local" %}</td>
+</tr>{% endwith %}{% empty %}{% if scope == "available" %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhuma tarefa na fila.") hint=_("O que chegar para os seus grupos aparece aqui, para alguém assumir.") icon="tasks"|concept_icon %}{% else %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma tarefa.") hint=_("Quando um processo pedir algo a você, a tarefa aparece aqui e no número do menu.") icon="tasks"|concept_icon %}{% endif %}{% endfor %}
 </tbody></table></div>
 {% include "skeleton/web/components/cursor-pagination.html" with next_url=page.next_url label=_("Mais tarefas") %}
 {% endblock %}

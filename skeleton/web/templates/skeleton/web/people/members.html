@@ -1,0 +1,34 @@
+{% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header mb-4! sm:mb-5!">
+  <div class="min-w-0">{% include "skeleton/web/components/settings-eyebrow.html" %}<h1>{{ title }}</h1><p class="page-description">{% translate "Quem faz parte da organização e o que cada pessoa usa." %}</p></div>
+  <nav class="toolbar" aria-label="{% translate "Ações" %}">
+    {% if can_bring_back or external_url %}<details class="more-menu"><summary class="btn btn-secondary btn-icon" aria-label="{% translate "Mais ações" %}" data-tooltip="{% translate "Mais ações" %}">{% include "skeleton/web/components/icon.html" with name="ellipsis" class="size-5" %}</summary><div class="more-menu-panel">
+      {% if can_bring_back %}<a class="nav-link" href="{{ left_url }}">{% include "skeleton/web/components/icon.html" with name="restore" class="size-4" only %}{% translate "Trazer de volta quem já saiu" %}</a>{% endif %}
+      {% if external_url %}<a class="nav-link" href="{{ external_url }}">{% include "skeleton/web/components/icon.html" with name="external_people"|concept_icon class="size-4" only %}{% translate "Pessoas externas do portal" %}</a>{% endif %}
+    </div></details>{% endif %}
+    {% if can_invite %}<a class="btn btn-primary" href="{% url 'web:access-create' organization_id 'invitations' %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Convidar pessoa" %}</a>{% endif %}
+  </nav>
+</div>
+{% include "skeleton/web/components/settings-tabs.html" %}
+{% include "skeleton/web/components/limit_meter.html" %}
+<form method="post" action="{{ list_url }}" class="filter-bar" role="search" data-live-search="members-list">{% csrf_token %}
+  <input type="hidden" name="state" value="{{ state }}">
+  {% include "skeleton/web/components/search-field.html" with id="members-search" value=term label=_("Buscar por nome ou e-mail") label_hidden=True placeholder=_("Buscar por nome ou e-mail") %}
+  {% if state != "left" %}<div class="field"><label for="members-role">{% translate "Papel" %}</label><select id="members-role" name="role"><option value="">{% translate "Todos" %}</option>{% for role in roles %}<option value="{{ role.pk }}"{% if role.pk|stringformat:"s" == role_id %} selected{% endif %}>{{ role.name }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="members-group">{% translate "Grupo" %}</label><select id="members-group" name="group"><option value="">{% translate "Todos" %}</option>{% for group in groups %}<option value="{{ group.pk }}"{% if group.pk|stringformat:"s" == group_id %} selected{% endif %}>{{ group.name }}</option>{% endfor %}</select></div>{% endif %}
+</form>
+<div id="members-list">
+{% include "skeleton/web/components/filter-chips.html" with chips=chips label=_("Situação") %}
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Pessoa" %}</th><th scope="col">{% translate "Papel" %}</th><th scope="col">{% translate "Grupos" %}</th><th scope="col">{% translate "Desde" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead><tbody>
+{% for row in members %}<tr>
+  <td data-label="{% translate "Pessoa" %}">{% if row.here %}<a class="cell-primary" href="{% url 'web:access-edit' organization_id 'memberships' row.record.pk %}">{{ row.name }}</a>{% elif can_bring_back %}<a class="cell-primary" href="{% url 'web:access-create' organization_id 'invitations' %}?member={{ row.record.pk }}">{{ row.name }}</a>{% else %}<span class="cell-primary">{{ row.name }}</span>{% endif %}{% if row.service_account %}<span class="cell-secondary">{% translate "Conta de serviço" %}</span>{% elif row.email != row.name %}<span class="cell-secondary">{{ row.email }}</span>{% endif %}</td>
+  <td data-label="{% translate "Papel" %}">{{ row.roles|default:_("Nenhum") }}</td>
+  <td data-label="{% translate "Grupos" %}">{{ row.groups|default:_("Nenhum") }}</td>
+  <td data-label="{% translate "Desde" %}" class="col-date">{{ row.record.created_at|moment:"date" }}</td>
+  <td data-label="{% translate "Situação" %}">{% if not row.here %}{{ "left"|status_badge }}{% if can_bring_back %}<span class="cell-secondary">{% translate "Trazer de volta" %}</span>{% endif %}{% elif row.has_access %}{{ "active"|status_badge:_("Ativa") }}{% else %}{{ "no_access"|status_badge }}{% endif %}</td>
+</tr>{% empty %}{% if term or role_id or group_id %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Ninguém com esses filtros.") hint=_("Mude a busca ou veja todas as pessoas.") icon="people"|concept_icon action_url=list_url action_label=_("Ver todas") action_icon="arrow-right" %}{% elif state == "no_access" %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Todas as pessoas já têm acesso.") hint=_("Quem entrar sem papel ou grupo aparece aqui.") icon="people"|concept_icon %}{% elif state == "left" %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Ninguém saiu da organização.") hint=_("Quem for removido aparece aqui e pode ser trazido de volta.") icon="people"|concept_icon %}{% else %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma pessoa ainda.") hint=_("Convide a primeira pela opção acima.") icon="people"|concept_icon %}{% endif %}{% endfor %}</tbody></table></div>
+{% if more %}<p class="mt-3 text-sm/6 text-body-subtle">{% translate "Há mais pessoas com esse termo. Escreva mais para achar quem procura." %}</p>{% endif %}
+{% if rows %}{% include 'skeleton/web/pagination.html' %}{% endif %}
+</div>
+{% endblock %}

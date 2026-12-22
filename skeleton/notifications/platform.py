@@ -227,7 +227,8 @@ def _email_finish(row: Any, state: str, error_code: str = "") -> None:
 
 
 def open_path(row: Any) -> str:
-    return reverse("platform:notification-open", kwargs={"sysid": row.pk})
+    """Where the email's button leads: the notice itself, with a button to what it points to (#1491)."""
+    return reverse("platform:notification-open", kwargs={"sysid": row.pk}) + "?view=notice"
 
 
 def item_url(notification_id: Any) -> str:

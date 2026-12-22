@@ -23,7 +23,7 @@ def _active_organizations(user) -> list[UUID]:
     return [row["organization_id"] for row in memberships_for_user(user)]
 
 
-def inbox_queryset(user, *, include_archived: bool = False):
+def inbox_queryset(user, *, include_archived: bool = False, only_archived: bool = False):
     """Rows of ``user``: the current tenant when there is one, else every active organization."""
     from .models import NotificationRecipient
 
@@ -32,7 +32,9 @@ def inbox_queryset(user, *, include_archived: bool = False):
         rows = NotificationRecipient.objects.filter(user=user)
     else:
         rows = own_rows(NotificationRecipient, user).filter(organization_id__in=_active_organizations(user))
-    if not include_archived:
+    if only_archived:
+        rows = rows.filter(archived_at__isnull=False)
+    elif not include_archived:
         rows = rows.filter(archived_at__isnull=True)
     # No join with Notification: across organizations only the person's own rows are visible.
     return rows.order_by("-updated_at", "sysid")
@@ -87,6 +89,39 @@ def mark_read(user, ids: Iterable, *, read: bool = True) -> int:
 def archive(user, ids: Iterable) -> int:
     rows = _own_rows_in_tenant(user, ids)
     return rows.filter(archived_at__isnull=True).update(archived_at=timezone.now())
+
+
+def unarchive(user, ids: Iterable) -> int:
+    """Back to the inbox, as it was: the read time stays (#1484)."""
+    rows = _own_rows_in_tenant(user, ids)
+    return rows.filter(archived_at__isnull=False).update(archived_at=None)
+
+
+def mark_all_read_everywhere(user, *, request_id=None) -> int:
+    """Mark the person's rows read in every organization her inbox lists (#1484).
+
+    Outside any context: only the organizations with something unread are opened, each write in
+    the transaction of its own organization, with that organization's membership and MFA rules.
+    """
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.accounts.mfa import mfa_enrollment_pending
+    from skeleton.tenancy.context import request_context, tenant_context
+
+    source = "web:notifications.read_all"
+    with request_context(actor=user, request_id=request_id, source=source):
+        waiting = list(unread_queryset(user).order_by().values_list("organization_id", flat=True).distinct())
+    changed = 0
+    for organization_id in waiting:
+        try:
+            with request_context(actor=user, request_id=request_id, source=source):
+                with tenant_context(organization_id=organization_id, actor=user, source=source):
+                    if mfa_enrollment_pending(user):
+                        raise PermissionDenied("MFA enrollment required.")
+                    changed += mark_all_read(user)
+        except PermissionDenied:
+            continue  # The membership ended meanwhile, or the organization still demands MFA.
+    return changed
 
 
 def mark_all_read(user) -> int:
@@ -207,8 +242,15 @@ def row_data(row) -> dict:
     }
 
 
-def unread_rows(user, *, limit: int = 5) -> list[dict]:
-    """The person's newest unread, unarchived rows of the current tenant (the internal home, #624)."""
+def unread_rows(user, *, limit: int = 5, exclude: Iterable[str] = ()) -> list[dict]:
+    """The person's newest unread, unarchived rows of the current tenant (the internal home, #624).
+
+    ``exclude``: type codes already told by another part of the page, as the tasks of the home.
+    """
     if current_context().organization_id is None:
         raise MissingTenantContext("The unread rows of the home need the tenant context.")
-    return [row_data(row) for row in inbox_queryset(user).filter(read_at__isnull=True)[:limit]]
+    rows = inbox_queryset(user).filter(read_at__isnull=True)
+    exclude = tuple(exclude)
+    if exclude:
+        rows = rows.exclude(type_code__in=exclude)
+    return [row_data(row) for row in rows[:limit]]

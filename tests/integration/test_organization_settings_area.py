@@ -29,8 +29,8 @@ GROUPS = [
     "admission",
     "applications",
     "flows",
-    "integrations",
     "data",
+    "integrations",
 ]
 PERSONAL = ["Seu vínculo", "Suas notificações", "Sua conta"]
 
@@ -83,34 +83,38 @@ def tabs(html):
     return found[0]
 
 
-def test_plain_member_sees_the_gear_with_only_the_personal_entries(org):
+def test_plain_member_has_only_what_is_their_own(org):
+    """A person with nothing to configure sees only "Você" (#1483): no overview, no other area."""
     organization, people = org
     client = login(people["member"], password=FIXTURE_PASSWORD)
     response = client.get(url("web:dashboard", organization))
     assert response.status_code == 200
     menu = sidebar(response.content.decode())
     assert "Início" in menu and "Nenhum aplicativo disponível." in menu
-    hub_url = url("web:organization-admin", organization)
-    assert f'{GEAR}{hub_url}"' in menu  # Every member has the gear (#1029).
-    for name in ("web:catalog", "web:audit"):
+    membership_url = url("web:membership", organization)
+    assert f'{GEAR}{membership_url}"' in menu  # Every member has "Configuração" (#1029).
+    for name in ("web:catalog", "web:audit", "web:organization-admin"):
         assert f'href="{url(name, organization)}"' not in menu
-    assert response.context["can_open_settings"]
+    assert response.context["can_open_settings"] and not response.context["administers_organization"]
     home = response.content.decode().split('id="conteudo"', 1)[1]
     assert "Tabelas disponíveis" not in home and "Administração" not in home and "Sair da organização" not in home
-    hub = client.get(hub_url)
-    assert hub.status_code == 200
-    groups = {group["id"]: [str(item["label"]) for item in group["items"]] for group in hub.context["groups"]}
-    assert groups == {"personal": PERSONAL, "data": ["Tabelas"]}
-    html = hub.content.decode()
-    for href in (
-        url("web:membership", organization),
-        reverse("notifications:preferences"),
-        reverse("web:profile"),
-        url("web:catalog", organization),
-    ):
-        assert f'href="{href}"' in html
+    hub = client.get(url("web:organization-admin", organization))
+    assert hub.status_code == 302 and hub["Location"] == membership_url
+    own = client.get(membership_url)
+    groups = {
+        group["id"]: [str(item["label"]) for item in group["items"]] for group in own.context["settings_navigation"]
+    }
+    assert groups == {"personal": PERSONAL}
+    assert re.findall(r'<a class="sidebar-link" href="([^"]+)"', sidebar(own.content.decode())) == [
+        url("web:dashboard", organization),  # "Voltar para a organização"
+        membership_url,
+    ]
+    for href in (reverse("notifications:preferences"), reverse("web:profile")):
+        assert f'href="{href}"' in own.content.decode()
     # Authorization is unchanged: Tables stay open by the URL to a member, the admin screens stay closed.
-    assert client.get(url("web:catalog", organization)).status_code == 200
+    for name in ("web:catalog", "transfer:list"):
+        page = client.get(url(name, organization))
+        assert page.status_code == 200 and not page.context["settings_area"]
     assert client.get(url("web:access-list", organization, resource="roles")).status_code in (403, 404)
 
 
@@ -208,7 +212,7 @@ def test_delegated_manager_sees_only_people(org):
     assert hub.status_code == 200
     groups = {group["id"]: [str(item["label"]) for item in group["items"]] for group in hub.context["groups"]}
     # Only the tab of the members: the rest of "Pessoas" needs more than members.view.
-    assert groups == {"personal": PERSONAL, "people": ["Membros"], "data": ["Tabelas"]}
+    assert groups == {"personal": PERSONAL, "people": ["Membros"]}
     menu = sidebar(hub.content.decode())
     assert "Voltar para a organização" in menu
     assert f'href="{url("web:access-list", organization, resource="memberships")}"' in menu
@@ -227,10 +231,8 @@ def test_settings_routes_show_the_settings_menu_and_record_screens_keep_the_func
             url("web:organization-settings", organization),
         ),
         roles: (roles, roles),
-        url("web:access-list", organization, resource="table-permissions"): (
-            roles,
-            url("web:access-list", organization, resource="table-permissions"),
-        ),
+        # A list reached from another one keeps the area marked and is not a tab (#1483).
+        url("web:access-list", organization, resource="table-permissions"): (roles, None),
         # A form of the area keeps the area marked and shows no tabs.
         url("web:access-create", organization, resource="groups"): (
             url("web:access-list", organization, resource="groups"),
@@ -239,15 +241,20 @@ def test_settings_routes_show_the_settings_menu_and_record_screens_keep_the_func
         url("web:catalog", organization): (url("web:catalog", organization), url("web:catalog", organization)),
         url("web:audit", organization): (url("web:catalog", organization), url("web:audit", organization)),
         url("web:join-links", organization): (
-            url("web:join-requests", organization),
+            url("web:access-list", organization, resource="memberships"),
             url("web:join-links", organization),
         ),
+        url("web:verified-domains", organization): (
+            url("web:admission", organization),
+            url("web:verified-domains", organization),
+        ),
+        url("transfer:list", organization): (url("web:catalog", organization), url("transfer:list", organization)),
         url("application-list", organization): (url("application-list", organization), None),
         url("integrations:webhooks", organization): (
             url("integrations:webhooks", organization),
             url("integrations:webhooks", organization),
         ),
-        url("flows:drafts", organization): (url("flows:catalog", organization), None),
+        url("flows:drafts", organization): (url("flows:catalog", organization), url("flows:drafts", organization)),
         url("web:membership", organization): (url("web:membership", organization), None),
     }
     for page, (area, tab) in current.items():
@@ -285,8 +292,8 @@ def test_area_works_with_clean_urls_on_the_organization_host(org, settings):
     assert client.get("/access/roles/").status_code == 200
     member = site_client(people["member"], host_of(organization), FIXTURE_PASSWORD)
     personal = member.get("/admin/")
-    assert personal.status_code == 200 and 'href="/admin/me/"' in personal.content.decode()
-    assert 'href="/settings/"' not in personal.content.decode()
+    assert personal.status_code == 302 and personal["Location"] == "/admin/me/"
+    assert 'href="/settings/"' not in member.get("/admin/me/").content.decode()
     assert GEAR in member.get("/").content.decode()
 
 
@@ -306,3 +313,46 @@ def test_record_screens_keep_the_functional_menu():
         assert response.status_code == 200 and not response.context["settings_area"]
         menu = sidebar(response.content.decode())
         assert "Voltar para a organização" not in menu and "Anotações" in menu
+
+
+def test_the_overview_joins_what_waits_and_the_settings_of_the_apps(org, subtests):
+    """No repeated menu cards (#1486): the numbers with their hint, what waits and the apps' settings."""
+    import datetime as dt
+
+    from django.utils import timezone
+
+    from skeleton.access.models import Role
+    from skeleton.tenancy.context import tenant_context
+    from skeleton.tenancy.models import Invitation
+
+    organization, people = org
+    hub = url("web:organization-admin", organization)
+    client = login(people["admin"], password=FIXTURE_PASSWORD)
+
+    with subtests.test("nothing pending is one line, and the areas of the rail are not repeated"):
+        page = client.get(hub)
+        html = page.content.decode()
+        assert "Nada precisa de você agora." in html and page.context["sections"] == []
+        assert bool(page.context["app_cards"]) == bool(app_screens_group())
+        assert ("Configurações dos aplicativos" in html) == bool(app_screens_group())
+
+    with subtests.test("an expired invitation is counted beside the open ones and waits for an answer"):
+        with tenant_context(organization_id=organization.pk, actor=people["admin"], source="test:settings-area"):
+            Invitation.objects.create(
+                organization=organization,
+                email="late@settings-area.example.test",
+                role=Role.objects.get(code="member", is_builtin=True),
+                token_digest="0" * 64,
+                expires_at=timezone.now() - dt.timedelta(days=1),
+            )
+        page = client.get(hub)
+        assert "Nada precisa de você agora." not in page.content.decode()
+        assert len(page.context["pending"]) == 1
+        hints = {stat["key"]: stat["hint"] for stat in page.context["stats"]}
+        assert hints["invitations"] == "1 vencido"
+
+    with subtests.test("who only sees people reads neither the invitations' hint nor the apps"):
+        page = login(people["manager"], password=FIXTURE_PASSWORD).get(hub)
+        assert page.context["app_cards"] == [] and page.context["pending"] == []
+        assert page.context["invite_url"] == ""
+        assert "vencido" not in page.content.decode()

@@ -110,7 +110,7 @@ def test_one_click_activation_confirms_with_the_app_name(admin):
     with tenant_context(organization_id=organization.pk, actor=user, source="test:first-steps-stale"):
         assert application_state(NOTES)["enabled"] is False
     response = client.post(activate_url, {"revision": str(revision)}, follow=True)
-    assert f"{label} ativado." in response.content.decode()
+    assert f"{label} está ativo." in response.content.decode()
     with tenant_context(organization_id=organization.pk, actor=user, source="test:first-steps-enabled"):
         assert application_state(NOTES)["enabled"] is True
     assert client.get(activate_url).status_code == 405

@@ -33,7 +33,8 @@ def count_together(*querysets: Any | None) -> tuple[int, ...]:
             positions.append(None)
             continue
         try:
-            sql, part_params = queryset.order_by().query.get_compiler(using=using).as_sql()
+            ordered = queryset if queryset.query.is_sliced else queryset.order_by()  # A slice keeps its bound.
+            sql, part_params = ordered.query.get_compiler(using=using).as_sql()
         except EmptyResultSet:
             positions.append(None)
             continue

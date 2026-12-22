@@ -6,6 +6,8 @@ from django.urls import reverse
 
 from skeleton.contrib.support.models import Ticket
 from skeleton.tenancy.context import system_context
+from skeleton.testing.service_api import acting_as
+from tests.site_support import sites  # noqa: F401
 
 
 def org_url(name, organization, **kwargs):
@@ -131,3 +133,60 @@ def test_the_wheel_snapshot_matches_the_installed_models(desk):
     assert shipped["tables"] == export_schema("skeleton_support")["tables"], (
         "Regenerate retained_schema.json (export_record_schema)."
     )
+
+
+def test_the_platform_queue_has_three_tabs_and_the_ticket_leads_to_the_organization(desk, login):
+    ticket = open_through_the_page(desk, login(desk.admin))
+    client = login(desk.outsider)
+    waiting = client.get(queue_url())
+    assert "1 chamado espera a sua resposta" in waiting.text and "Esperando há" in waiting.text
+    assert client.get(f"{queue_url()}?view=open").text.count(ticket.code) == 1  # The former tab still answers.
+    assert ticket.code not in client.get(f"{queue_url()}?view=organization").text
+    assert ticket.code not in client.get(f"{queue_url()}?view=closed").text
+    detail_url = f"{queue_url()}?organization={desk.a.pk}&ticket={ticket.pk}"
+    detail = client.get(detail_url)
+    assert "espera a sua resposta há" in detail.text
+    assert reverse("platform:organization", args=(desk.a.pk,)) in detail.text
+    answer = {
+        "action": "reply",
+        "body": "Qual navegador?",
+        "expected_revision": ticket.revision,
+        "csrfmiddlewaretoken": csrf(client),
+    }
+    assert client.post(detail_url, answer).status_code == 302
+    assert "Sem resposta há" in client.get(f"{queue_url()}?view=organization").text
+    assert ticket.code in client.get(f"{queue_url()}?view=organization").text
+    assert "Nenhum chamado espera você." in client.get(queue_url()).text
+
+
+def test_the_list_says_whose_turn_it_is_and_brings_it_first(desk, login):
+    from skeleton.contrib.support import services
+    from tests.contrib.support.test_tickets import open_platform_ticket, platform
+
+    waiting = open_platform_ticket(desk, subject="Espera a pessoa")
+    with platform(desk, desk.a) as agent:
+        services.reply(agent, waiting.sysid, body="Qual tela?", expected_revision=waiting.revision)
+    open_platform_ticket(desk, subject="Espera o suporte")
+    client = login(desk.admin)
+    listing = client.get(org_url("home", desk.a)).text
+    assert listing.index("Espera a pessoa") < listing.index("Espera o suporte")
+    assert "Aguardando você" in listing and "Aguardando suporte" in listing
+    assert "Espera a pessoa" in client.get(org_url("home", desk.a) + "?status=waiting_requester").text
+    assert "Espera a pessoa" not in client.get(org_url("home", desk.a) + "?status=resolved").text
+
+
+def test_a_ready_ticket_is_prefilled_only_for_who_manages_the_domain(desk, login, sites):  # noqa: F811
+    """The certificate of a domain (#1489): the link carries a code and an id, never the text."""
+    from skeleton.support.drafts import SITE_CERTIFICATE, draft_url
+    from skeleton.tenancy import site_domains
+
+    sites.SKELETON_ORGANIZATION_CUSTOM_DOMAINS = True
+    with acting_as(desk.admin, desk.a):
+        record = site_domains.add_site_domain(actor=desk.admin, domain="portal.empresa.com")
+        url = draft_url(desk.admin, desk.a.pk, SITE_CERTIFICATE, record.pk)
+    assert url.startswith(org_url("new", desk.a) + "?") and "empresa" not in url
+    page = login(desk.admin).get(url)
+    assert page.status_code == 200 and "Certificado para portal.empresa.com" in page.text
+    assert "portal.empresa.com" not in login(desk.bob).get(org_url("new", desk.b) + url.split("new/")[-1]).text
+    unknown = login(desk.admin).get(org_url("new", desk.a) + "?draft=nothing&ref=x")
+    assert unknown.status_code == 200 and "Certificado para" not in unknown.text

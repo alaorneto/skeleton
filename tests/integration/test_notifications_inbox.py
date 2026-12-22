@@ -149,3 +149,56 @@ def test_opening_after_losing_access_shows_a_generic_page(scenario):
     body = again.content.decode()
     assert "Secret plan" not in body and "indisponível" in body
     assert member_row(scenario, scenario.a).read_at is not None
+
+
+def test_the_inbox_says_the_organization_and_keeps_the_archived_apart(scenario):
+    notice(scenario, scenario.a, scenario.admin_a, [scenario.member])
+    notice(scenario, scenario.b, scenario.admin_b, [scenario.member])
+    client = login(scenario.member)
+    inbox, row = reverse("notifications:global"), member_row(scenario, scenario.a)
+
+    def rows(address):
+        page = client.get(address).content.decode()
+        return page.split("<main", 1)[1].split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+
+    listed = rows(inbox)
+    assert f">{scenario.a.name}</td>" in listed and f">{scenario.b.name}</td>" in listed
+    # The inbox of one organization has no column to repeat its name on every row.
+    assert scenario.a.name not in rows(reverse("notifications:organization", args=[scenario.a.pk]))
+    archive = reverse("notifications:change", args=[scenario.a.pk, row.pk, "archive"])
+    page = client.post(
+        archive, {"csrfmiddlewaretoken": client.cookies["csrftoken"].value, "from": "global"}, follow=True
+    ).content.decode()
+    back = reverse("notifications:change", args=[scenario.a.pk, row.pk, "unarchive"])
+    assert "Notificação arquivada." in page and f'action="{back}"' in page
+    assert scenario.a.name not in rows(inbox)
+    archived = rows(inbox + "?archived=1")
+    assert scenario.a.name in archived and scenario.b.name not in archived
+    # The archived row counts for nothing in the header, and only its owner brings it back.
+    assert post(login(scenario.denied), back).status_code == 404
+    assert post(client, back, {"from": "global"})["Location"] == inbox
+    assert scenario.a.name in rows(inbox) and member_row(scenario, scenario.a).read_at is None
+
+
+def test_marking_all_as_read_reaches_every_organization_of_the_person_and_nobody_else(scenario):
+    from skeleton.tenancy.models import Membership
+
+    notice(scenario, scenario.a, scenario.admin_a, [scenario.member, scenario.denied])
+    notice(scenario, scenario.b, scenario.admin_b, [scenario.member])
+    client, address = login(scenario.member), reverse("notifications:global-read-all")
+    assert client.get(address).status_code == 405
+    assert client.post(address).status_code == 403  # Without the CSRF token.
+    page = client.get(reverse("notifications:global")).content.decode()
+    # The bell of the phone keeps its number in the header.
+    header = page.split('class="app-header"', 1)[1].split('id="primary-nav"', 1)[0]
+    assert "2 não lidas" in header and address in page
+    with system_context(reason="test:inbox-ended", organization_id=scenario.b.pk):
+        membership = Membership.objects.get(user=scenario.member)
+        membership.is_active = False
+        membership.save(update_fields={"is_active"})
+    assert post(client, address)["Location"] == reverse("notifications:global")
+    assert member_row(scenario, scenario.a).read_at is not None
+    assert member_row(scenario, scenario.b).read_at is None  # Not a member there any more.
+    with system_context(reason="test:inbox-others", organization_id=scenario.a.pk):
+        assert NotificationRecipient.objects.get(user=scenario.denied).read_at is None
+    assert address not in client.get(reverse("notifications:global")).content.decode()

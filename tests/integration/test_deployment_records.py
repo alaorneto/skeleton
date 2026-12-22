@@ -801,7 +801,9 @@ def test_preview_page_shows_ready_plan_without_writing(monkeypatch):
     _, client = platform_login()
     before = audit_count()
     page = client.get(f"/platform/updates/plan/{PLAN_ID}/").content.decode()
-    assert "http-equiv" not in page and "Continuar" in page and "e" * 64 in page
+    assert (
+        "http-equiv" not in page and "Aprovar e iniciar" in page and "Guardar para depois" in page and "e" * 64 in page
+    )
     assert not DeploymentOperation.objects.exists() and audit_count() == before
 
 
@@ -811,7 +813,7 @@ def test_preview_page_shows_failure_details(monkeypatch):
     response = client.get(f"/platform/updates/plan/{PLAN_ID}/")
     assert response.status_code == 409
     page = response.content.decode()
-    assert "org.test.consumer exige org.test.base &gt;=1.0" in page and "Incluir selecionados no plano" in page
+    assert "org.test.consumer exige org.test.base &gt;=1.0" in page and "Adicionar e conferir" in page
     assert f'name="artifacts" value="{"c" * 64}"' in page
     assert not DeploymentOperation.objects.exists()
 

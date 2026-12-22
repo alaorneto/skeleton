@@ -5,32 +5,28 @@
 <div class="page-header"><div class="min-w-0">
 {% include "skeleton/web/components/settings-eyebrow.html" %}
 <h1>{% translate "Domínios próprios" %}</h1>
-<p class="page-description">{% translate "Um domínio da organização que, comprovado por DNS, atende o endereço próprio dela. Um domínio só vale para uma organização." %}</p></div></div>
+<p class="page-description">{% translate "Use um domínio da organização no lugar do endereço da plataforma." %}</p></div></div>
 {% include "skeleton/web/components/settings-tabs.html" %}
 {% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível concluir") extra_class="mb-4" %}
-{% if not site_enabled %}<div class="message warning mb-6" role="note">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "O domínio só atende depois que o endereço próprio for ativado." %}</div></div>{% endif %}
-<div class="table-scroll mb-8"><table><thead><tr><th scope="col">{% translate "Domínio" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col">{% translate "Última verificação" %}</th><th scope="col"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
-{% for item in rows %}<tr>
-<td>{{ item.domain }}</td>
-<td>{{ item.status|status_badge:"domains" }}{% if item.last_error_code %}<span class="cell-secondary"><code>{{ item.last_error_code }}</code></span>{% endif %}</td>
-<td class="whitespace-nowrap!">{{ item.last_checked_at|moment }}</td>
-<td class="text-right"><div class="row-actions"><form method="post" action="{% url 'web:site-domain-action' organization_id item.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ item.revision }}">
-<button type="submit" name="action" value="verify" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %}{% translate "Verificar agora" %}<span class="sr-only"> {{ item.domain }}</span></button></form>
-<a class="btn btn-danger-outline btn-sm" href="{% url 'web:site-domain-action' organization_id item.pk %}?action=revoke">{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Remover" %}<span class="sr-only"> {{ item.domain }}</span></a></div></td>
-</tr>
-{% if item.status != "verified" %}<tr><td colspan="4">
-<ol class="list-decimal space-y-1 ps-5 text-sm">
-<li>{% translate "Registro TXT em" %} <code class="uuid">{{ prefix }}{{ item.domain }}</code> {% translate "com o valor" %} <code class="uuid select-all">{{ item.challenge }}</code></li>
-<li>{% translate "Aponte o domínio para a instalação: CNAME para" %} <code class="uuid">{{ platform_host }}</code> {% translate "(ou A/AAAA, quando for o domínio raiz)." %}</li>
-<li>{% translate "O certificado é emitido pelo operador da instalação." %}</li>
-</ol></td></tr>{% endif %}
+{% if not site_enabled %}<div class="message warning mb-6" role="note">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "O domínio só atende depois que o endereço próprio for ligado, em Geral." %} <a href="{% url 'web:organization-settings' organization_id %}">{% translate "Abrir Geral" %}</a></div></div>{% endif %}
+<div class="table-scroll table-stack mb-8"><table><thead><tr><th scope="col">{% translate "Domínio" %}</th><th scope="col">{% translate "Última verificação" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+{% for item in rows %}{% with record=item.record %}<tr>
+<td data-label="{% translate "Domínio" %}"><span class="cell-primary">{{ record.domain }}</span>{% if item.problem %}<span class="cell-secondary">{{ item.problem }}</span>{% endif %}</td>
+<td data-label="{% translate "Última verificação" %}">{% if record.last_checked_at %}{{ record.last_checked_at|moment }}{% else %}{% translate "Ainda não verificado" %}{% endif %}</td>
+<td data-label="{% translate "Situação" %}">{{ record.status|status_badge:"domains" }}</td>
+<td data-label="" class="col-actions"><div class="row-actions"><form method="post" action="{% url 'web:site-domain-action' organization_id record.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ record.revision }}">
+<button type="submit" name="action" value="verify" class="btn btn-soft btn-sm">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %}{% translate "Verificar agora" %}<span class="sr-only"> {{ record.domain }}</span></button></form>
+<details class="more-menu"><summary class="btn btn-secondary btn-icon btn-sm" data-tooltip="{% translate "Mais ações" %}">{% include "skeleton/web/components/icon.html" with name="ellipsis" class="size-4" only %}<span class="sr-only">{% blocktranslate trimmed with domain=record.domain %}Mais ações de {{ domain }}{% endblocktranslate %}</span></summary><div class="more-menu-panel"><a class="nav-link menu-item-danger" href="{% url 'web:site-domain-action' organization_id record.pk %}?action=revoke">{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Remover" %}</a></div></details></div></td>
+</tr>{% endwith %}
 {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum domínio cadastrado.") hint=_("Cadastre um domínio próprio para abrir a organização no seu endereço.") icon="site_domains"|concept_icon %}{% endfor %}
 </tbody></table></div>
-<section aria-labelledby="site-domains-new"><h2 id="site-domains-new" class="section-heading">{% translate "Adicionar domínio" %}</h2>
+{% for item in rows %}{% with record=item.record %}{% if item.proven %}<details class="card mb-6"><summary>{% blocktranslate trimmed with domain=record.domain %}Passos para {{ domain }} abrir a organização{% endblocktranslate %}</summary><div class="mt-4">{% include "skeleton/web/site_domain_steps.html" %}</div></details>
+{% else %}<section class="card mb-6" aria-labelledby="steps-{{ record.pk }}"><h2 id="steps-{{ record.pk }}" class="section-heading break-words">{% blocktranslate trimmed with domain=record.domain %}O que falta em {{ domain }}{% endblocktranslate %}</h2>{% include "skeleton/web/site_domain_steps.html" %}</section>{% endif %}{% endwith %}{% endfor %}
+<section aria-labelledby="site-domains-new"><h2 id="site-domains-new" class="section-heading">{% translate "Novo domínio" %}</h2>
 <form method="post" class="card">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}
 {% include "skeleton/web/components/form-fields.html" %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Adicionar domínio" %}</button></div>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Cadastrar domínio" %}</button></div>
 </form></section>
 </div>
 {% endblock %}

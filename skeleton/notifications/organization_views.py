@@ -23,6 +23,7 @@ from skeleton.api.errors import BoundaryError, parse_revision
 from skeleton.api.openapi import BOOLEAN, INTEGER, Operation, nullable, obj, results, string
 from skeleton.api.views import TenantAPI, request_fields
 from skeleton.common.exceptions import ConcurrentUpdate
+from skeleton.web.undo import undo_message
 from skeleton.web.views import tenant_page
 
 from . import organization_settings as service
@@ -77,11 +78,55 @@ def _crumbs(organization_id, *extra):
     ]
 
 
+def channel_words(channels) -> str:
+    """The ways a type reaches people by default, in one phrase: "E-mail e no sistema"."""
+    email, in_app, push = ("email" in channels), ("in_app" in channels), ("push" in channels)
+    words = [
+        text
+        for used, text in (
+            (email, gettext("e-mail")),
+            (in_app, gettext("no sistema")),
+            (push, gettext("no navegador")),
+        )
+        if used
+    ]
+    if not words:
+        return gettext("Só para quem escolher")
+    phrase = (
+        words[0]
+        if len(words) == 1
+        else gettext("%(first)s e %(last)s")
+        % {
+            "first": ", ".join(words[:-1]),
+            "last": words[-1],
+        }
+    )
+    return phrase[:1].upper() + phrase[1:]
+
+
+def _groups(configs):
+    """The organization's own and the apps' types first, which it decides; then the platform's (#1489)."""
+    from .catalog import app_name
+    from .registry import type_context
+
+    own, platform = [], []
+    for config in sorted(configs, key=lambda item: str(item.kind.label).lower()):
+        context = type_context(config.kind)
+        parts = [app_name(config.kind.owner_app)] if context == "app" else []
+        if config.kind.description:
+            parts.append(str(config.kind.description))
+        row = {"config": config, "detail": " · ".join(parts), "channels": channel_words(config.channels)}
+        (platform if context == "platform" else own).append(row)
+    groups = [
+        {"key": "own", "label": gettext("Avisos da organização e dos aplicativos"), "rows": own},
+        {"key": "platform", "label": gettext("Definidos pela plataforma"), "rows": platform},
+    ]
+    return [group for group in groups if group["rows"]]
+
+
 @tenant_page(capability=NOTIFICATIONS_MANAGE)
 @require_safe
 def settings_list(request, organization_id):
-    from .catalog import group_types
-
     try:
         configs = service.organization_overview(actor=request.user)
     except PermissionDenied:
@@ -91,7 +136,7 @@ def settings_list(request, organization_id):
         "skeleton/notifications/settings/list.html",
         {
             "organization_id": organization_id,
-            "groups": group_types(configs, kind_of=lambda config: config.kind),
+            "groups": _groups(configs),
             "breadcrumbs": _crumbs(organization_id),
         },
     )
@@ -137,6 +182,69 @@ def _texts(config):
     return items
 
 
+def _reach_text(found) -> str:
+    """ "5 recebem por e-mail e no sistema; 2, só no sistema": the parts that are zero stay out."""
+    if not found.by_way:
+        return gettext("Cada pessoa escolhe como receber")
+    parts = [
+        text % {"total": number}
+        for number, text in (
+            (found.both, gettext("%(total)s por e-mail e no sistema")),
+            (found.in_app, gettext("%(total)s só no sistema")),
+            (found.email, gettext("%(total)s só por e-mail")),
+            (found.none, gettext("%(total)s escolheram não receber")),
+        )
+        if number
+    ]
+    return "; ".join(parts)
+
+
+def _recipients(request, organization_id, config):
+    """What the page says about who receives the type and the two ways to change it (#1489)."""
+    if config.kind.audience != "members":
+        return None
+    found = service.reach(actor=request.user, config=config)
+
+    def switch(action, label, icon):
+        return {
+            "label": label,
+            "method": "post",
+            "icon": icon,
+            "url": reverse(
+                "notifications:organization-setting-switch",
+                kwargs={"organization_id": organization_id, "type_code": config.kind.code, "action": action},
+            ),
+            "fields": {"revision": config.setting.revision if config.setting is not None else ""},
+        }
+
+    can_switch = config.can_disable and not config.locked_enabled and config.reason != "instance_disabled"
+    return {
+        "total": found.total,
+        "text": _reach_text(found),
+        "uses_email": bool(found.both or found.email) or not found.by_way,
+        "disable": switch("disable", gettext("Desligar para todos"), "close") if can_switch else None,
+        "enable": switch("enable", gettext("Ligar para todos"), "check") if can_switch else None,
+        "preferences_url": request.build_absolute_uri(reverse("notifications:preferences")),
+    }
+
+
+def _off_panel(config, recipients) -> dict | None:
+    """The top of the page of a type nobody receives; ``None`` while it is on."""
+    if config.enabled or recipients is None:
+        return None
+    if config.reason == "instance_disabled":
+        detail = gettext("A plataforma desligou este aviso para todas as organizações.")
+    elif config.locked_enabled:
+        detail = gettext("A plataforma definiu assim para esta organização. Para mudar, fale com quem cuida dela.")
+    else:
+        detail = gettext("Ninguém da organização recebe este aviso, nem por e-mail nem no sistema.")
+    return {
+        "title": gettext("Ninguém recebe %(name)s") % {"name": config.kind.label},
+        "detail": detail,
+        "primary": recipients["enable"],
+    }
+
+
 def _detail(request, organization_id, config, *, errors=None, posted=None, status=200):
     from .texts import placeholder_list
 
@@ -144,11 +252,14 @@ def _detail(request, organization_id, config, *, errors=None, posted=None, statu
     for item in texts:
         if posted and posted.get("language") == item["language"]:
             item["title"], item["body"], item["errors"] = posted["title"], posted["body"], errors or {}
+    recipients = _recipients(request, organization_id, config)
     return render(
         request,
         "skeleton/notifications/settings/detail.html",
         {
             "organization_id": organization_id,
+            "recipients": recipients,
+            "off_panel": _off_panel(config, recipients),
             "config": config,
             "kind": config.kind,
             "texts": texts,
@@ -176,30 +287,14 @@ def settings_switch(request, organization_id, type_code, action):
     detail = reverse(
         "notifications:organization-setting", kwargs={"organization_id": organization_id, "type_code": config.kind.code}
     )
-    context = {
-        "organization_id": organization_id,
-        "title": gettext("Desligar aviso"),
-        "subject_label": config.kind.label,
-        "message": gettext(
-            "Nenhum membro da organização recebe este aviso enquanto ele estiver desligado. Cada pessoa continua "
-            "escolhendo como recebe os outros avisos."
-        ),
-        "submit_label": gettext("Desligar"),
-        "cancel_url": detail,
-        "revision": config.setting.revision if config.setting is not None else None,
-        "breadcrumbs": _crumbs(
-            organization_id, {"label": config.kind.label, "url": detail}, {"label": gettext("Desligar"), "url": ""}
-        ),
-    }
     if request.method != "POST":
-        if action == "enable":
-            raise Http404
-        return render(request, "skeleton/notifications/settings/confirm.html", context)
+        # Turning off is done at once and undone on the same screen (#1489): old links open it.
+        return redirect(detail)
     if _unknown(request, {"revision"}):
         return HttpResponseBadRequest(gettext("Campo não permitido."))
     try:
         with transaction.atomic():
-            service.set_enabled(
+            record = service.set_enabled(
                 actor=request.user,
                 type_code=config.kind.code,
                 enabled=action == "enable",
@@ -213,14 +308,25 @@ def settings_switch(request, organization_id, type_code, action):
             if hasattr(error, "error_dict")
             else set()
         )
-        context["error"] = " ".join(m for items in _messages(error).values() for m in items)
-        return render(
+        return _detail(
             request,
-            "skeleton/notifications/settings/confirm.html",
-            context,
+            organization_id,
+            config,
+            errors=_messages(error),
             status=409 if "setting_locked" in codes else 400,
         )
-    messages.success(request, gettext("Aviso ligado.") if action == "enable" else gettext("Aviso desligado."))
+    if action == "enable":
+        messages.success(request, gettext("Aviso ligado para todos."))
+    else:
+        undo_message(
+            request,
+            gettext("Aviso desligado para todos."),
+            reverse(
+                "notifications:organization-setting-switch",
+                kwargs={"organization_id": organization_id, "type_code": config.kind.code, "action": "enable"},
+            ),
+            fields={"revision": record.revision},
+        )
     return redirect(detail)
 
 
@@ -270,13 +376,13 @@ def settings_text_restore(request, organization_id, type_code, language):
     )
     context = {
         "organization_id": organization_id,
-        "title": gettext("Restaurar texto padrão"),
+        "title": gettext("Voltar ao texto padrão"),
         "subject_label": config.kind.label,
         "message": gettext(
             "O texto da organização neste idioma é descartado e volta a valer o texto da plataforma. Os avisos já "
             "entregues não mudam."
         ),
-        "submit_label": gettext("Restaurar"),
+        "submit_label": gettext("Voltar ao texto padrão"),
         "submit_class": "btn-primary",
         "cancel_url": detail,
         "revision": row.revision,

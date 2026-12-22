@@ -7,24 +7,27 @@ revisão lida (CAS). A autorização é da view concreta que monta o PageEditor.
 <div>
 <div class="page-header">
   <div class="min-w-0">{% if settings_current.eyebrow %}{% include "skeleton/web/components/settings-eyebrow.html" %}{% elif editor.eyebrow %}<p class="page-eyebrow">{{ editor.eyebrow }}</p>{% endif %}<h1>{{ editor.title }}</h1>
+  <p class="mt-1">{% if standing %}{{ standing.badge|status_badge }}{% elif state.published %}{{ "published"|status_badge }}{% else %}{{ "unpublished"|status_badge }}{% endif %}</p>
   {% if editor.description %}<p class="page-description">{{ editor.description }}</p>{% endif %}</div>
   <nav class="toolbar" aria-label="{% translate "Ações da página" %}">
     <a class="btn btn-secondary" href="{{ preview_url }}">{% include "skeleton/web/components/icon.html" with name="eye" %}{% translate "Pré-visualizar" %}</a>
-    <form method="post" action="{{ publish_url }}">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">{% if state.published %}<button type="submit" class="btn btn-secondary" name="published" value="off">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Despublicar" %}</button>{% else %}<button type="submit" class="btn btn-primary" name="published" value="on">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% translate "Publicar" %}</button>{% endif %}</form>
+    {% if standing.address %}{% include "skeleton/web/components/copy-button.html" with value=standing.address label=_("Copiar endereço") only %}{% endif %}
+    {% if state.published %}<details class="more-menu"><summary class="btn btn-secondary btn-icon" aria-label="{% translate "Mais ações" %}" data-tooltip="{% translate "Mais ações" %}">{% include "skeleton/web/components/icon.html" with name="ellipsis" class="size-5" %}</summary><div class="more-menu-panel"><form method="post" action="{{ publish_url }}">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}"><button type="submit" class="nav-link" name="published" value="off">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Despublicar" %}</button></form></div></details>
+    {% else %}<form method="post" action="{{ publish_url }}">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}"><button type="submit" class="btn btn-primary" name="published" value="on">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% translate "Publicar página" %}</button></form>{% endif %}
   </nav>
 </div>
 {% include "skeleton/web/components/settings-tabs.html" %}
-<p class="mb-4 text-sm/6">{% translate "Situação:" %} {% if state.published %}{{ "published"|status_badge }}{% else %}{{ "unpublished"|status_badge }}{% endif %}</p>
-{% if editor.notice %}<div class="message warning mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{{ editor.notice }}{% if editor.notice_link %} <a href="{{ editor.notice_link.1 }}">{{ editor.notice_link.0 }}</a>{% endif %}</div></div>{% endif %}
 {% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível concluir") extra_class="mb-4" %}
+{% if standing.now %}{% with now=standing.now %}<div class="mb-6">{% include "skeleton/web/components/now-panel.html" with eyebrow=now.eyebrow title=now.title detail=now.detail primary=now.primary secondary=now.secondary %}</div>{% endwith %}{% endif %}
+{% if standing.address %}<div class="message success mb-4" role="note">{% include "skeleton/web/components/icon.html" with name="check-circle" %}<div class="min-w-0 break-words">{% translate "Visível em" %} <a href="{{ standing.address }}">{{ standing.address }}</a>. {% translate "Mudanças nos blocos aparecem na hora." %}</div></div>{% endif %}
 
 {% if landing and landing.options or landing.key %}<section aria-labelledby="page-landing" class="card mb-6">
   <h2 id="page-landing" class="section-heading">{% translate "Modelo da página" %}</h2>
-  <p class="text-sm/6 text-body-subtle">{% translate "Uma landing page é uma página pronta, com desenho próprio, que você completa com os seus textos. Enquanto ela estiver escolhida, os blocos abaixo ficam guardados e não aparecem." %}</p>
-  {% if landing.missing %}<div class="message warning mt-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "A landing page escolhida não está mais disponível. Os blocos abaixo aparecem no lugar dela; se ela voltar, a página volta sozinha." %}</div></div>{% endif %}
+  <p class="text-sm/6 text-body-subtle">{% translate "Uma página pronta (landing page) já vem desenhada e você completa com os seus textos. Enquanto ela estiver em uso, os blocos abaixo ficam guardados e não aparecem." %}</p>
+  {% if landing.missing %}<div class="message warning mt-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "A página pronta escolhida não está mais disponível. Os blocos abaixo aparecem no lugar dela; se ela voltar, a página volta sozinha." %}</div></div>{% endif %}
   <form method="post" action="{{ landing.choose_url }}" class="mt-4">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">
     <label class="mb-2 block text-sm font-medium text-heading" for="page-landing-key">{% translate "Modelo" %}</label>
-    <div class="toolbar"><select id="page-landing-key" name="key"><option value="">{% translate "Blocos" %}</option>{% if landing.missing %}<option value="{{ landing.key }}" selected>{% translate "Landing page indisponível" %}</option>{% endif %}{% for item in landing.options %}<option value="{{ item.key }}"{% if item.key == landing.key %} selected{% endif %}>{{ item.name }}{% if item.app_name %} · {{ item.app_name }}{% endif %}</option>{% endfor %}</select>
+    <div class="toolbar"><select id="page-landing-key" name="key"><option value="">{% translate "Blocos" %}</option>{% if landing.missing %}<option value="{{ landing.key }}" selected>{% translate "Página pronta indisponível" %}</option>{% endif %}{% for item in landing.options %}<option value="{{ item.key }}"{% if item.key == landing.key %} selected{% endif %}>{{ item.name }}{% if item.app_name %} · {{ item.app_name }}{% endif %}</option>{% endfor %}</select>
     <button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Usar este modelo" %}</button>
     {% if landing.fields_url %}<a class="btn btn-secondary" href="{{ landing.fields_url }}">{% include "skeleton/web/components/icon.html" with name="pencil" class="size-4" only %}{% translate "Editar o conteúdo" %}</a>{% endif %}</div>
   </form>
@@ -33,26 +36,28 @@ revisão lida (CAS). A autorização é da view concreta que monta o PageEditor.
 
 <section aria-labelledby="page-blocks" class="mb-6">
   <h2 id="page-blocks" class="section-heading">{% translate "Blocos" %}</h2>
-  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">#</th><th scope="col">{% translate "Tipo" %}</th><th scope="col">{% translate "Conteúdo" %}</th><th scope="col" class="col-actions">{% translate "Ações" %}</th></tr></thead><tbody>
-  {% for row in rows %}<tr><td data-label="{% translate "#" %}" class="tabular-nums">{{ row.number }}</td><td data-label="{% translate "Tipo" %}">{{ row.label }}</td><td data-label="{% translate "Conteúdo" %}" class="break-words [overflow-wrap:anywhere]">{{ row.summary|default:"—" }}</td>
-  <td data-label="{% translate "Ações" %}" class="col-actions"><div class="row-actions">
-    <a class="btn btn-secondary btn-sm" href="{{ row.edit_url }}">{% include "skeleton/web/components/icon.html" with name="pencil" %}{% translate "Editar" %}<span class="sr-only"> {% blocktranslate trimmed with number=row.number %}o bloco {{ number }}{% endblocktranslate %}</span></a>
-    {% if not row.first %}<form method="post" action="{{ row.move_url }}">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}"><button type="submit" class="btn btn-secondary btn-sm" name="direction" value="up">{% include "skeleton/web/components/icon.html" with name="updates"|concept_icon class="size-4" only %}{% translate "Subir" %}<span class="sr-only"> {% blocktranslate trimmed with number=row.number %}o bloco {{ number }}{% endblocktranslate %}</span></button></form>{% endif %}
-    {% if not row.last %}<form method="post" action="{{ row.move_url }}">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}"><button type="submit" class="btn btn-secondary btn-sm" name="direction" value="down">{% include "skeleton/web/components/icon.html" with name="chevron-down" class="size-4" only %}{% translate "Descer" %}<span class="sr-only"> {% blocktranslate trimmed with number=row.number %}o bloco {{ number }}{% endblocktranslate %}</span></button></form>{% endif %}
-    <a class="btn btn-danger-outline btn-sm" href="{{ row.delete_url }}">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Excluir" %}<span class="sr-only"> {% blocktranslate trimmed with number=row.number %}o bloco {{ number }}{% endblocktranslate %}</span></a>
+  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Bloco" %}</th><th scope="col">{% if editor.kind == "organization_home" %}{% translate "O que mostra" %}{% else %}{% translate "Conteúdo" %}{% endif %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+  {% for row in rows %}<tr><td data-label="{% translate "Bloco" %}"><span class="cell-primary">{{ row.label }}</span><span class="cell-secondary">{% blocktranslate trimmed with number=row.number %}Bloco {{ number }}{% endblocktranslate %}</span></td><td data-label="{% if editor.kind == "organization_home" %}{% translate "O que mostra" %}{% else %}{% translate "Conteúdo" %}{% endif %}" class="break-words [overflow-wrap:anywhere]">{{ row.summary|default:"—" }}</td>
+  <td data-label="" class="col-actions"><div class="row-actions">
+    <a class="btn btn-soft btn-sm" href="{{ row.edit_url }}">{% include "skeleton/web/components/icon.html" with name="pencil" class="size-4" only %}{% translate "Editar" %}<span class="sr-only"> {% blocktranslate trimmed with number=row.number %}o bloco {{ number }}{% endblocktranslate %}</span></a>
+    <details class="more-menu"><summary class="btn btn-secondary btn-icon btn-sm" aria-label="{% blocktranslate trimmed with number=row.number %}Mais ações do bloco {{ number }}{% endblocktranslate %}" data-tooltip="{% translate "Mais ações" %}">{% include "skeleton/web/components/icon.html" with name="ellipsis" class="size-4" only %}</summary><div class="more-menu-panel">
+      {% if not row.first %}<form method="post" action="{{ row.move_url }}">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}"><button type="submit" class="nav-link" name="direction" value="up">{% include "skeleton/web/components/icon.html" with name="updates"|concept_icon class="size-4" only %}{% translate "Subir" %}</button></form>{% endif %}
+      {% if not row.last %}<form method="post" action="{{ row.move_url }}">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}"><button type="submit" class="nav-link" name="direction" value="down">{% include "skeleton/web/components/icon.html" with name="chevron-down" class="size-4" only %}{% translate "Descer" %}</button></form>{% endif %}
+      {% if not row.first or not row.last %}<div class="dropdown-separator" role="separator"></div>{% endif %}
+      <a class="nav-link menu-item-danger" href="{{ row.delete_url }}">{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Excluir" %}</a></div></details>
   </div></td></tr>
-  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum bloco.") hint=_("Acrescente o primeiro abaixo.") icon="public_page"|concept_icon %}{% endfor %}
+  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum bloco.") hint=_("Acrescente o primeiro abaixo.") icon="public_page"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </section>
 
 <section aria-labelledby="page-add" class="card">
-  <h2 id="page-add" class="section-heading">{% translate "Acrescentar bloco" %}</h2>
-  <form method="get" action="{{ add_url }}" class="toolbar">
-    <label class="sr-only" for="page-add-type">{% translate "Tipo de bloco" %}</label>
-    <select id="page-add-type" name="type">{% for item in block_types %}<option value="{{ item.type }}">{{ item.label }}</option>{% endfor %}</select>
-    <button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Acrescentar bloco" %}</button>
+  <h2 id="page-add" class="section-heading">{% translate "Novo bloco" %}</h2>
+  <form method="get" action="{{ add_url }}">
+    <label class="mb-2 block text-sm font-medium text-heading" for="page-add-type">{% translate "Tipo de bloco" %}</label>
+    <div class="toolbar"><select id="page-add-type" name="type">{% for item in block_types %}<option value="{{ item.type }}">{{ item.label }}</option>{% endfor %}</select>
+    <button type="submit" class="btn btn-soft">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Acrescentar bloco" %}</button></div>
   </form>
-  <p class="helptext mt-3">{% translate "Os blocos são texto simples: nada de HTML nem Markdown. Até 20 blocos por página." %}</p>
+  <p class="helptext mt-3">{% translate "Texto simples, até 20 blocos." %}{% if editor.blocks_help %} {{ editor.blocks_help }}{% endif %}</p>
 </section>
 </div>
 {% endblock %}

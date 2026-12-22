@@ -1,6 +1,6 @@
 {% extends "skeleton/web/platform/updates/base.html" %}
 {% load i18n skeleton_format skeleton_deferred %}{% comment %}Atualizações da plataforma (#822): o núcleo e o agente, o próximo passo e o que aguarda aprovação. Os detalhes técnicos ficam recolhidos. A página só lê o banco; o que vem do agente chega depois, em regiões adiadas (#1165).{% endcomment %}
-{% block toolbar %}{% include "skeleton/web/platform/updates/check-button.html" %}{% endblock %}
+{% block toolbar %}{% url "platform:updates-upload" as upload_url %}{% url "platform:updates-agent-settings" as settings_url %}{% include "skeleton/web/platform/updates/more-menu.html" %}{% include "skeleton/web/platform/updates/check-button.html" %}{% endblock %}
 {% block step %}
 {% include "skeleton/web/platform/updates/pending.html" %}
 {% if target %}{% deferred_region "platform:updates-panel-platform-target" target=target label=_("Consultando o agente de deployment…") title=_("Ver o núcleo e o agente") %}{% else %}{% deferred_region "platform:updates-panel-platform" label=_("Consultando o agente de deployment…") title=_("Ver o núcleo e o agente") %}{% endif %}

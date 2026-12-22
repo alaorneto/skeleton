@@ -31,7 +31,16 @@ from django.views.decorators.csrf import csrf_protect
 from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.common.page_blocks import BLOCK_LABELS, BLOCK_TYPES, FIELDS, PageState
 
-__all__ = ["OPERATIONS", "PageEditor", "PageStore", "dispatch", "editor_route_names", "editor_urls"]
+__all__ = [
+    "OPERATIONS",
+    "PageEditor",
+    "PageStanding",
+    "PageStore",
+    "dispatch",
+    "editor_page",
+    "editor_route_names",
+    "editor_urls",
+]
 
 OPERATIONS = ("index", "preview", "publish", "landing", "fields", "add", "edit", "move", "delete")
 STALE = gettext_lazy("Esta página foi alterada por outra pessoa. Recarregue para ver a versão atual.")
@@ -43,6 +52,19 @@ class PageStore(Protocol):
     def load(self) -> PageState: ...
 
     def save(self, *, document: dict[str, Any], published: bool, expected_revision: int) -> PageState: ...
+
+
+@dataclass(frozen=True)
+class PageStanding:
+    """Where the page stands for its readers (#1489): the badge, the next step and the address it is on.
+
+    ``badge`` is a code of ``status_badge``, ``now`` the context of
+    ``now-panel.html`` and ``address`` the URL that already shows the page.
+    """
+
+    badge: str
+    now: Mapping[str, Any] | None = None
+    address: str = ""
 
 
 @dataclass(frozen=True)
@@ -59,8 +81,9 @@ class PageEditor:
     eyebrow: Any = ""
     description: Any = ""
     widget_choices: tuple[tuple[str, Any], ...] = ()
-    notice: Any = ""
-    notice_link: tuple[Any, str] | None = None
+    crumbs: tuple[Mapping[str, Any], ...] = ()  # What comes before this page in the breadcrumbs of its forms.
+    blocks_help: Any = ""  # What the readers see without a published page; "" keeps only the block limit.
+    standing: Callable[[PageState], PageStanding] | None = None
     extra_context: Mapping[str, Any] = field(default_factory=dict)
     scope: str = ""  # The landing pages this page may use; "" for a page made only of blocks.
 
@@ -209,6 +232,28 @@ def _place_errors(form: forms.Form, error: ValidationError, index: int | None) -
 # --------------------------------------------------------------------------- screens
 
 
+# What a block without text of its own shows to each reader (#1489).
+BLOCK_NOTES = {
+    "apps": gettext_lazy("Só os aplicativos que a pessoa usa"),
+    "tasks": gettext_lazy("As tarefas de cada pessoa"),
+    "notifications": gettext_lazy("Os avisos de cada pessoa"),
+    "plans": gettext_lazy("Os planos oferecidos no cadastro"),
+}
+
+
+def block_text(block: Mapping[str, Any]) -> list[str]:
+    """Every text of the block, in the order of its fields: what is lost when it goes away."""
+    lines: list[str] = []
+    for spec in FIELDS.get(str(block.get("type", "")), ()):
+        value = block.get(spec.name)
+        if spec.kind in ("links", "pairs"):
+            keys = ("label", "url") if spec.kind == "links" else ("title", "text")
+            lines.extend(": ".join(item[key] for key in keys if item.get(key)) for item in value or [])
+        elif spec.kind not in ("bool", "widget") and isinstance(value, str) and value.strip():
+            lines.append(value)
+    return lines
+
+
 def summary(block: Mapping[str, Any], widget_labels: Mapping[str, Any]) -> str:
     """A short plain-text line that tells blocks apart in the editor list."""
     if block.get("type") == "widget":
@@ -222,7 +267,7 @@ def summary(block: Mapping[str, Any], widget_labels: Mapping[str, Any]) -> str:
         return ", ".join(item.get("title", "") for item in block.get("items", []))[:80]
     if block.get("type") == "links":
         return ", ".join(item.get("label", "") for item in block.get("items", []))[:80]
-    return ""
+    return str(BLOCK_NOTES.get(str(block.get("type", "")), ""))
 
 
 def _context(request: Any, editor: PageEditor, state: PageState, **extra: Any) -> dict[str, Any]:
@@ -255,6 +300,7 @@ def _context(request: Any, editor: PageEditor, state: PageState, **extra: Any) -
         "publish_url": editor.url("publish"),
         "preview_url": editor.url("preview"),
         "landing": _landing_context(editor, state) if editor.scope else None,
+        "standing": editor.standing(state) if editor.standing is not None else None,
         **extra,
     }
 
@@ -276,9 +322,23 @@ def _landing_context(editor: PageEditor, state: PageState) -> dict[str, Any]:
     }
 
 
+def _crumbs(editor: PageEditor, label: Any) -> list[dict[str, Any]]:
+    """The way back from a form of the editor: the area, the page and this screen."""
+    return [
+        *({"label": item["label"], "url": item["url"]} for item in editor.crumbs),
+        {"label": editor.title, "url": editor.url("index")},
+        {"label": label},
+    ]
+
+
 def _with_blocks(state: PageState, blocks: list[dict[str, Any]]) -> dict[str, Any]:
     """The document with other blocks; whatever else it holds (the landing page) stays."""
     return {**state.document, "version": state.document.get("version", 1), "blocks": blocks}
+
+
+def editor_page(request: Any, editor: PageEditor, *, error: Any, status: int) -> HttpResponse:
+    """The editor as it is now with a refusal on top, for a write that lives outside ``dispatch``."""
+    return _index(request, editor, editor.store.load(), error=error, status=status)
 
 
 def _index(request: Any, editor: PageEditor, state: PageState, *, error: Any = "", status: int = 200) -> HttpResponse:
@@ -304,7 +364,15 @@ def _block_page(
         action = editor.url("edit", index=index)
         title = gettext("Editar bloco %(number)d: %(label)s") % {"number": index + 1, "label": BLOCK_LABELS[block_type]}
     context = _context(
-        request, editor, state, form=form, block_type=block_type, form_action=action, form_title=title, index=index
+        request,
+        editor,
+        state,
+        form=form,
+        block_type=block_type,
+        form_action=action,
+        form_title=title,
+        index=index,
+        breadcrumbs=_crumbs(editor, title),
     )
     return render(request, "skeleton/web/pages/editor-block.html", context, status=status)
 
@@ -458,14 +526,19 @@ def _delete(request: Any, editor: PageEditor, index: int | None) -> HttpResponse
     state = editor.store.load()
     if request.method in SAFE:
         index, block = _existing(state, index)
+        label = BLOCK_LABELS.get(block["type"], block["type"])
+        about = "" if block["type"] in BLOCK_NOTES else summary(block, dict(editor.widget_choices))
+        title = gettext("Excluir o bloco %(name)s") % {"name": about or label}
         context = _context(
             request,
             editor,
             state,
-            block_label=BLOCK_LABELS.get(block["type"], block["type"]),
-            block_summary=summary(block, dict(editor.widget_choices)),
+            form_title=title,
+            block_label=label,
+            block_lines=block_text(block),
             number=index + 1,
             delete_action=editor.url("delete", index=index),
+            breadcrumbs=_crumbs(editor, gettext("Excluir bloco")),
         )
         return render(request, "skeleton/web/pages/editor-delete.html", context)
     if request.method != "POST":
@@ -583,7 +656,14 @@ def landing_form_class(landing: Any, values: Mapping[str, Any], scope: str) -> t
 
 
 def _fields_page(request: Any, editor: PageEditor, state: PageState, form: Any, status: int = 200) -> HttpResponse:
-    context = _context(request, editor, state, form=form, form_action=editor.url("fields"))
+    context = _context(
+        request,
+        editor,
+        state,
+        form=form,
+        form_action=editor.url("fields"),
+        breadcrumbs=_crumbs(editor, gettext("Conteúdo da página pronta")),
+    )
     return render(request, "skeleton/web/pages/editor-landing.html", context, status=status)
 
 

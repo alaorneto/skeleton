@@ -18,17 +18,21 @@ from .page_editor import editor_route_names
 
 __all__ = [
     "ACCESS_SECTIONS",
+    "FLOW_TASK_ROUTES",
     "SETTINGS_AREAS",
     "SETTINGS_GROUPS",
     "SETTINGS_ROUTE_NAMES",
     "SETTINGS_SECTIONS",
     "SettingsArea",
     "SettingsItem",
+    "administers",
     "app_settings_entries",
     "can_open_settings",
     "navigation_facts",
+    "organization_menu",
     "organization_shell",
     "settings_current",
+    "settings_home_url",
     "settings_navigation",
     "settings_rail",
 ]
@@ -60,7 +64,7 @@ ACCESS_SECTIONS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
         (
             ("roles", gettext_lazy("Papéis")),
             ("table-permissions", gettext_lazy("Permissões de tabelas")),
-            ("record-grants", gettext_lazy("Concessões de registros")),
+            ("record-grants", gettext_lazy("Acessos a um registro")),
         ),
     ),
 )
@@ -98,7 +102,8 @@ class SettingsArea:
     """One area of the settings rail (#1323): its screens are the tabs of the area.
 
     ``section`` is the heading the area sits under in the rail (a key of ``SETTINGS_SECTIONS``; empty
-    for the areas on top, beside "Visão geral"). ``icon`` is a concept of ``CONCEPT_ICONS``. An area
+    for the areas on top, beside "Visão geral"). An app adds sections and areas of its own by its
+    manifest (``runtime.administration``, #1483), never here. ``icon`` is a concept of ``CONCEPT_ICONS``. An area
     whose items are all closed to the person leaves the rail, and a section without areas too.
     """
 
@@ -109,16 +114,29 @@ class SettingsArea:
     items: tuple[SettingsItem, ...]
 
 
-# The headings of the settings rail (#1323), in order.
+# The headings of the settings rail (#1323, #1483), in order; what is rarely changed comes last. The
+# sections that apps declare stand above "Pessoas e acesso", with "Organização" after it.
 SETTINGS_SECTIONS: tuple[tuple[str, Any], ...] = (
     ("organization", gettext_lazy("Organização")),
     ("people", gettext_lazy("Pessoas e acesso")),
-    ("resources", gettext_lazy("Recursos")),
+    ("advanced", gettext_lazy("Avançado")),
 )
+# Resources of ``ACCESS_SECTIONS`` reached from the list they belong to, never a tab of the area (#1483).
+_ACCESS_WITHOUT_TAB = frozenset({"member-roles", "group-members", "group-roles", "table-permissions"})
 
 # The settings area of an organization (#621) as areas with tabs (#1323), the way ``/platform/`` is
 # organized (#1277): the rail shows areas, the sister screens of an area are its tabs. Only the links
 # move here: every target view keeps its own authorization.
+# The steps of an import belong to the same screen of the area (#1488).
+_TRANSFER_ROUTES = (
+    "transfer:list",
+    "transfer:import-start",
+    "transfer:import",
+    "transfer:detail",
+    "transfer:lines",
+    "transfer:errors",
+    "transfer:apply",
+)
 SETTINGS_AREAS: tuple[SettingsArea, ...] = (
     # What concerns the person themself (#1029): open to every member, so "Configuração" always shows.
     # Notifications and the account are the person's own pages, valid in every organization.
@@ -185,7 +203,7 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
                 gettext_lazy("Página pública"),
                 "public_page",
                 "organization_admin",
-                editor_route_names("organization-page-public", "web"),
+                (*editor_route_names("organization-page-public", "web"), "web:organization-page-public-address"),
             ),
             # The configurable internal home (#624).
             SettingsItem(
@@ -219,7 +237,7 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
             ),
             SettingsItem(
                 "documents:templates",
-                gettext_lazy("Templates de documento"),
+                gettext_lazy("Modelos de documento"),
                 "documents",
                 "documents.manage",
                 (
@@ -271,11 +289,26 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
         (
             SettingsItem("web:access-list", gettext_lazy("Pessoas"), "people", "access:people"),
             SettingsItem(
+                "web:join-requests",
+                gettext_lazy("Solicitações"),
+                "join_requests",
+                "admission.decide",
+                ("web:join-requests", "web:join-request-decide", "web:join-request-approve"),
+            ),
+            SettingsItem(
+                "web:join-links",
+                gettext_lazy("Links de ingresso"),
+                "join_links",
+                "invitations.manage",
+                ("web:join-links", "web:join-link-revoke"),
+            ),
+            SettingsItem(
                 "web:external",
                 gettext_lazy("Pessoas externas"),
                 "external_people",
                 "external.manage",
                 ("web:external", "web:external-access-revoke", "web:external-invitation-revoke"),
+                tab=False,  # Who uses the portal is not a member: a link of the list of people.
             ),
         ),
     ),
@@ -293,33 +326,18 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
         "people",
         (SettingsItem("web:access-list", gettext_lazy("Papéis e permissões"), "roles", "access:roles"),),
     ),
-    # How new people come in (requests, links, the policy and the verified email domains) and how
-    # people prove who they are here: who must enrol MFA (#740) and the login providers. One area,
-    # so the rail fits a 900 px window without scrolling (#1323).
+    # The rules of who comes in (the policy and the verified email domains) and how people prove who
+    # they are here: who must enrol MFA (#740) and the login providers.
     SettingsArea(
         "admission",
-        gettext_lazy("Entrada e segurança"),
+        gettext_lazy("Segurança"),
         "security",
         "people",
         (
-            SettingsItem(
-                "web:join-requests",
-                gettext_lazy("Solicitações"),
-                "join_requests",
-                "admission.decide",
-                ("web:join-requests", "web:join-request-decide"),
-            ),
-            SettingsItem(
-                "web:join-links",
-                gettext_lazy("Links de ingresso"),
-                "join_links",
-                "invitations.manage",
-                ("web:join-links", "web:join-link-revoke"),
-            ),
-            SettingsItem("web:admission", gettext_lazy("Política"), "admission", "admission.configure"),
+            SettingsItem("web:admission", gettext_lazy("Entrada"), "admission", "admission.configure"),
             SettingsItem(
                 "web:verified-domains",
-                gettext_lazy("Domínios verificados"),
+                gettext_lazy("Domínios de e-mail"),
                 "email_domains",
                 "admission.configure",
                 ("web:verified-domains", "web:verified-domain-action"),
@@ -327,7 +345,7 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
             SettingsItem("web:organization-security", gettext_lazy("Dois fatores"), "security", "organization_admin"),
             SettingsItem(
                 "web:identity",
-                gettext_lazy("Provedores de identidade"),
+                gettext_lazy("Provedores de login"),
                 "identity",
                 "identity.configure",
                 ("web:identity", "web:identity-admission"),
@@ -338,7 +356,7 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
         "applications",
         gettext_lazy("Aplicativos"),
         "apps",
-        "resources",
+        "advanced",
         (
             SettingsItem(
                 "application-list",
@@ -350,6 +368,8 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
                     "application-admin",
                     "application-admin-screen",
                     "application-configuration",
+                    "application-people",
+                    "application-secrets",
                     "application-suite-configuration",
                 ),
             ),
@@ -358,7 +378,7 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
                 gettext_lazy("Configuração inicial"),
                 "configuration",
                 "setup_wizard",
-                ("web:organization-setup",),
+                ("web:organization-setup", "web:setup-team"),
                 description=gettext_lazy("Passos iniciais das apps para deixar a organização pronta para uso."),
                 tab=False,  # A step-by-step flow: a button of the apps screen and of the overview.
             ),
@@ -368,7 +388,7 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
         "flows",
         gettext_lazy("Fluxos"),
         "flows",
-        "resources",
+        "advanced",
         (
             SettingsItem(
                 "flows:catalog",
@@ -405,10 +425,29 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
         ),
     ),
     SettingsArea(
+        "data",
+        gettext_lazy("Dados e histórico"),
+        "tables",
+        "advanced",
+        (
+            # Every member may open both by their address; the area is for whom looks after the data.
+            SettingsItem("web:catalog", gettext_lazy("Registros"), "tables", "audit"),
+            SettingsItem(
+                "transfer:list",
+                gettext_lazy("Importações e exportações"),
+                "transfers",
+                "audit",
+                _TRANSFER_ROUTES,
+                gettext_lazy("Arquivos que você pediu e o andamento de cada um."),
+            ),
+            SettingsItem("web:audit", gettext_lazy("Auditoria"), "audit", "audit"),
+        ),
+    ),
+    SettingsArea(
         "integrations",
         gettext_lazy("Integrações"),
         "webhooks",
-        "resources",
+        "advanced",
         (
             SettingsItem(
                 "integrations:webhooks",
@@ -438,16 +477,6 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
                     "integrations:service-token-revoke",
                 ),
             ),
-        ),
-    ),
-    SettingsArea(
-        "data",
-        gettext_lazy("Dados"),
-        "tables",
-        "resources",
-        (
-            SettingsItem("web:catalog", gettext_lazy("Tabelas"), "tables", "member"),
-            SettingsItem("web:audit", gettext_lazy("Auditoria"), "audit", "audit"),
         ),
     ),
 )
@@ -502,10 +531,18 @@ SETTINGS_ROUTE_NAMES: frozenset[str] = frozenset(
         "web:access-edit",
         "web:access-delete",
         "web:invitation-resend",
+        "web:member-copy",
+        "web:member-tasks",
+        "web:group-people",
         *(item.url_name for _, _, items in SETTINGS_GROUPS for item in items),
         *(route for _, _, items in SETTINGS_GROUPS for item in items for route in item.routes),
     }
 )
+
+
+# Screens of the settings area that also serve whom does not administer: they keep the organization's
+# menu, unless the area is open to the person (#1483).
+_SHARED_ROUTES = frozenset({"web:catalog", *_TRANSFER_ROUTES})
 
 
 def _gate_open(gate: str, facts: dict[str, Any]) -> bool:
@@ -538,17 +575,18 @@ def settings_navigation(
 ) -> list[dict[str, Any]]:
     """The areas of the settings area with only the tabs this person sees (no query of its own).
 
-    Each area (#1323) is ``{id, label, icon, section, section_label, url, current, items}``: ``items``
-    are its screens, each ``{label, icon, description, url, current, tab}`` (``tab`` false for a way
-    out of the area: a page of the person, a step-by-step flow); ``url`` is the first tab the person
-    may open and ``current`` says the screen belongs to the area. An
-    item of ``access:<section>`` becomes one tab per resource of that section the person may list.
-    An area without tabs is left out. ``app_entries`` (``app_settings_entries``) become the last
-    groups (#1058), with ``list`` set, because their entries are screens of different apps and each
-    one stays a link of the rail: one per installed suite with entries (#1141; its name and icon,
-    the suite's own settings page first, then its members' screens in the manifest's order) and
-    then "Apps" with the standalone apps. When one of them is the current page, it is the only
-    entry marked.
+    Each area (#1323) is ``{id, label, icon, icon_svg, section, section_label, url, current, items}``:
+    ``items`` are its screens, each ``{label, icon, description, url, current, tab}`` (``tab`` false for
+    a way out of the area: a page of the person, a step-by-step flow, a list reached from another);
+    ``url`` is the first tab the person may open and ``current`` says the screen belongs to the area. An
+    item of ``access:<section>`` becomes one entry per resource of that section the person may list.
+    An area without tabs is left out.
+
+    ``app_entries`` (``app_settings_entries``) that name an area an effective app declares become the
+    tabs of that area (#1483), whatever app each one comes from. The others are the last groups
+    (#1058), with ``list`` set: one per installed suite with entries (#1141) and then "Apps". Whoever
+    has the "Aplicativos" area finds them there and in the overview, so ``rail`` is false and the
+    screen marks that area; whoever has not keeps them as links of the rail.
     """
     from skeleton.system.setup_wizard import all_setup_steps, effective_setup_steps
     from skeleton.tenancy.site_domains import custom_domains_enabled
@@ -556,102 +594,195 @@ def settings_navigation(
     has_setup_wizard = bool(
         all_setup_steps() and current_context().organization_id is not None and effective_setup_steps()
     )
-    sections = {section["id"]: section for section in access_sections}
     facts = {
         "capabilities": capabilities,
         "is_admin": is_admin,
         "table_permissions": table_permissions,
-        "access_sections": sections,
+        "access_sections": {section["id"]: section for section in access_sections},
         "custom_domains": custom_domains_enabled(),
         "billing": bool(getattr(settings, "SKELETON_BILLING_ENABLED", False)),
         "setup_wizard": has_setup_wizard,
     }
-    in_area = view_name in SETTINGS_ROUTE_NAMES
     section_labels = dict(SETTINGS_SECTIONS)
     groups: list[dict[str, Any]] = []
     for area in SETTINGS_AREAS:
-        entries: list[dict[str, Any]] = []
-        for item in area.items:
-            if not _gate_open(item.gate, facts):
-                continue
-            if item.gate.startswith("access:"):
-                # One tab per resource of the section (Membros, Convites...), already filtered.
-                entries.extend(
-                    {
-                        "label": tab["label"],
-                        "icon": item.icon,
-                        "description": item.description,
-                        "url": tab["url"],
-                        "current": bool(tab["current"]) and in_area,
-                        "tab": True,
-                    }
-                    for tab in sections[item.gate.removeprefix("access:")]["tabs"]
+        entries = _area_entries(area, organization_id, view_name, facts)
+        if entries:
+            groups.append(
+                _area_group(
+                    area.key, area.label, area.icon, area.section, section_labels.get(area.section, ""), entries
                 )
-                continue
-            if item.personal:
-                url, current = reverse(item.url_name), False
-            else:
-                url = reverse(item.url_name, kwargs={"organization_id": organization_id})
-                current = view_name in (item.routes or (item.url_name,))
-            entries.append(
+            )
+    own_sections, own_areas, loose = _app_areas(app_entries or [])
+    if any(entry["current"] for entry in app_entries or []):
+        for group in groups:  # The apps panel also claims the screen's route: one mark only.
+            group["current"] = False
+            for entry in group["items"]:
+                entry["current"] = False
+    rank = {"": 0}
+    order = (*own_sections, *(("people", "organization", "advanced") if own_sections else section_labels))
+    rank.update((name, position) for position, name in enumerate(order, start=1))
+    groups = sorted([*groups, *own_areas], key=lambda group: rank[group["section"]])
+    in_applications = next((group for group in groups if group["id"] == "applications"), None)
+    if in_applications is not None and any(entry["current"] for entry in loose):
+        in_applications["current"] = True
+    return [*groups, *_loose_groups(loose, rail=in_applications is None)]
+
+
+def _area_entries(
+    area: SettingsArea, organization_id: Any, view_name: str, facts: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """The screens of one core area whose gate the person passes."""
+    in_area = view_name in SETTINGS_ROUTE_NAMES
+    entries: list[dict[str, Any]] = []
+    for item in area.items:
+        if not _gate_open(item.gate, facts):
+            continue
+        if item.gate.startswith("access:"):
+            # One entry per resource of the section (Membros, Convites...), already filtered.
+            section = facts["access_sections"][item.gate.removeprefix("access:")]
+            entries.extend(
                 {
-                    "label": item.label,
+                    "label": tab["label"],
                     "icon": item.icon,
                     "description": item.description,
-                    "url": url,
-                    "current": current,
-                    # A page of the person or a flow: a link of the area's own screen, never a tab.
-                    "tab": item.tab and not item.personal,
+                    "url": tab["url"],
+                    "current": bool(tab["current"]) and in_area,
+                    "tab": tab["resource"] not in _ACCESS_WITHOUT_TAB,
                 }
+                for tab in section["tabs"]
             )
-        if not entries:
             continue
-        inside = [entry for entry in entries if entry["tab"]] or entries
-        groups.append(
+        if item.personal:
+            url, current = reverse(item.url_name), False
+        else:
+            url = reverse(item.url_name, kwargs={"organization_id": organization_id})
+            current = view_name in (item.routes or (item.url_name,))
+        entries.append(
             {
-                "id": area.key,
-                "label": area.label,
-                "icon": area.icon,
-                "section": area.section,
-                "section_label": section_labels.get(area.section, ""),
-                "url": inside[0]["url"],
-                "current": any(entry["current"] for entry in entries),
-                "items": entries,
+                "label": item.label,
+                "icon": item.icon,
+                "description": item.description,
+                "url": url,
+                "current": current,
+                # A page of the person or a flow: a link of the area's own screen, never a tab.
+                "tab": item.tab and not item.personal,
             }
         )
-    if app_entries:
-        if any(entry["current"] for entry in app_entries):
-            for group in groups:  # The apps panel also claims the screen's route: one mark only.
-                group["current"] = False
-                for entry in group["items"]:
-                    entry["current"] = False
-        from skeleton.system.suites import group_by_suite
+    return entries
 
-        for group in group_by_suite(app_entries):
-            suite = group["suite"]
-            if suite is None:
-                if group["entries"]:
-                    groups.append(
-                        {"id": "apps", "label": gettext_lazy("Apps"), "items": group["entries"], "list": True}
-                    )
-                continue
-            groups.append(
-                {
-                    "id": "suite-" + suite["suite_id"].replace(".", "-"),
-                    "label": suite["name"],
-                    "icon_svg": suite["icon_svg"],
-                    "items": group["entries"],
-                    "list": True,
-                }
+
+def _area_group(
+    key: str,
+    label: Any,
+    icon: str,
+    section: str,
+    section_label: Any,
+    entries: list[dict[str, Any]],
+    *,
+    icon_svg: Any = "",
+) -> dict[str, Any]:
+    inside = [entry for entry in entries if entry["tab"]] or entries
+    return {
+        "id": key,
+        "label": label,
+        "icon": icon,
+        "icon_svg": icon_svg,
+        "section": section,
+        "section_label": section_label,
+        "url": inside[0]["url"],
+        "current": any(entry["current"] for entry in entries),
+        "items": entries,
+    }
+
+
+def _app_areas(
+    app_entries: list[dict[str, Any]],
+) -> tuple[list[str], list[dict[str, Any]], list[dict[str, Any]]]:
+    """``(section names, area groups, loose entries)`` of the app screens (#1483).
+
+    A screen names its area by text only, so an area that no effective app declares leaves the
+    screen loose, as before. Tabs follow the ``order`` of each screen, whatever app it comes from.
+    """
+    if not any(entry.get("settings_area") for entry in app_entries):
+        return [], [], app_entries
+    from skeleton.system.administration import effective_settings_areas
+    from skeleton.system.app_icons import entry_icon
+
+    sections, areas = effective_settings_areas()
+    loose = [entry for entry in app_entries if entry.get("settings_area") not in areas]
+    groups = []
+    for name, (manifest, area) in areas.items():
+        tabs = [entry for entry in app_entries if entry.get("settings_area") == name]
+        if not tabs:
+            continue
+        tabs.sort(key=lambda entry: entry["order"])
+        icon = entry_icon(manifest, area)
+        groups.append(
+            _area_group(
+                name.replace(".", "-"),
+                area.label,
+                icon.concept,
+                area.section,
+                sections[area.section][1].label,
+                [{**entry, "tab": True} for entry in tabs],
+                icon_svg=icon.markup,
             )
+        )
+        if area.description and len(tabs) == 1:
+            groups[-1]["items"][0]["description"] = area.description
+    used = {group["section"] for group in groups}
+    return [name for name in sections if name in used], groups, loose
+
+
+def _loose_groups(entries: list[dict[str, Any]], *, rail: bool) -> list[dict[str, Any]]:
+    """The app screens outside every area: one group per suite with entries, then "Apps"."""
+    if not entries:
+        return []
+    from skeleton.system.suites import group_by_suite
+
+    groups: list[dict[str, Any]] = []
+    for group in group_by_suite(entries):
+        suite = group["suite"]
+        if suite is not None:
+            identity = "suite-" + suite["suite_id"].replace(".", "-")
+            label, icon_svg = suite["name"], suite["icon_svg"]
+        elif group["entries"]:
+            identity, label, icon_svg = "apps", gettext_lazy("Apps"), ""
+        else:
+            continue
+        groups.append(
+            {
+                "id": identity,
+                "label": label,
+                "icon_svg": icon_svg,
+                "items": group["entries"],
+                "list": True,
+                "rail": rail,
+            }
+        )
     return groups
+
+
+def administers(groups: list[dict[str, Any]]) -> bool:
+    """Whether the person has something to configure besides what is their own (#1483).
+
+    Whoever has not sees only "Você" in the settings area, without the overview.
+    """
+    return any(group.get("list") or group["section"] for group in groups)
+
+
+def settings_home_url(organization_id: Any, groups: list[dict[str, Any]]) -> str:
+    """Where "Configuração" leads: the overview, or the person's own membership for a plain member."""
+    name = "web:organization-admin" if administers(groups) else "web:membership"
+    return reverse(name, kwargs={"organization_id": organization_id})
 
 
 def settings_rail(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The rail of the settings area (#1323) from ``settings_navigation``: headings with their links.
 
     One ``{id, label, icon_svg, entries}`` per heading, in order: the areas on top (no label), the
-    sections of ``SETTINGS_SECTIONS`` that have some area, then one heading per group of app screens.
+    sections with some area, then one heading per group of loose app screens shown in the rail.
     An entry is ``{label, icon, icon_svg, url, current}``: an area links its first tab; a screen of
     an app links itself.
     """
@@ -659,25 +790,31 @@ def settings_rail(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     by_section: dict[str, dict[str, Any]] = {}
     for group in groups:
         if group.get("list"):
-            rail.append(
-                {
-                    "id": group["id"],
-                    "label": group["label"],
-                    "icon_svg": group.get("icon_svg", ""),
-                    "entries": group["items"],
-                }
-            )
+            if group["rail"]:
+                rail.append(
+                    {
+                        "id": group["id"],
+                        "label": group["label"],
+                        "icon_svg": group.get("icon_svg", ""),
+                        "entries": group["items"],
+                    }
+                )
             continue
         heading = by_section.get(group["section"])
         if heading is None:
-            heading = {"id": group["section"] or "top", "label": group["section_label"], "icon_svg": "", "entries": []}
+            heading = {
+                "id": group["section"].replace(".", "-") or "top",
+                "label": group["section_label"],
+                "icon_svg": "",
+                "entries": [],
+            }
             by_section[group["section"]] = heading
             rail.append(heading)
         heading["entries"].append(
             {
                 "label": group["label"],
                 "icon": group["icon"],
-                "icon_svg": "",
+                "icon_svg": group["icon_svg"],
                 "url": group["url"],
                 "current": group["current"],
             }
@@ -714,7 +851,7 @@ def app_settings_entries(
     view_name: str = "",
     table_permissions: frozenset[tuple[str, str]] = frozenset(),
 ) -> list[dict[str, Any]]:
-    """The "Apps" group of the settings area (#1058, #1103): organization screens of effective apps.
+    """The app screens of the settings area (#1058, #1103): organization screens of effective apps.
 
     Each screen uses its own visibility gate (``apps.manage`` by default, or the capability /
     table permission declared on the screen); every target route still revalidates on the server.
@@ -755,6 +892,8 @@ def app_settings_entries(
                 "description": suite["name"],
                 "url": url,
                 "current": False,
+                "order": 0,
+                "settings_area": None,
                 "suite_id": suite["suite_id"],
             }
         )
@@ -773,6 +912,8 @@ def app_settings_entries(
                 "description": manifest.label,
                 "url": url,
                 "current": False,
+                "order": screen.order,
+                "settings_area": screen.settings_area,  # The area it is a tab of, by name (#1483).
                 "app_label": manifest.app_label,
             }
         )
@@ -829,6 +970,47 @@ def settings_navigation_for(request: HttpRequest, organization_id: Any) -> list[
 def can_open_settings(groups: list[dict[str, Any]]) -> bool:
     """Whether the gear shows: some entry; every member has the personal ones (#1029)."""
     return any(group["items"] for group in groups)
+
+
+# The person's own work in the flows: the screens of the menu entry "Tarefas" (#1483).
+FLOW_TASK_ROUTES = frozenset({"flows:tasks", "flows:task", "flows:instances", "flows:instance"})
+
+
+def organization_menu(
+    request: HttpRequest, organization_id: Any, entries: list[dict[str, Any]], *, tasks_open: int = 0
+) -> dict[str, Any]:
+    """The organization's rail (#1483): ``{top, groups}``, each entry with the ``count_label`` of its pending work.
+
+    Called when the rail is drawn, so a page fragment never pays for the numbers. ``entries`` are the
+    person's app entries (``application_navigation``); their numbers come from the callables the apps
+    registered (``skeleton.system.navigation_counts``), in the request's tenant context and together
+    inside one time budget. ``SKELETON_NAVIGATION_TASKS`` off leaves "Tarefas" only in the header.
+    """
+    from skeleton.notifications.inbox import counter_label
+    from skeleton.system.applications import rail_groups
+    from skeleton.system.navigation_counts import navigation_counts
+
+    match = getattr(request, "resolver_match", None)
+    counts = navigation_counts([entry["url_name"] for entry in entries], actor=request.user)
+    shown = [
+        {**entry, "count_label": _count_label(counts.get(entry["url_name"], 0), counter_label)} for entry in entries
+    ]
+    tasks = None
+    if getattr(settings, "SKELETON_NAVIGATION_TASKS", True):
+        tasks = {
+            "label": gettext("Tarefas"),
+            "url": reverse("flows:tasks", kwargs={"organization_id": organization_id}),
+            "concept": "tasks",
+            "icon_svg": "",
+            "current": getattr(match, "view_name", "") in FLOW_TASK_ROUTES,
+            "count_label": _count_label(tasks_open, counter_label),
+        }
+    top, groups = rail_groups(shown, tasks=tasks)
+    return {"top": top, "groups": groups}
+
+
+def _count_label(count: int, label: Any) -> str:
+    return label(count) if count else ""
 
 
 def _access_navigation(organization_id: Any, resource: str | None, capabilities: frozenset[str]) -> dict[str, Any]:
@@ -925,11 +1107,13 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
     from skeleton.notifications.inbox import counter_label, unread_queryset
 
     organization_ids = [item["organization_id"] for item in memberships]
+    here = current_context().organization_id
     # The header's counters in one statement (#1168); own tasks of every organization (#409).
-    unread, tasks, platform_unread = count_together(
+    unread, tasks, platform_unread, tasks_here = count_together(
         unread_queryset(user, organization_ids=organization_ids),
         open_task_queryset(user, organization_ids=organization_ids),
         platform_inbox.unread_queryset(user),
+        open_task_queryset(user, organization_ids=[here]) if here is not None else None,
     )
     request._skeleton_platform_unread = platform_unread  # Read by the platform_notifications processor.
     values: dict[str, Any] = {
@@ -938,6 +1122,7 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
         "notifications_label": counter_label(unread),
         "flow_tasks_open": tasks,
         "flow_tasks_label": counter_label(tasks),
+        "flow_tasks_here": tasks_here,  # The number beside "Tarefas" in the organization's rail (#1483).
         "header_shortcuts": [],
         "user_menu_shortcuts": [],
     }
@@ -949,7 +1134,7 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
 
     values["header_shortcuts"] = shell_shortcuts(request, "skeleton.header", organization_id)
     values["user_menu_shortcuts"] = shell_shortcuts(request, "skeleton.user_menu", organization_id)
-    values["help_url"] = _organization_help_url(request, organization_id)
+    values["help_url"] = organization_help_url(request, organization_id)
     values["current_organization"] = next(
         (item for item in memberships if item["organization_id"] == organization_id),
         {"organization_id": organization_id, "organization_name": None},
@@ -983,7 +1168,13 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
     values["settings_rail"] = settings_rail(groups)
     values["settings_current"] = settings_current(groups)
     values["can_open_settings"] = can_open_settings(groups)
-    values["settings_area"] = view_name in SETTINGS_ROUTE_NAMES or any(entry["current"] for entry in app_entries)
+    values["administers_organization"] = administers(groups)
+    values["settings_home_url"] = settings_home_url(organization_id, groups)
+    values["settings_area"] = (
+        view_name in SETTINGS_ROUTE_NAMES - _SHARED_ROUTES
+        or any(group.get("current") for group in groups)
+        or any(entry["current"] for entry in app_entries)
+    )
     values["organization_brand"] = _brand(organization_id, site)
     from skeleton.records.search import global_search_declared
 
@@ -1004,7 +1195,7 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
     return values
 
 
-def _organization_help_url(request: HttpRequest, organization_id: Any) -> str:
+def organization_help_url(request: HttpRequest, organization_id: Any) -> str:
     """The header's Ajuda button inside an organization (#1278): only where the help center is effective."""
     from skeleton.system.help import help_center
 
@@ -1075,9 +1266,9 @@ def _admission_links(organization_id: Any, capabilities: frozenset[str], path: s
     for capability, name, label in (
         ("admission.decide", "web:join-requests", gettext("Solicitações")),
         ("invitations.manage", "web:join-links", gettext("Links de ingresso")),
-        ("admission.configure", "web:admission", gettext("Admissão")),
-        ("admission.configure", "web:verified-domains", gettext("Domínios verificados")),
-        ("identity.configure", "web:identity", gettext("Identidade")),
+        ("admission.configure", "web:admission", gettext("Entrada de novas pessoas")),
+        ("admission.configure", "web:verified-domains", gettext("Domínios de e-mail")),
+        ("identity.configure", "web:identity", gettext("Provedores de login")),
         ("external.manage", "web:external", gettext("Pessoas externas")),
     ):
         if capability in capabilities:

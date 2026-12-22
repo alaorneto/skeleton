@@ -2,13 +2,13 @@
 {% load i18n skeleton_format %}{% block head_title %}{% translate "Notificações" %}{% endblock %}
 {% block content %}
 <h1>{% translate "Notificações" %}</h1>
-<p class="page-description">{% if site_mode %}{% translate "Escolha como receber cada aviso: na aplicação, por e-mail ou por push no navegador." %}{% else %}{% translate "Escolha como receber cada aviso, em todas as organizações: na aplicação, por email ou por push no navegador." %}{% endif %}</p>
+<p class="page-description">{% if site_mode %}{% translate "Escolha como receber cada aviso." %}{% else %}{% translate "Escolha como receber cada aviso, em todas as organizações." %}{% endif %}</p>
 {% include "skeleton/web/components/error-summary.html" with errors=errors title=_("Verifique as preferências") extra_class="mt-4" %}
 <form method="post" class="pref-form mt-6">
 {% csrf_token %}
 {% if default_row %}<section class="pref-card" aria-labelledby="pref-default">
   <h2 id="pref-default" class="pref-card-title">{% translate "Padrão para todos os avisos" %}</h2>
-  <p class="pref-card-text">{% translate "Vale para todo aviso em que você não fizer uma escolha própria abaixo. Os resumos por e-mail usam o seu fuso horário; o semanal sai às segundas-feiras." %}</p>
+  <p class="pref-card-text">{% translate "Vale para os avisos que você não ajustar abaixo. O resumo semanal sai às segundas, no seu fuso horário." %}</p>
   <div class="pref-default-grid">{% for cell in default_row.cells %}{% include "account/notification_preference_cell.html" with row=default_row show_label=True %}{% endfor %}</div>
 </section>{% endif %}
 {% for group in groups %}<section aria-labelledby="pref-group-{{ forloop.counter }}">
@@ -17,7 +17,7 @@
     <colgroup><col class="pref-col-type">{% for channel, label in channel_labels.items %}<col class="pref-col-channel">{% endfor %}</colgroup>
     <thead><tr><th scope="col">{% translate "Aviso" %}</th>{% for channel, label in channel_labels.items %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
     <tbody>{% for row in group.rows %}<tr>
-      <th scope="row"><span class="cell-primary">{{ row.label }}</span>{% if row.mandatory %} {{ "mandatory"|marker }}{% endif %}{% if row.description %}<span class="cell-secondary">{{ row.description }}</span>{% endif %}</th>
+      <th scope="row"><span class="cell-primary">{{ row.label }}</span>{% if row.mandatory %} {{ "mandatory"|marker:_("Não dá para desligar") }}{% endif %}{% if row.description %}<span class="cell-secondary">{{ row.description }}</span>{% endif %}</th>
       {% for cell in row.cells %}<td data-label="{{ cell.channel_label }}">{% include "account/notification_preference_cell.html" %}</td>{% endfor %}
     </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=channel_labels|length|add:1 message=_("Nenhum aviso neste grupo.") hint=_("Os avisos deste grupo aparecem aqui quando uma app em uso os oferece.") icon="notifications"|concept_icon %}{% endfor %}</tbody>
   </table></div>
@@ -25,9 +25,9 @@
 <div class="pref-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar preferências" %}</button></div>
 </form>
 {% if push_key %}<section class="mt-8" data-push-optin data-push-key="{{ push_key }}" data-worker="{% url 'notifications:service-worker' %}" data-subscribe-url="{% url 'notifications:api-push-subscribe' %}" data-unsubscribe-url="{% url 'notifications:api-push-unsubscribe' %}" hidden>
-<h2 class="text-lg font-semibold text-heading">{% translate "Push neste navegador" %}</h2>
-<p class="mt-1 text-sm/6 text-body">{% translate "O push mostra só o tipo do aviso e um link; o conteúdo continua protegido pelo login. Ative em cada navegador em que quiser receber." %}</p>
-<div class="form-actions"><button type="button" class="btn btn-secondary" data-push-enable>{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Ativar neste navegador" %}</button><button type="button" class="btn btn-secondary" data-push-disable hidden>{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Desativar neste navegador" %}</button></div>
+<h2 class="text-lg font-semibold text-heading">{% translate "Neste navegador" %}</h2>
+<p class="mt-1 text-sm/6 text-body">{% translate "O push no navegador mostra só o tipo do aviso e um link. Ative em cada navegador em que quiser receber." %}</p>
+<div class="form-actions"><button type="button" class="btn btn-secondary" data-push-enable>{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Ativar o push" %}</button><button type="button" class="btn btn-secondary" data-push-disable hidden>{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Desativar neste navegador" %}</button></div>
 <p class="mt-2 text-sm text-body-subtle" data-push-status role="status"></p>
 </section>{% endif %}
 {% endblock %}

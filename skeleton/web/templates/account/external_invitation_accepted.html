@@ -1,2 +1,9 @@
-{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{% translate "Convite aceito" %}{% endblock %}
-{% block content %}<span class="mb-4 grid size-12 place-items-center rounded-base bg-success-soft text-fg-success">{% include "skeleton/web/components/icon.html" with name="check-circle" %}</span><h1>{% translate "Convite aceito" %}</h1><p class="mt-1.5 text-sm/6 text-body">{% translate "Seu acesso ao portal está pronto." %}</p>{% endblock %}
+{% extends "account/base_entrance.html" %}
+{% load i18n skeleton_format %}
+{% block head_title %}{% translate "Convite aceito" %}{% endblock %}
+{% block content %}
+<span class="mb-4 grid size-12 place-items-center rounded-base bg-success-soft text-fg-success">{% include "skeleton/web/components/icon.html" with name="check-circle" %}</span>
+<h1>{% translate "Convite aceito" %}</h1>
+<p class="mt-1.5 text-sm/6 text-body">{% if organization_name %}{% blocktranslate trimmed with name=organization_name %}Seu acesso ao portal da {{ name }} está pronto.{% endblocktranslate %}{% else %}{% translate "Seu acesso ao portal está pronto." %}{% endif %}</p>
+<p class="mt-6"><a class="btn btn-primary w-full" href="{% url 'web:portal-organization' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Abrir o portal" %}</a></p>
+{% endblock %}

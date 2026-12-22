@@ -147,6 +147,28 @@ class Invitation(OrganizationRecord):
         return self.email
 
 
+class InvitationGroup(OrganizationRecord):
+    """A group the invited person enters on acceptance (#1485), chosen by who manages access.
+
+    Written only by ``skeleton.tenancy.invitations`` with the invitation, and closed (soft-deleted)
+    when the invitation is accepted, revoked or replaced, so a group is not kept alive by an old one.
+    """
+
+    invitation = models.ForeignKey(Invitation, on_delete=models.PROTECT, related_name="invitation_groups")
+    group = models.ForeignKey("sk_access.AccessGroup", on_delete=models.PROTECT, related_name="invitation_groups")
+    immutable_fields = ("invitation_id", "group_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("invitation", "group"),
+                condition=Q(deleted_at__isnull=True),
+                name="sk_tenancy_invitationgroup_live_pair",
+                violation_error_code="unique",
+            ),
+        ]
+
+
 class OrganizationAdmissionPolicy(OrganizationRecord):
     """How outsiders join the organization (#26); without a row every path is off.
 

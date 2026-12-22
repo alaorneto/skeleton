@@ -398,11 +398,13 @@ jobs:
             --out "$RUNNER_TEMP/agent-rehearsal"
       - name: Auditar dependências travadas
         # pip-audit isolado num venv próprio com hashes (#925): nada entra no ambiente do lock.
+        # CVE-2026-137940 (Pillow, `ImageMath`) dispensado por decisão do mantenedor até sair a versão
+        # corrigida: nem o núcleo nem o WeasyPrint usam `ImageMath`. Retirar a dispensa em #1500.
         run: |
           python -m venv /tmp/pip-audit
           /tmp/pip-audit/bin/python -m pip install --require-hashes -r requirements/ci-tools.txt
-          /tmp/pip-audit/bin/python -m pip_audit --strict --require-hashes --disable-pip -r requirements.txt
-          /tmp/pip-audit/bin/python -m pip_audit --strict --require-hashes --disable-pip -r requirements-dev.txt
+          /tmp/pip-audit/bin/python -m pip_audit --strict --require-hashes --disable-pip --ignore-vuln CVE-2026-137940 -r requirements.txt
+          /tmp/pip-audit/bin/python -m pip_audit --strict --require-hashes --disable-pip --ignore-vuln CVE-2026-137940 -r requirements-dev.txt
       - name: Construir imagem
         run: docker build --tag django-skeleton:ci .
       - name: Contexto de build não vira camada

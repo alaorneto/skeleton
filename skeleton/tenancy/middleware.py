@@ -243,7 +243,7 @@ def portal_access_response(request, organization_id):
         return None
     code = "portal_unavailable" if level is AccessLevel.SUSPENDED else "portal_read_only"
     detail = (
-        gettext("Este serviço está indisponível no momento.")
+        gettext("Este serviço não está disponível agora. Tente mais tarde.")
         if level is AccessLevel.SUSPENDED
         else gettext("Este serviço está disponível só para consulta no momento.")
     )

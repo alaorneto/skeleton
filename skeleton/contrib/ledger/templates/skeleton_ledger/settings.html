@@ -1,38 +1,35 @@
 {% extends "skeleton/web/base.html" %}{% load i18n ledger_money skeleton_format %}{% block title %}{% translate "Livro contábil" %} · {% translate "Configurações" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Configurações" %}</p><h1>{% translate "Livro contábil" %}</h1><p class="page-description">{% translate "Livros da organização, cada um numa moeda e num regime. Lançamentos, títulos e relatórios ficam nas telas das apps que usam o livro." %}</p></div></div>
-{% if used_by %}<p class="mb-4 text-sm text-body-subtle">{% blocktranslate with apps=used_by|join:", " %}Usado por: {{ apps }}.{% endblocktranslate %}</p>{% endif %}
-<div class="table-scroll table-stack"><table>
-  <caption class="sr-only">{% translate "Livros" %}</caption>
-  <thead><tr><th scope="col">{% translate "Livro" %}</th><th scope="col">{% translate "Moeda" %}</th><th scope="col">{% translate "Regime" %}</th><th scope="col" class="col-date">{% translate "Travado até" %}</th></tr></thead>
-  <tbody>{% for item in books %}<tr><td data-label="{% translate "Livro" %}">{{ item.name }}{% if item.is_default %} {{ "default"|marker }}{% endif %}</td><td data-label="{% translate "Moeda" %}">{{ item.currency }}</td><td data-label="{% translate "Regime" %}">{% if item.basis == "cash" %}{% translate "Caixa" %}{% else %}{% translate "Competência" %}{% endif %}</td><td data-label="{% translate "Travado até" %}" class="col-date">{% if item.locked_until %}<time datetime="{{ item.locked_until|date:'Y-m-d' }}">{{ item.locked_until|date:"SHORT_DATE_FORMAT" }}</time>{% else %}—{% endif %}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum livro nesta organização.") hint=_("Crie o livro no regime de caixa para começar a lançar.") icon="billing"|concept_icon %}{% endfor %}</tbody>
-</table></div>
-{% if book and book.writable %}
-<section class="card mt-6" aria-labelledby="lock-heading">
-  <h2 id="lock-heading">{% translate "Trava de período" %}</h2>
-  <p class="mt-1 text-sm text-body-subtle">{% translate "Lançamentos com data até a trava são recusados. Deixe em branco para destravar." %}</p>
-  <form method="post" action="{% url 'skeleton_ledger:lock' organization_id %}" class="mt-3 flex flex-col gap-3">{% csrf_token %}
-    <input type="hidden" name="revision" value="{{ book.revision }}">
-    <div class="field"><label for="locked_until">{% translate "Travado até" %}</label><input id="locked_until" type="date" name="locked_until" value="{{ book.locked_until|date:'Y-m-d' }}"></div>
-    <div><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar trava" %}</button></div>
-  </form>
-</section>
-{% endif %}
+<div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'web:organization-admin' organization_id %}">{% translate "Configuração" %}</a></li><li><a href="{% url 'application-list' organization_id %}">{% translate "Aplicativos" %}</a></li><li><span aria-current="page">{% translate "Livro contábil" %}</span></li></ol></nav><h1>{% translate "Livro contábil" %}</h1><p class="page-description">{% translate "Os livros da organização, usados pelos aplicativos que lançam valores." %}{% if used_by %} {% blocktranslate with apps=used_by|join:", " %}Usado por: {{ apps }}.{% endblocktranslate %}{% endif %}</p></div>{% if has_default %}<div class="toolbar"><a class="btn btn-secondary" href="{% url 'skeleton_ledger:accounts' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Abrir plano de contas" %}</a></div>{% endif %}</div>
 {% if not has_default %}
-<section class="card mt-6" aria-labelledby="new-book">
-  <h2 id="new-book">{% translate "Criar o livro padrão" %}</h2>
-  <p class="mt-1 text-sm text-body-subtle">{% translate "A moeda e o regime não mudam depois. Caixa reconhece receitas e despesas no pagamento; competência, no fato gerador." %}</p>
-  <div class="mt-3 flex flex-wrap gap-3">
-    <form method="post" action="{% url 'skeleton_ledger:default-book' organization_id %}">{% csrf_token %}<input type="hidden" name="basis" value="cash"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Criar livro no regime de caixa" %}</button></form>
-    <form method="post" action="{% url 'skeleton_ledger:default-book' organization_id %}">{% csrf_token %}<input type="hidden" name="basis" value="accrual"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Criar livro no regime de competência" %}</button></form>
+<section class="card mb-6" aria-labelledby="new-book">
+  <h2 id="new-book" class="card-heading">{% translate "Criar o livro padrão" %}</h2>
+  <p class="text-sm/6 text-body">{% translate "Falta o livro onde os aplicativos lançam. Escolha quando um valor conta; isso não muda depois." %}</p>
+  <div class="mt-4 grid gap-4 sm:grid-cols-2">
+    <form method="post" action="{% url 'skeleton_ledger:default-book' organization_id %}">{% csrf_token %}<input type="hidden" name="basis" value="cash"><p class="mb-3 text-sm/6 text-body"><strong>{% translate "Caixa" %}</strong><br>{% translate "O valor conta no dia em que é pago ou recebido." %}</p><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Criar no regime de caixa" %}</button></form>
+    <form method="post" action="{% url 'skeleton_ledger:default-book' organization_id %}">{% csrf_token %}<input type="hidden" name="basis" value="accrual"><p class="mb-3 text-sm/6 text-body"><strong>{% translate "Competência" %}</strong><br>{% translate "O valor conta no dia em que a venda ou a despesa acontece." %}</p><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Criar no regime de competência" %}</button></form>
   </div>
 </section>
 {% endif %}
-<section class="card mt-6" aria-labelledby="member-access-heading">
-  <h2 id="member-access-heading">{% translate "Acesso dos membros" %}</h2>
-  <p class="mt-1 text-sm text-body-subtle">{% translate "Dá ao papel member a leitura dos livros. Quem lança e quem relata continua definido pelas apps que usam o livro." %}</p>
-  <form method="post" action="{% url 'skeleton_ledger:member-access' organization_id %}" class="mt-3">{% csrf_token %}
-    <button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="security"|concept_icon class="size-4" only %}{% translate "Conceder leitura aos membros" %}</button>
+<h2 class="section-heading">{% translate "Livros" %}</h2>
+<div class="table-scroll table-stack"><table>
+  <caption class="sr-only">{% translate "Livros" %}</caption>
+  <thead><tr><th scope="col">{% translate "Livro" %}</th><th scope="col">{% translate "Moeda" %}</th><th scope="col">{% translate "Regime" %}</th><th scope="col" class="col-date">{% translate "Travado até" %}</th></tr></thead>
+  <tbody>{% for item in books %}<tr><td data-label="{% translate "Livro" %}">{{ item.name }}{% if item.is_default %} {{ "default"|marker }}{% endif %}</td><td data-label="{% translate "Moeda" %}">{% if item.currency == "BRL" %}{% translate "Real" %}{% else %}{{ item.currency }}{% endif %}</td><td data-label="{% translate "Regime" %}">{% if item.basis == "cash" %}{% translate "Caixa" %}{% else %}{% translate "Competência" %}{% endif %}</td><td data-label="{% translate "Travado até" %}" class="col-date">{% if item.locked_until %}<time datetime="{{ item.locked_until|date:'Y-m-d' }}">{{ item.locked_until|date:"SHORT_DATE_FORMAT" }}</time>{% else %}—{% endif %}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum livro nesta organização.") hint=_("Crie o livro padrão para os aplicativos poderem lançar.") icon="billing"|concept_icon %}{% endfor %}</tbody>
+</table></div>
+{% if book and book.writable %}
+<section class="card mt-6" aria-labelledby="lock-heading">
+  <h2 id="lock-heading" class="card-heading">{% translate "Travar período" %}</h2>
+  <p class="text-sm/6 text-body">{% translate "Lançamentos com data até a trava são recusados." %}</p>
+  <form method="post" action="{% url 'skeleton_ledger:lock' organization_id %}" class="mt-3">{% csrf_token %}
+    <input type="hidden" name="revision" value="{{ book.revision }}">
+    <div class="field"><label for="locked_until">{% translate "Travar até" %}</label><input id="locked_until" type="date" name="locked_until" value="{{ book.locked_until|date:'Y-m-d' }}" aria-describedby="locked-until-help"><p class="helptext" id="locked-until-help">{% translate "Em branco, destrava." %}</p></div>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% if book.locked_until %}{% translate "Mudar a trava" %}{% else %}{% translate "Travar período" %}{% endif %}</button></div>
   </form>
+</section>
+{% endif %}
+<section class="card mt-6" aria-labelledby="member-access-heading">
+  <h2 id="member-access-heading" class="card-heading">{% translate "Quem pode ler os livros" %}</h2>
+  <ul class="pending-list"><li class="pending-item"><span class="pending-text"><span class="pending-title">{% if members_read %}{% translate "Todos os membros" %}{% else %}{% translate "Só quem administra ou recebeu por um papel" %}{% endif %}</span><span class="pending-detail">{% translate "Os aplicativos definem quem lança." %}{% if not members_read and not can_grant %} {% translate "Quem cuida dos acessos da organização pode liberar." %}{% endif %}</span></span>{% if can_grant and not members_read %}<form method="post" action="{% url 'skeleton_ledger:member-access' organization_id %}">{% csrf_token %}<button type="submit" class="btn btn-soft btn-sm">{% include "skeleton/web/components/icon.html" with name="security"|concept_icon class="size-4" only %}{% translate "Liberar para os membros" %}</button></form>{% endif %}</li></ul>
 </section>
 {% endblock %}

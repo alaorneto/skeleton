@@ -25,6 +25,7 @@ urlpatterns = [
         name="api-preference",
     ),
     path("notifications/", views.global_inbox, name="global"),
+    path("notifications/everywhere/read/", views.read_all_everywhere, name="global-read-all"),
     path(f"{ORG}notifications/", views.organization_inbox, name="organization"),
     path(f"{ORG}notifications/read-all/", views.read_all, name="read-all"),
     path(f"{ORG}notifications/<uuid:sysid>/open/", views.open_notification, name="open"),

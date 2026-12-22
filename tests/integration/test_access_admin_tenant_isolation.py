@@ -97,7 +97,7 @@ def test_html_access_form_rejects_foreign_identifier(access):
     fixture, foreign_role, _ = access
     before = link_counts(fixture)
     client = login(fixture.admin)
-    url = reverse("web:access-list", kwargs={"organization_id": fixture.a.pk, "resource": "member-roles"})
+    url = reverse("web:access-create", kwargs={"organization_id": fixture.a.pk, "resource": "member-roles"})
     response = client.post(
         url,
         {
@@ -106,7 +106,7 @@ def test_html_access_form_rejects_foreign_identifier(access):
             "csrfmiddlewaretoken": client.cookies["csrftoken"].value,
         },
     )
-    assert response.status_code == 200  # The form is shown again with the error, not a success redirect.
+    assert response.status_code == 400  # The form is shown again with the error, not a success redirect.
     assert link_counts(fixture) == before
 
 

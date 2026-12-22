@@ -4,8 +4,8 @@
 {% block content %}
 <div>
 <div class="page-header">
-  <div class="min-w-0"><p class="page-eyebrow">{% translate "Pré-visualização" %}</p><h1>{{ theme_name }}</h1><p class="page-description">{% translate "Só esta página usa o tema candidato, com o CSS personalizado. Nada é ativado aqui." %}</p></div>
-  <nav class="toolbar" aria-label="{% translate "Voltar" %}"><a class="btn btn-secondary" href="{% url 'platform:appearance' %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" %}{% translate "Voltar para Aparência" %}</a></nav>
+  <div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'platform:appearance' %}">{% translate "Aparência" %}</a></li><li><span aria-current="page">{% translate "Pré-visualização" %}</span></li></ol></nav><h1>{{ theme_name }}</h1><p class="page-description">{% if activation.active %}{% translate "Este é o tema em uso na instância." %}{% else %}{% translate "Só esta página usa o tema. Ao ativar, ele vale para toda a instância em até 5 segundos." %}{% endif %}</p></div>
+  <nav class="toolbar" aria-label="{% translate "Ações do tema" %}"><a class="btn btn-secondary" href="{% url 'platform:appearance' %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" %}{% translate "Voltar para Aparência" %}</a>{% if not activation.active %}<form method="post" action="{% url 'platform:appearance-activate' %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ activation.revision }}"><input type="hidden" name="{{ activation.field }}" value="{{ activation.value }}"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Ativar este tema" %}</button></form>{% endif %}</nav>
 </div>
 {% if package %}<section class="card mb-6" aria-labelledby="preview-package"><h2 id="preview-package" class="section-heading">{% translate "Sobre este pacote" %}</h2><dl class="meta-list">
 <div><dt>{% translate "Pacote" %}</dt><dd><code>{{ package.id }}</code> · v{{ package.version }}</dd></div>

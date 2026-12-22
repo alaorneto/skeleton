@@ -1,0 +1,12 @@
+{% load i18n skeleton_format %}<details class="card">
+    <summary class="font-medium text-heading">{% translate "Detalhes técnicos" %}</summary>
+    <dl class="meta-list mt-3 sm:grid-cols-1!">
+      <div><dt>{% translate "ID" %}</dt><dd><code class="uuid">{{ operation.sysid }}</code></dd></div>
+      <div><dt>{% translate "Criada / atualizada" %}</dt><dd>{{ operation.created_at|moment }} · {{ operation.updated_at|moment }}</dd></div>
+      <div><dt>{% translate "Geração de origem" %}</dt><dd>{{ operation.expected_generation }}</dd></div>
+      <div><dt>{% translate "Etapa informada pelo agente" %}</dt><dd>{{ operation.stage|code_label:"update_stage" }} <code>{{ operation.stage }}</code></dd></div>
+      <div><dt>{% translate "Digest do plano" %}</dt><dd><code class="uuid">{{ operation.plan_digest }}</code></dd></div>
+      {% if operation.result.release %}<div><dt>{% translate "Release" %}</dt><dd><code class="uuid">{{ operation.result.release }}</code></dd></div>
+      <div><dt>{% translate "Backup" %}</dt><dd><code class="uuid">{{ operation.result.backup|default:"—" }}</code></dd></div>{% endif %}
+    </dl>
+  </details>

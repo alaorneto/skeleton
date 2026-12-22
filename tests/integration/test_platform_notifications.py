@@ -164,15 +164,16 @@ def test_inbox_pages(people, subtests):
         page = client.get(reverse("platform:notifications")).content.decode()
         assert "Há 3 jobs que falharam" in page and "Para operadores" in page
         assert unread_count(admin) == 2
-    with subtests.test("the context switcher and the menu show a point of attention, not a number (#815, #1276)"):
+    with subtests.test("the context switcher shows a point of attention and the menu the number (#815, #1276, #1483)"):
         page = client.get(reverse("platform:jobs")).content.decode()
         platform_link = re.search(
             r'<a class="nav-link switcher-platform" href="[^"]*/platform/[^"]*"[^>]*>(.*?)</a>', page, re.S
         )
         inbox_link = re.search(r'<a class="sidebar-link" href="/platform/notifications/"[^>]*>(.*?)</a>', page, re.S)
         for link in (platform_link, inbox_link):
-            assert link and 'class="attention-dot' in link[1] and "há avisos não lidos" in link[1]
-            assert "counter" not in link[1] and "2" not in re.sub(r"<[^>]+>", "", link[1])
+            assert link and "há avisos não lidos" in link[1]
+        assert 'class="attention-dot' in platform_link[1] and "counter" not in platform_link[1]
+        assert '<span class="counter" aria-hidden="true">2</span>' in inbox_link[1]
     with subtests.test("HEAD and prefetch do not mark the notice read (#910)"):
         open_url = reverse("platform:notification-open", kwargs={"sysid": admin_row.pk})
         assert client.head(open_url).status_code == 302
@@ -187,9 +188,15 @@ def test_inbox_pages(people, subtests):
         path = reverse("platform:notification-item", kwargs={"notification_id": admin_row.notification_id})
         assert admin_row.body == f"Veja em https://app.example.test{path}"
         opened = client.get(path)
-        assert opened.status_code == 302 and opened["Location"] == reverse(
-            "platform:notification-open", kwargs={"sysid": admin_row.pk}
+        assert (
+            opened.status_code == 302
+            and opened["Location"]
+            == reverse("platform:notification-open", kwargs={"sysid": admin_row.pk}) + "?view=notice"
         )
+        # From an email the notice is read first, with a button to what it points to (#1491).
+        notice = client.get(opened["Location"])
+        assert notice.status_code == 200 and "Abrir os jobs" in notice.content.decode()
+        assert f'href="{reverse("platform:jobs")}"' in notice.content.decode()
         operator_client = login(operator.email, PASSWORD)
         assert operator_client.get(path).status_code == 404  # The operator did not receive that notice.
         message = next(item for item in mail.outbox if admin.email in item.to and "jobs" in item.subject)
@@ -199,7 +206,9 @@ def test_inbox_pages(people, subtests):
         assert post(client, change).status_code == 302 and unread_count(admin) == 2
         assert post(client, reverse("platform:notification-read-all")).status_code == 302
         assert unread_count(admin) == 0
-        assert "attention-dot" not in client.get(reverse("platform:jobs")).content.decode()
+        page = client.get(reverse("platform:jobs")).content.decode()
+        inbox_link = re.search(r'<a class="sidebar-link" href="/platform/notifications/"[^>]*>(.*?)</a>', page, re.S)
+        assert "attention-dot" not in page and "counter" not in inbox_link[1]
     with subtests.test("another person's row answers 404"):
         assert client.get(reverse("platform:notification-open", kwargs={"sysid": operator_row.pk})).status_code == 404
         other = reverse("platform:notification-change", kwargs={"sysid": operator_row.pk, "action": "archive"})

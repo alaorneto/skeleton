@@ -31,6 +31,7 @@ from django.http import Http404
 from django.utils.translation import gettext
 
 from skeleton.support.channel import SupportChannel, register_support_channel, support_channel
+from skeleton.support.drafts import TicketDraft, ticket_draft
 
 from .applications import require_owning_app
 from .base import ServiceAPI, service_method
@@ -41,8 +42,11 @@ __all__ = [
     "PlatformSupportService",
     "SupportChannel",
     "SupportQueueEntry",
+    "SupportQueueTotals",
+    "TicketDraft",
     "in_organization",
     "register_support_channel",
+    "ticket_draft",
 ]
 
 AWAITING = ("platform", "organization", "nobody")
@@ -62,6 +66,17 @@ class SupportQueueEntry:
     opened_at: datetime
     last_activity_at: datetime
     closed_at: datetime | None
+    awaiting_since: datetime | None = None  # When the ticket passed to who must act now (#1491).
+
+
+@dataclass(frozen=True, slots=True)
+class SupportQueueTotals:
+    """The open tickets of the platform's queue, counted (#1491)."""
+
+    waiting_platform: int
+    waiting_organization: int
+    urgent: int  # Of the ones waiting for the platform.
+    oldest_since: datetime | None  # The longest wait for the platform.
 
 
 def _entry(row: Any) -> SupportQueueEntry:
@@ -78,6 +93,7 @@ def _entry(row: Any) -> SupportQueueEntry:
         opened_at=row.opened_at,
         last_activity_at=row.last_activity_at,
         closed_at=row.closed_at,
+        awaiting_since=row.awaiting_since or row.last_activity_at,
     )
 
 
@@ -144,11 +160,15 @@ class PlatformSupportService(ServiceAPI):
         actor: AbstractBaseUser,
         awaiting: str | None = None,
         include_closed: bool = False,
+        only_closed: bool = False,
         page_size: int = DEFAULT_PAGE_SIZE,
         cursor: str | None = None,
     ) -> Page[SupportQueueEntry]:
-        """The platform's queue of the channel: the most recent activity first.
+        """The platform's queue of the channel, in the order of who waits.
 
+        ``awaiting="platform"`` traz os mais urgentes primeiro e, na mesma prioridade, quem espera há
+        mais tempo; ``awaiting="organization"``, quem está há mais tempo sem responder;
+        ``only_closed``, o último encerrado primeiro; sem filtro, a atividade mais recente primeiro.
         Autorização: só a app canal, para o administrador da plataforma, fora de organização.
         Erros: Forbidden para outra app, outra pessoa ou dentro de uma organização; InvalidInput
         para ``awaiting`` desconhecido ou cursor inválido.
@@ -158,8 +178,27 @@ class PlatformSupportService(ServiceAPI):
         app_label = _channel_app()
         if awaiting is not None and awaiting not in AWAITING:
             raise InvalidInput({"awaiting": [gettext("Valor desconhecido.")]})
-        rows = queue(user=actor, app_label=app_label, awaiting=awaiting, include_closed=include_closed)
+        rows = queue(
+            user=actor, app_label=app_label, awaiting=awaiting, include_closed=include_closed, only_closed=only_closed
+        )
         return paginate(rows, convert=_entry, page_size=page_size, cursor=cursor)
+
+    @service_method(read_only=True, since="0.42.0", tenant=False)
+    def queue_totals(self, *, actor: AbstractBaseUser) -> SupportQueueTotals:
+        """How many open tickets wait for the platform and for the organizations.
+
+        Autorização: como ``queue``. Erros: Forbidden para outra app, outra pessoa ou dentro de uma
+        organização.
+        """
+        from skeleton.support.services import queue_totals
+
+        totals = queue_totals(user=actor, app_label=_channel_app())
+        return SupportQueueTotals(
+            waiting_platform=totals["waiting_platform"],
+            waiting_organization=totals["waiting_organization"],
+            urgent=totals["urgent"],
+            oldest_since=totals["oldest_since"],
+        )
 
     @service_method(read_only=True, since="0.25.0", tenant=False)
     def queue_entry(self, *, actor: AbstractBaseUser, organization_id: UUID, ticket_id: UUID) -> SupportQueueEntry:

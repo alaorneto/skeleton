@@ -73,13 +73,13 @@ Toda organização nova recebe um slug válido como rótulo DNS (1 a 63 caracter
 
 ### Ligar e desligar
 
-Em **Configurações** (`/o/<org>/settings/`), a seção "Endereço próprio" mostra o endereço calculado (`https://acme.skeleton.com`) e a opção "Ativar endereço próprio". Ao ativá-la, **nome de exibição, cor, logo e ícone tornam-se visíveis a qualquer pessoa que acesse o endereço, mesmo sem login** ([privacidade](privacy.md#endereço-próprio-da-organização)). Quando desligado, o endereço responde 404 como um endereço inexistente.
+Em **Configuração › Geral** (`/o/<org>/settings/`), a seção "Endereço próprio" traz a opção **Usar um endereço próprio**, com o endereço calculado (`https://acme.skeleton.com`). Ao ligá-la, **nome de exibição, cor, logo e ícone tornam-se visíveis a qualquer pessoa que acesse o endereço, mesmo sem login** ([privacidade](privacy.md#endereço-próprio-da-organização)). Quando desligado, o endereço responde 404 como um endereço inexistente.
 
 ### Trocar o identificador
 
-O identificador (slug) compõe o endereço `<slug>.<domínio base>` e é único entre todas as organizações, inclusive as excluídas ([#765](https://github.com/alaorneto/skeleton/issues/765)). O administrador da organização altera esse valor em **Configurações** (`/o/<org>/settings/`, seção "Identificador"), e o administrador da plataforma no detalhe da organização (`/platform/organizations/<id>/`).
+O identificador (slug) compõe o endereço `<slug>.<domínio base>` e é único entre todas as organizações, inclusive as excluídas ([#765](https://github.com/alaorneto/skeleton/issues/765)). O administrador da organização altera esse valor em **Configuração › Geral › Identificador** (`/o/<org>/settings/slug/`), e o administrador da plataforma no detalhe da organização (`/platform/organizations/<id>/`).
 
-Enquanto o usuário digita, a página indica se o identificador está disponível, em uso, reservado ou inválido. Esse retorno é apenas informativo: ao salvar, o servidor revalida tudo dentro da transação com a organização travada, verificação de revisão (CAS) e a restrição `unique` do banco — entre duas trocas simultâneas para o mesmo slug, apenas uma vence e a outra recebe "já está em uso". A alteração é auditada como `update` da organização.
+A tela diz o endereço de hoje e o que a troca muda. Enquanto a pessoa digita, a página indica se o identificador está livre (e como fica o endereço), em uso, reservado ou inválido. Esse retorno é apenas informativo: ao salvar, o servidor revalida tudo dentro da transação com a organização travada, verificação de revisão (CAS) e a restrição `unique` do banco — entre duas trocas simultâneas para o mesmo slug, apenas uma vence e a outra recebe "já está em uso". A alteração é auditada como `update` da organização.
 
 Após a troca, **o endereço antigo para de responder imediatamente** (sem redirecionamento) e o slug anterior fica liberado para outra organização; links e favoritos antigos deixam de funcionar. Domínios próprios e `/o/<uuid>/` permanecem inalterados. Organizações com provedor de identidade vinculado (no banco ou no arquivo) não podem alterar o identificador, pois o fingerprint do vínculo inclui o slug ([provedores no banco](authentication-sso.md#provedores-no-banco-29)).
 
@@ -87,7 +87,8 @@ Após a troca, **o endereço antigo para de responder imediatamente** (sem redir
 
 Com o endereço próprio ligado, o administrador pode publicar uma **página pública** da organização ([#623](https://github.com/alaorneto/skeleton/issues/623)) em **Configuração › Geral › Página pública** (`/o/<org>/admin/pages/public/`, ou `/admin/pages/public/` no próprio endereço). O administrador escolhe uma das [landing pages](landing-pages.md) oferecidas às organizações e preenche os campos dela ([#1472](https://github.com/alaorneto/skeleton/issues/1472)), ou monta a página com blocos de [texto simples](ui-design.md#páginas-em-blocos), sempre escapados. O editor funciona sem JavaScript e tem pré-visualização. A organização não envia HTML nem código: a lista vem das apps instaladas e do que a plataforma enviou.
 
-Visitantes anônimos que abrem `/` no endereço da organização veem essa página com nome e logo publicados e o link "Entrar", no bloco `hero` ou onde a landing page o puser (que direciona ao login com a marca da organização). Sem página publicada, `/` redireciona ao login; com o endereço desligado, retorna o 404 neutro; e `/o/<uuid>/` no domínio principal nunca é público. Usuários autenticados continuam vendo o início interno. Quando o endereço está desligado, o editor avisa: "A página só aparece no endereço próprio da organização, que está desligado."
+Visitantes anônimos que abrem `/` no endereço da organização veem essa página com nome e logo publicados e o link "Entrar", no bloco `hero` ou onde a landing page o puser (que direciona ao login com a marca da organização). Sem página publicada, `/` redireciona ao login; com o endereço desligado, retorna o 404 neutro; e `/o/<uuid>/` no domínio principal nunca é público. Usuários autenticados continuam vendo o início interno. 
+O topo do editor diz em que pé a página está para quem é de fora ([#1489](https://github.com/alaorneto/skeleton/issues/1489)): **Rascunho** (só quem administra vê; falta publicar), **Publicada, fora do ar** (falta o endereço próprio, com o botão **Ligar endereço próprio**) ou **No ar** (com o endereço e **Copiar endereço**). O botão é um `POST` com CSRF e a revisão das configurações, gravado por `enable_site` (`skeleton/tenancy/organization_settings.py`) com as mesmas regras da tela Geral: só o administrador, a trava da plataforma e a recusa quando a instalação não oferece endereço. Com `organization.site_enabled` travada em desligado, a tela explica que a plataforma decidiu e não oferece o botão.
 
 - Os dados da página ficam em `OrganizationPage` (slot `public`), sob isolamento tenant. Visitantes anônimos leem exclusivamente o espelho global `OrganizationSitePage`, gravado apenas por `sync_site_page` na mesma transação e sob o `organization_lock` da escrita: `enabled` vale verdadeiro somente quando o endereço está ligado e a página está publicada; desligado, o documento é esvaziado. Publicar, despublicar, ligar e desligar o endereço (`sync_site` chama `sync_site_page`) mantêm o espelho sincronizado.
 - `published_site_page(organization_id)` (`skeleton.tenancy.pages`) lê apenas o espelho, sem contexto de tenant nem `system_context`, seguindo o mesmo padrão de `site_of`. `views.organization_home` (rota `web:dashboard`) só a consulta quando o host pertence à própria organização da URL.
@@ -99,13 +100,15 @@ Visitantes anônimos que abrem `/` no endereço da organização veem essa pági
 
 ### Domínio próprio, passo a passo
 
-Quando o recurso está habilitado na instância, a seção "Endereço próprio" exibe o link "Domínios próprios" (`/o/<org>/settings/domains/`):
+Quando o recurso está habilitado na instância, **Configuração › Geral** ganha a aba **Domínios próprios** (`/o/<org>/settings/domains/`). Cada domínio mostra os passos que faltam, numerados, com **Copiar** em cada valor:
 
 1. Cadastre o domínio (`portal.cliente.com.br`), respeitando o limite de até 3 por organização.
 2. Publique o registro `TXT` em `_skeleton-site.<domínio>` com o valor indicado na tela.
 3. Aponte o domínio para a instalação via `CNAME` para o host do domínio principal (ou registros `A`/`AAAA` em domínios raiz).
 4. Clique em "Verificar agora". Após a confirmação, o domínio passa a atender imediatamente no processo que confirmou e em até 30 segundos nos demais processos (TTL do cache de hosts).
-5. O certificado TLS é emitido pelo operador da instalação.
+5. O certificado TLS é emitido pelo operador da instalação. Com o [canal de suporte](extending.md#canal-de-suporte-da-plataforma) ativo na organização, **Abrir chamado** leva a um chamado já escrito para pedi-lo.
+
+O sistema só confere o registro `TXT`. O apontamento e o certificado não têm selo de feito, porque nada aqui sabe se já foram dados.
 
 Se o registro `TXT` sair do ar, a reverificação diária (`manage.py verify_domains --recheck`) marca o domínio como falho após três falhas consecutivas e ele deixa de responder. Cada domínio pertence a no máximo uma organização, e a plataforma pode revogar posses disputadas em `/platform/domains/` (invalidando imediatamente o cache do processo que revogou e em até 30 segundos nos demais).
 
@@ -175,7 +178,7 @@ python manage.py runserver 0.0.0.0:8000
 1. Abra `http://skeleton.test:8000/` e faça login. **Esperado:** exibição de "Minhas organizações", como de costume.
 2. Em `/o/<uuid da acme>/settings/`, ative o endereço próprio. **Esperado:** aviso sobre os dados que ficarão públicos; após salvar, a opção permanece marcada.
 3. Abra `http://acme.skeleton.test:8000/` em outra aba. **Esperado:** sessão já autenticada (cookie compartilhado), painel da organização sem seletor de organização nem a entrada "Plataforma · Administração", e URLs sem o prefixo `/o/`.
-4. Navegue por uma app, um registro, Notificações e Tarefas; por "Configuração", no pé do menu lateral, acesse a área de configuração (`/admin/`), Tabelas e Configurações gerais. **Esperado:** URLs limpas (`/admin/`, `/catalog/`, `/settings/`), contadores restritos à organização e menu lateral com "Voltar para a organização".
+4. Navegue por uma app, um registro, Notificações e Tarefas; por "Configuração", no pé do menu lateral, acesse a área de configuração (`/admin/`), Registros e Configurações gerais. **Esperado:** URLs limpas (`/admin/`, `/catalog/`, `/settings/`), contadores restritos à organização e menu lateral com "Voltar para a organização".
 5. Acesse `http://acme.skeleton.test:8000/o/<uuid de outra organização>/`. **Esperado:** 404 "Not found.".
 6. Acesse `http://naoexiste.skeleton.test:8000/` e `http://www.skeleton.test:8000/`. **Esperado:** o mesmo 404 "Not found.".
 7. Faça logout e abra `http://acme.skeleton.test:8000/accounts/login/`. **Esperado:** nome, cores e logo da organização, com título "Entrar · `<nome>`".

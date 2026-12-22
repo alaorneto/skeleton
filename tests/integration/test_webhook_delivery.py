@@ -347,6 +347,37 @@ def test_log_shows_bounded_escaped_answers(pipeline, receiver):
     assert len(listed["results"][0]["response_snippet"]) == 1024
 
 
+def test_pages_say_the_outcome_in_words_and_resend_only_what_failed(pipeline, receiver):
+    """The list and the log (#1489): what is failing, the answer in words, no internal codes."""
+    from django.urls import reverse
+
+    fixture, _, issued = pipeline
+    client = login(fixture.admin)
+    listing = reverse("integrations:webhooks", kwargs={"organization_id": fixture.a.pk})
+    page = client.get(listing).content.decode()
+    assert "Nenhuma ainda" in page and "Falhando" not in page and "1 evento" in page
+    receiver.statuses.append(503)
+    publish(fixture, fixture.shared)
+    drain()
+    [delivery] = deliveries(fixture)
+    paths = urls(fixture, issued.endpoint, delivery)
+    log = client.get(paths["page"]).content.decode()
+    assert "503, fora do ar" in log and "http_503" not in log and "Próxima tentativa:" in log
+    assert paths["html_resend"] not in log  # It will try again by itself.
+    assert "Falhando" in client.get(listing).content.decode()
+    form = client.get(reverse("integrations:webhook", args=[fixture.a.pk, issued.endpoint.pk])).content.decode()
+    assert "A última tentativa não chegou ao destino" in form
+    receiver.statuses.append(400)
+    with actor_tenant(fixture.admin, fixture.a):
+        revision = type(issued.endpoint).objects.get(pk=issued.endpoint.pk).revision
+    assert api_post(client, paths["resend"], revision).status_code == 202
+    drain()
+    [failed] = [item for item in deliveries(fixture) if item.state == "failed"]
+    log = client.get(paths["page"]).content.decode()
+    assert "400, recusada" in log and urls(fixture, issued.endpoint, failed)["html_resend"] in log
+    assert login(fixture.bob).get(paths["page"]).status_code == 404
+
+
 def test_resend_creates_a_new_attempt_and_keeps_the_history(pipeline, receiver):
     from skeleton.integrations.models import WebhookEndpoint
 

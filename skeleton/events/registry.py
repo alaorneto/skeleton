@@ -13,7 +13,11 @@ MAX_CONSUMER_CODE_LENGTH = 200 - len("event:") - 36 - len(":")
 
 @dataclass(frozen=True)
 class EventType:
-    """``payload_fields`` must be ``read_fields`` of the table and never ``sensitive_fields``."""
+    """``payload_fields`` must be ``read_fields`` of the table and never ``sensitive_fields``.
+
+    ``label`` (0.42.0, #1489) says the event in words ("Fatura paga") on the webhook pages; without
+    it they show the code.
+    """
 
     code: str
     table_key: str
@@ -21,6 +25,7 @@ class EventType:
     webhook: bool = False
     version: int = 1
     owner_app: str = ""
+    label: Any = ""
 
 
 @dataclass(frozen=True)

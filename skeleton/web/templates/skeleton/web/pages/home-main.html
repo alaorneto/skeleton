@@ -1,0 +1,7 @@
+{% load i18n %}{% comment %}A coluna principal do Início (#1483, #1484): os primeiros passos de quem chegou, o que só quem administra resolve (sempre, mesmo quando uma app ocupa a coluna ou há página publicada; com uma app na coluna, o título diz que é da administração, porque a app pode ter a própria lista "Precisa de você"), o que as apps mostram e os blocos.{% endcomment %}{% if welcome %}<section class="card" aria-labelledby="home-first-steps">
+  <h2 id="home-first-steps" class="section-heading">{% translate "Para começar" %}</h2>
+  {% include "skeleton/web/components/action-list.html" with rows=welcome.rows %}
+</section>{% endif %}{% if attention %}<section class="card" aria-labelledby="home-attention">
+  <h2 id="home-attention" class="section-heading">{% if regions.main %}{% translate "Administração da organização" %}{% else %}{% translate "Precisa de você" %}{% endif %}</h2>
+  {% include "skeleton/web/components/action-list.html" with rows=attention %}
+</section>{% endif %}{% include "skeleton/web/pages/home-region.html" with boxes=regions.main region="main" %}{% include "skeleton/web/pages/blocks.html" %}

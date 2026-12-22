@@ -121,6 +121,38 @@ def remove(request, organization_id, table_key, sysid, attachment_id):
     return _detail(organization_id, table_key, sysid)
 
 
+# The formats a person knows by name; any other type shows its usual extension.
+TYPE_NAMES = {
+    "application/pdf": "PDF",
+    "image/png": "PNG",
+    "image/jpeg": "JPEG",
+    "image/webp": "WebP",
+    "image/gif": "GIF",
+    "text/plain": "TXT",
+    "text/csv": "CSV",
+    "application/zip": "ZIP",
+    "application/msword": "Word",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "Word",
+    "application/vnd.ms-excel": "Excel",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "Excel",
+}
+
+
+def accepted_types(types):
+    """ "PDF, PNG ou JPEG": the accepted types in words."""
+    import mimetypes
+
+    names = list(
+        dict.fromkeys(
+            TYPE_NAMES.get(item) or (mimetypes.guess_extension(item) or "").lstrip(".").upper() or item
+            for item in types
+        )
+    )
+    if len(names) < 2:
+        return "".join(names)
+    return gettext("%(first)s ou %(last)s") % {"first": ", ".join(names[:-1]), "last": names[-1]}
+
+
 def panel_context(spec, record, *, user):
     """Attachment panel for the record detail; None when the table did not opt in."""
     from django.core.exceptions import PermissionDenied
@@ -149,10 +181,16 @@ def panel_context(spec, record, *, user):
             },
         )
         rows.append(data)
+    from skeleton.web.people import people_labels
+
     return {
         "rows": rows,
+        "people": people_labels((row["created_by"] for row in rows), actor=user),
         "can_write": can_write,
-        "types": ", ".join(spec.attachments.types),
+        "empty_hint": gettext("Envie um arquivo pelo formulário abaixo.")
+        if can_write
+        else gettext("Quem pode editar o registro anexa arquivos aqui."),
+        "types": accepted_types(spec.attachments.types),
         "max_size": min(spec.attachments.max_bytes, settings.SKELETON_UPLOAD_MAX_BYTES),
     }
 

@@ -97,6 +97,26 @@ def replace_image(*, actor: Any, kind: str, upload: IO[bytes], expected_revision
     return record
 
 
+def save_brand(*, actor: Any, data: dict[str, Any], images: dict[str, IO[bytes]], expected_revision: int) -> Any:
+    """The name, the footer and the images sent with them, all or nothing (#1492), under one CAS.
+
+    Every image is checked before anything is written. A refusal after that rolls the row back; an
+    object already stored then stays for ``appearance.orphans``, like any rolled back upload.
+    """
+    from .services import revision_of, update_brand
+
+    _require_platform(actor)
+    for kind, upload in images.items():
+        _kind(kind)
+        _checked(kind, upload)
+        upload.seek(0)
+    with transaction.atomic():
+        record = update_brand(actor=actor, data=data, expected_revision=expected_revision)
+        for kind, upload in images.items():
+            record = replace_image(actor=actor, kind=kind, upload=upload, expected_revision=revision_of(record))
+    return record
+
+
 def remove_image(*, actor: Any, kind: str, expected_revision: int) -> Any:
     """Clear one image (CAS); the object is deleted after the commit."""
     _require_platform(actor)

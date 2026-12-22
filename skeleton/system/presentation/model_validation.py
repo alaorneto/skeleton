@@ -235,7 +235,8 @@ def _validate_navigation(manifest, routes):
         try:
             if routes is None or not entry.url_name.startswith(manifest.app_label + ":"):
                 raise NoReverseMatch()
-            reverse(entry.url_name, urlconf=routes, kwargs={"organization_id": UUID(int=1)})
+            for name in (entry.url_name, *(variant.url_name for variant in entry.variants if variant.url_name)):
+                reverse(name, urlconf=routes, kwargs={"organization_id": UUID(int=1)})
         except NoReverseMatch as exc:
             raise ValidationError("Application navigation must resolve within its own namespace.") from exc
 

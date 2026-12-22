@@ -1,4 +1,10 @@
-{% load i18n skeleton_format %}<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Organização" %}</th><th scope="col">{% translate "Etapa" %}</th><th scope="col" class="col-date">{% translate "Prazo" %}</th><th scope="col" class="col-date">{% translate "Criada em" %}</th></tr></thead><tbody>
-{% for row in rows %}<tr><td data-label="{% translate "Organização" %}"><span class="cell-primary">{{ row.organization_name }}</span></td><td data-label="{% translate "Etapa" %}"><a href="{% url 'flows:task' row.organization_id row.task.sysid %}">{{ row.task.step_label }}</a><p>{{ row.task.flow_label }} {{ row.task.number }}</p>{% include "skeleton/flows/quick.html" with task=row.task organization_id=row.organization_id inbox="global" %}</td><td data-label="{% translate "Prazo" %}" class="col-date">{{ row.task.due_at|moment }}</td><td data-label="{% translate "Criada em" %}" class="col-date">{{ row.task.created_at|moment }}</td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma tarefa aberta para você.") hint=_("Quando um processo pedir algo a você, a tarefa aparece aqui.") icon="tasks"|concept_icon %}{% endfor %}
+{% load i18n skeleton_format %}<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Tarefa" %}</th><th scope="col">{% translate "Organização" %}</th><th scope="col" class="col-date">{% translate "Prazo" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+{% for row in rows %}{% with task=row.task organization_id=row.organization_id %}<tr>
+  <td data-label="{% translate "Tarefa" %}">{% include "skeleton/flows/task_cell.html" with with_flow=True %}</td>
+  <td data-label="{% translate "Organização" %}">{{ row.organization_name }}{% if row.claim and row.queue %}<span class="cell-secondary">{% blocktranslate trimmed with queue=row.queue %}na fila de {{ queue }}{% endblocktranslate %}</span>{% endif %}</td>
+  <td data-label="{% translate "Prazo" %}" class="col-date">{% if task.due_at %}{{ task.due_at|moment }}{% else %}{% translate "Sem prazo" %}{% endif %}</td>
+  <td data-label="{% translate "Situação" %}">{{ row.state|status_badge:"tasks" }}</td>
+  <td data-label="" class="col-actions">{% include "skeleton/flows/quick.html" with inbox="global" %}</td>
+</tr>{% endwith %}
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma tarefa aberta para você.") hint=_("Quando um processo pedir algo a você, a tarefa aparece aqui.") icon="tasks"|concept_icon %}{% endfor %}
 </tbody></table></div>

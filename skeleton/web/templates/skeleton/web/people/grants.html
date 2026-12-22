@@ -1,0 +1,12 @@
+{% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header mb-4! sm:mb-5!">
+  <div class="min-w-0">{% include "skeleton/web/components/settings-eyebrow.html" %}<h1>{{ title }}</h1><p class="page-description">{% translate "Exceções: acesso dado a um registro só, sem mudar o papel de ninguém." %}</p></div>
+  <nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'web:access-create' organization_id 'record-grants' %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Dar acesso a um registro" %}</a></nav>
+</div>
+{% include "skeleton/web/components/settings-tabs.html" %}
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Registro" %}</th><th scope="col">{% translate "Para quem" %}</th><th scope="col">{% translate "Pode" %}</th><th scope="col">{% translate "Desde" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+{% for row in rows %}<tr><td data-label="{% translate "Registro" %}"><span class="cell-primary">{{ row.record }}</span><span class="cell-secondary">{{ row.table }}</span></td><td data-label="{% translate "Para quem" %}">{{ row.who }}</td><td data-label="{% translate "Pode" %}">{{ row.actions }}</td><td data-label="{% translate "Desde" %}" class="col-date">{{ row.since|moment:"date" }}</td><td data-label="" class="col-actions"><div class="row-actions"><a class="btn btn-secondary btn-sm" href="{% url 'web:access-delete' organization_id 'record-grants' row.grant.pk %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Retirar" %}<span class="sr-only"> {{ row.who }}: {{ row.record }}</span></a></div></td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum acesso a um registro só.") hint=_("Use quando alguém precisa de um registro sem receber um papel.") icon="roles"|concept_icon %}{% endfor %}</tbody></table></div>
+{% include 'skeleton/web/pagination.html' %}
+{% endblock %}

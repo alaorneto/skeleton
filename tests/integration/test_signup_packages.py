@@ -245,9 +245,9 @@ def test_with_billing_off_the_packages_come_without_prices_voucher_or_terms(pack
     page = client.get(reverse("web:organization-signup"))
     html = page.content.decode()
     assert page.status_code == 200
-    assert 'name="voucher"' not in html and 'name="accept_terms"' not in html and "BRL" not in html
-    assert "Franquia: 7 usuários e 1.536 MB." not in html  # Only the base package is marked first.
-    assert "Franquia: 5 usuários e 1.024 MB." in html
+    assert 'name="voucher"' not in html and 'name="accept_terms"' not in html and "R$" not in html
+    assert "Inclui 7 usuários e 1,5 GB." not in html  # Only the base package is marked first.
+    assert "Inclui 5 usuários e 1 GB." in html
 
 
 def post(client, data):
@@ -264,8 +264,8 @@ def test_the_page_shows_prices_the_summary_and_errors_without_javascript(package
     page = client.get(reverse("web:organization-signup"))
     html = page.content.decode()
     assert page.status_code == 200
-    assert "Essencial · 99,00 BRL/mês" in html and "Relatorios · +30,00 BRL/mês" in html
-    assert "5 usuários (adicional 15,00 BRL)" in html and "1.024 MB (adicional 0,0005 BRL por MB)" in html
+    assert "Essencial · R$ 99,00 por mês" in html and "Relatorios · mais R$ 30,00 por mês" in html
+    assert "5 usuários e 1 GB." in html and "O que passar: R$ 15,00 por usuário, R$ 0,51 por GB." in html
     assert "Interno" not in html  # Not offered at the signup.
     assert page.context["summary"].monthly_total == 9900 and "<script" not in html.split("<main", 1)[-1]
     assert html.count('name="action"') == 2
@@ -275,8 +275,8 @@ def test_the_page_shows_prices_the_summary_and_errors_without_javascript(package
     assert preview.status_code == 200 and organizations("pkg-gil") == []
     summary = preview.context["summary"]
     assert (summary.monthly_total, summary.discounted_total, summary.discount_months) == (12900, 10320, 3)
-    assert "129,00 BRL" in html and "103,20 BRL nas 3 primeiras faturas" in html
-    assert "Franquia: 7 usuários e 1.536 MB." in html and "Grátis até" in html
+    assert "R$ 129,00" in html and "R$ 103,20 nas 3 primeiras faturas" in html
+    assert "Inclui 7 usuários e 1,5 GB." in html and "Grátis até" in html
     assert not preview.context["form"].errors  # Unfinished fields are not errors on a preview.
     assert redemption_count("BOASVINDAS") == 0  # A preview never redeems.
     wrong = post(client, {**marked, "voucher": "ERRADO", "action": "preview"})
