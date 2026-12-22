@@ -41,14 +41,15 @@ def brand():
 def test_the_catalog_lists_app_themes_with_only_preview_and_activate(admin_client):
     admin, client = admin_client
     html = client.get(reverse("platform:appearance")).content.decode()
-    assert "Temas de apps" in html and "Da app Demo de temas · v1.2.0" in html
-    assert "Sai do catálogo quando a app for desinstalada." in html
-    assert reverse("platform:appearance-app-preview", args=["theme_demo", "aurora"]) in html
-    assert f'value="{KEY}"' in html
+    assert "Demo de temas 1.2.0" in html
+    assert "Sai da lista quando o aplicativo for desinstalado." in html
+    preview = reverse("platform:appearance-app-preview", args=["theme_demo", "aurora"])
+    assert preview in html and f'value="{KEY}"' not in html  # Nobody activates without seeing it (#1492).
+    assert f'name="app_theme" value="{KEY}"' in client.get(preview).content.decode()
     response = post(client, reverse("platform:appearance-activate"), {"app_theme": KEY, "revision": 0})
     assert response.status_code == 302 and brand().app_theme == KEY
-    html = client.get(reverse("platform:appearance")).content.decode()
-    assert f'value="{KEY}"' not in html  # Active: no "Ativar".
+    html = client.get(preview).content.decode()
+    assert "Ativar este tema" not in html and "Este é o tema em uso" in html
     response = post(client, reverse("platform:appearance-activate"), {"app_theme": "theme_demo:nada", "revision": 1})
     assert response.status_code == 400
 

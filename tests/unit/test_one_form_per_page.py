@@ -26,7 +26,6 @@ ALLOWED = {
     "skeleton/flows/templates/skeleton/flows/task.html": "execução de tarefa de fluxo: formulário da tarefa e decisão/comentário no mesmo fluxo",
     "skeleton/web/templates/skeleton/web/billing.html": "cobrança da organização: dados de cobrança e aplicação de voucher (divisão em issue própria)",
     "skeleton/web/templates/skeleton/web/platform/app_availability.html": "disponibilidade de app na plataforma: modo global e concessão por organização",
-    "skeleton/web/templates/skeleton/web/platform/appearance/index.html": "aparência da instância: marca, envio de logo/ícone e seleção de tema (divisão em issue própria)",
     "skeleton/web/templates/skeleton/web/platform/billing.html": "cobrança da plataforma: provedores e vouchers em painéis legados (divisão em issue própria)",
     "skeleton/web/templates/skeleton/web/platform/instance.html": "configuração da instância: parâmetros e identidade (divisão em issue própria)",
     "skeleton/web/templates/skeleton/web/platform/notifications/type.html": "tipo de aviso da plataforma: canais padrão e textos por idioma",

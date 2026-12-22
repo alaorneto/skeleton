@@ -217,6 +217,47 @@ def test_negatives(admin_client, subtests):
         )
 
 
+def test_the_brand_and_its_images_are_saved_together_or_not_at_all(admin_client, subtests):
+    """#1492: one form, each image in its own field, one revision for everything."""
+    admin, client = admin_client
+    url = reverse("platform:appearance-brand")
+    with subtests.test("a refused image writes nothing"):
+        files = {"logo": SimpleUploadedFile("a.png", png(64, 32)), "icon": SimpleUploadedFile("b.png", png(64, 64))}
+        response = post(client, url, {"product_name": "Acme", "revision": 0, **files})
+        assert response.status_code == 400 and "512" in response.content.decode() and brand() is None
+    with subtests.test("everything at once, and the page shows what is in use"):
+        files = {"logo": SimpleUploadedFile("a.png", png(64, 32)), "icon": SimpleUploadedFile("b.png", png())}
+        response = post(client, url, {"product_name": "Acme", "revision": 0, **files})
+        assert response.status_code == 302 and response["Location"] == url
+        saved = brand()
+        assert saved.product_name == "Acme" and saved.logo_key and saved.icon_key and not saved.logo_dark_key
+        html = client.get(url).content.decode()
+        assert html.count("Em uso. Envie outro para trocar.") == 2 and 'value="Acme"' in html
+    with subtests.test("a stale revision keeps the images too"):
+        files = {"logo": SimpleUploadedFile("c.png", png(32, 32))}
+        response = post(client, url, {"product_name": "Outra", "revision": 0, **files})
+        assert response.status_code == 409 and brand().logo_key == saved.logo_key
+    with subtests.test("the list of themes has neither the brand nor an upload"):
+        html = client.get(reverse("platform:appearance")).content.decode()
+        assert 'type="file"' not in html and "Pré-visualizar" in html and url in html
+
+
+def test_a_theme_is_activated_on_its_preview(admin_client):
+    admin, client = admin_client
+    page = client.get(reverse("platform:appearance-builtin-preview", args=["vinho"])).content.decode()
+    assert "Ativar este tema" in page and 'name="builtin" value="vinho"' in page
+    data = {"builtin": "vinho", "revision": revision() if brand() else 0}
+    assert post(client, reverse("platform:appearance-activate"), data).status_code == 302
+    assert brand().builtin_theme == "vinho"
+    page = client.get(reverse("platform:appearance-builtin-preview", args=["vinho"])).content.decode()
+    assert "Ativar este tema" not in page
+    # The core's theme has no preview: the list gives the way back.
+    html = client.get(reverse("platform:appearance")).content.decode()
+    assert "Ativar<span" in html
+    assert post(client, reverse("platform:appearance-activate"), {"revision": revision()}).status_code == 302
+    assert brand().builtin_theme == ""
+
+
 def test_cas_and_the_active_theme(admin_client, subtests):
     admin, client = admin_client
     assert post(client, reverse("platform:appearance-brand"), {"product_name": "Um", "revision": 0}).status_code == 302
@@ -254,7 +295,8 @@ def test_works_without_javascript_and_sidebar_item(admin_client):
     html = client.get(reverse("platform:appearance")).content.decode()
     assert f'href="{reverse("platform:appearance")}" aria-current="page"' in html
     assert "<script>" not in html.split("</head>", 1)[1]
-    assert 'enctype="multipart/form-data"' in html
+    html = client.get(reverse("platform:appearance-brand")).content.decode()
+    assert 'enctype="multipart/form-data"' in html and "<script>" not in html.split("</head>", 1)[1]
 
 
 def test_the_legacy_font_name_reads_and_saves_as_the_default(admin_client):
