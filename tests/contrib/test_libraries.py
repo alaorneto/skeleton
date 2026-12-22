@@ -229,7 +229,7 @@ def test_a_library_is_never_in_the_menu_and_its_screens_are_settings(setup):
     sidebar = html.split('id="org-sidebar"', 1)[1].split("</nav>", 1)[0]
     calendar_settings = reverse("skeleton_calendar:settings", kwargs={"organization_id": org_a.pk})
     ledger_settings = reverse("skeleton_ledger:settings", kwargs={"organization_id": org_a.pk})
-    assert calendar_settings not in sidebar and "Usada por" not in html
+    assert calendar_settings not in sidebar and "Usado por" not in html
     page = client.get(calendar_settings)
     assert page.status_code == 200 and page.context["settings_area"]
     apps_group = next(group for group in page.context["settings_navigation"] if group["id"] == "apps")
@@ -237,7 +237,7 @@ def test_a_library_is_never_in_the_menu_and_its_screens_are_settings(setup):
     assert calendar_entry["label"] == "Calendário"
     assert ledger_settings not in {item["url"] for item in apps_group["items"]}  # Nothing in A uses the ledger.
     body = page.content.decode()
-    assert "<h1>Calendário</h1>" in body and "Usada por: Usa o calendário." in body
+    assert "<h1>Calendário</h1>" in body and "<dt>Usado por</dt><dd>Usa o calendário</dd>" in body
     # Where no app uses it, the library and its settings screen are closed (B).
     other = login(admin_b)
     assert other.get(reverse("skeleton_calendar:settings", kwargs={"organization_id": org_b.pk})).status_code in (

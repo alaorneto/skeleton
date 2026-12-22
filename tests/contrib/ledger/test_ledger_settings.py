@@ -92,8 +92,12 @@ def test_the_period_lock_checks_the_revision(scenario, ready, client):
     assert call(scenario, "books")[0].locked_until is None
     client.post(url(scenario, "lock"), {"revision": str(book.revision), "locked_until": "2027-01-31"})
     assert call(scenario, "books")[0].locked_until == dt.date(2027, 1, 31)
-    refused = client.post(url(scenario, "lock"), {"revision": str(book.revision), "locked_until": "31/01/2027"})
-    assert refused.status_code == 400 and "Pedido inválido" in refused.content.decode()
+    for typed, reason in (("31/01/2027", "A data da trava não existe"), ("1500-01-01", "O ano 1500 não é aceito")):
+        refused = client.post(url(scenario, "lock"), {"revision": str(book.revision), "locked_until": typed})
+        html = refused.content.decode()
+        assert refused.status_code == 400 and "Pedido inválido" in html and "nada foi alterado" in html
+        assert reason in html and url(scenario, "settings") in html
+    assert call(scenario, "books")[0].locked_until == dt.date(2027, 1, 31)
 
 
 def test_the_chart_of_accounts_and_its_keys(scenario, ready, client):
@@ -135,6 +139,7 @@ def test_the_accounts_screen_shows_labels_and_its_form_uses_cards_and_search(sce
 
 
 def test_member_access_is_granted_from_the_settings_screen(scenario, ready, client):
+    assert url(scenario, "member-access") in client.get(url(scenario, "settings")).content.decode()
     response = client.post(url(scenario, "member-access"))
     assert response.status_code == 302 and response["Location"] == url(scenario, "settings")
     member = Client()
