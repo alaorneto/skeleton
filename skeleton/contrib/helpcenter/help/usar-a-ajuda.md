@@ -2,7 +2,7 @@ A Ajuda reúne os artigos da plataforma e dos aplicativos que você usa. Abra-a 
 
 ## Navegar pelas categorias
 
-A página inicial mostra os artigos agrupados por categoria. Escolha uma categoria para ver só os artigos dela.
+A página inicial mostra por onde começar e, em **Por assunto**, as categorias. Escolha uma categoria para ver só os artigos dela.
 
 ## Buscar
 
@@ -15,3 +15,7 @@ Quando você abre a Ajuda a partir de uma página que tem artigos sobre ela, ess
 ## Dentro de um artigo
 
 O quadro **Nesta página** leva direto a cada seção. No fim do artigo, os botões levam ao artigo anterior e ao próximo da mesma categoria, e **Artigos relacionados** sugere outros sobre o mesmo assunto.
+
+## Não achou o que procurava?
+
+No fim da página inicial está a saída: **Abrir chamado**, para quem pode, ou com quem falar na organização.

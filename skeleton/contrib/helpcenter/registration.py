@@ -66,7 +66,9 @@ def register() -> None:
             kind="action",
             subject=("organization_id",),
             label=gettext_lazy("Ações do Suporte"),
-            description=gettext_lazy("Botões no cabeçalho da central, como abrir um chamado de suporte."),
+            description=gettext_lazy(
+                "Botões no fim da página inicial e ao lado da busca, como abrir um chamado de suporte."
+            ),
             limit=4,
         )
     )
