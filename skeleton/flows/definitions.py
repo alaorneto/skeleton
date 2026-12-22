@@ -10,6 +10,11 @@ names of registered callables.
 Publishing locks the draft, checks the revision, validates and writes an immutable
 ``FlowDefinition`` for the next version of the key; new instances of the key start from it.
 A key declared in code cannot be authored as data, and a published version never changes.
+
+People chosen in the editor (#1487) wait in the draft under ``step_assignments``, by step, because a
+definition holds codes and never UUIDs. They are not part of the published specification:
+publishing writes them to ``FlowStepAssignment``, in the same transaction and with the revision
+read when they were chosen, so nothing changes for the version in use before that.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ from skeleton.common.exceptions import ConcurrentUpdate
 
 MAX_SPECIFICATION_BYTES = 200_000
 DRAFT_VERSION = 1  # Placeholder while validating: publication sets the real one.
+STEP_ASSIGNMENTS = "step_assignments"
 
 
 @dataclass(frozen=True)
@@ -43,6 +49,7 @@ class DraftInfo:
     published_version: int | None
     published_at: datetime | None
     problems: tuple[str, ...]
+    updated_at: datetime | None = None
 
 
 def _require_admin(user: Any) -> None:
@@ -56,6 +63,31 @@ def _spec_of(specification: Any, version: int) -> Any:
     from .spec import FlowSpec
 
     return FlowSpec.from_json({**specification, "version": version})
+
+
+def pending_assignments(specification: Any) -> dict[str, dict[str, Any]]:
+    """Who the editor chose for each step and publication will apply; malformed entries are left out."""
+    raw = specification.get(STEP_ASSIGNMENTS) if isinstance(specification, dict) else None
+    return {key: entry for key, entry in raw.items() if _entry_is_sound(entry)} if isinstance(raw, dict) else {}
+
+
+def _entry_is_sound(entry: Any) -> bool:
+    if not isinstance(entry, dict) or entry.get("mode", "queue") not in ("queue", "people"):
+        return False
+    lists = (entry.get("groups", []), entry.get("people", []))
+    if any(not isinstance(items, list) or any(not isinstance(item, str) for item in items) for items in lists):
+        return False
+    return type(entry.get("revision", 0)) is int
+
+
+def _assignment_problems(specification: dict[str, Any]) -> list[str]:
+    if STEP_ASSIGNMENTS not in specification:
+        return []
+    raw = specification[STEP_ASSIGNMENTS]
+    if not isinstance(raw, dict) or len(pending_assignments(specification)) != len(raw):
+        return [f"{STEP_ASSIGNMENTS}: malformed"]
+    human = {item.get("key") for item in specification["steps"] if item.get("kind") in ("task", "approval")}
+    return [f"{STEP_ASSIGNMENTS}: {key} is not a task or an approval" for key in sorted(set(raw) - human)]
 
 
 def problems_of(specification: Any, *, key: str) -> list[str]:
@@ -77,7 +109,7 @@ def problems_of(specification: Any, *, key: str) -> list[str]:
         spec = _spec_of(specification, DRAFT_VERSION)
     except (KeyError, TypeError, ValueError, AttributeError, RecursionError) as error:
         return [f"specification: malformed ({type(error).__name__}: {error})"]
-    problems = spec_problems(spec)
+    problems = [*spec_problems(spec), *_assignment_problems(specification)]
     if not problems:
         from .errors import FlowUnavailable
 
@@ -99,6 +131,7 @@ def _info(draft: Any) -> DraftInfo:
         published_version=draft.published_version,
         published_at=draft.published_at,
         problems=tuple(problems_of(draft.specification, key=draft.key)),
+        updated_at=draft.updated_at,
     )
 
 
@@ -107,6 +140,22 @@ def drafts(user: Any) -> tuple[DraftInfo, ...]:
 
     _require_admin(user)
     return tuple(_info(row) for row in FlowDraft.objects.order_by("key", "sysid"))
+
+
+def unchanged(rows: tuple[DraftInfo, ...]) -> set[UUID]:
+    """The drafts equal to the version already in use: there is nothing to publish in them."""
+    from .models import FlowDefinition
+
+    wanted = {row.key: row for row in rows if row.published_version and not row.problems}
+    found = set()
+    if wanted:
+        frozen = FlowDefinition.objects.filter(key__in=wanted).values_list("key", "version", "digest")
+        for key, version, digest in frozen:
+            row = wanted[key]
+            if version == row.published_version and STEP_ASSIGNMENTS not in row.specification:
+                if _spec_of(row.specification, version).digest() == digest:
+                    found.add(row.sysid)
+    return found
 
 
 def draft(user: Any, draft_id: Any) -> DraftInfo:
@@ -192,8 +241,44 @@ def publish_draft(user: Any, *, draft_id: Any, expected_revision: Any) -> DraftI
         ensure_definition(_spec_of(row.specification, version))
         row.published_version = version
         row.published_at = timezone.now()
-        row.save(update_fields={"published_version", "published_at"})
+        chosen = pending_assignments(row.specification)
+        row.specification = {name: value for name, value in row.specification.items() if name != STEP_ASSIGNMENTS}
+        row.save(update_fields={"published_version", "published_at", "specification"})
+        _apply_assignments(user, row, chosen)
     return _info(row)
+
+
+def _apply_assignments(user: Any, draft: Any, chosen: dict[str, dict[str, Any]]) -> None:
+    """Write who the editor chose for each step, now that the flow has a published version."""
+    from .models import FlowStepAssignment
+    from .responsibilities import configure
+
+    stored = set(FlowStepAssignment.objects.filter(flow_key=draft.key).values_list("step_key", flat=True))
+    for step_key, entry in sorted(chosen.items()):
+        groups, people = entry.get("groups", []), entry.get("people", [])
+        if not groups and not people and step_key not in stored:
+            continue  # Back to the default of a step nobody had changed.
+        try:
+            configure(
+                actor=user,
+                flow_key=draft.key,
+                step_key=step_key,
+                groups=groups,
+                people=people,
+                mode=entry.get("mode", "queue"),
+                expected_revision=entry.get("revision", 0),
+                reset=not (groups or people),
+            )
+        except ConcurrentUpdate:
+            label = next((s.get("label") for s in draft.specification["steps"] if s.get("key") == step_key), "")
+            raise ValidationError(
+                {
+                    "specification": gettext(
+                        "Quem faz “%(step)s” mudou depois que você escolheu. Abra a etapa e escolha de novo."
+                    )
+                    % {"step": label or step_key}
+                }
+            ) from None
 
 
 def published_data_spec(flow_key: Any) -> Any:

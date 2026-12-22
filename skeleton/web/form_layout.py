@@ -164,6 +164,8 @@ def form_layout(form: forms.BaseForm) -> list[dict[str, Any]]:
     one, and a listed field the form does not have (fields added conditionally) is skipped. A third
     item ``{"show_when": "controller=value|value"}`` shows the whole group only for those values
     (like ``form_widgets.show_when`` for one field; the server still decides what it means).
+    ``{"collapsed": True}`` draws the group closed, in a ``details`` (#1487): the advanced options most
+    people never open. It opens by itself when one of its fields has an error.
     """
     visible = {bound.name: bound for bound in form.visible_fields()}
     declared = getattr(form, "sections", None)
@@ -177,12 +179,16 @@ def form_layout(form: forms.BaseForm) -> list[dict[str, Any]]:
     seen: set[str] = set()
     for declared_group in declared:
         title, entries, *options = declared_group
-        show = (options[0] if options else {}).get("show_when")
+        settings = options[0] if options else {}
+        show = settings.get("show_when")
         if show is not None and (not isinstance(show, str) or "=" not in show or not show.split("=", 1)[0]):
             raise ValueError("show_when of a form section is 'controller=value|value'.")
         names = [(name, span) for name, span in _entries(entries) if name in visible and name not in seen]
         seen.update(name for name, _ in names)
-        groups.append({"title": title, "names": names, "show_when": show})
+        collapsed = bool(settings.get("collapsed"))
+        if collapsed and not title:
+            raise ValueError("A collapsed form section needs a title.")
+        groups.append({"title": title, "names": names, "show_when": show, "collapsed": collapsed})
     rest = [(name, None) for name in visible if name not in seen]
     if rest:
         groups[-1]["names"].extend(rest)
@@ -193,7 +199,11 @@ def form_layout(form: forms.BaseForm) -> list[dict[str, Any]]:
         items = [(span, *natural_form_span(visible[name].field)) for name, span in group["names"]]
         spans = pack_spans(items)
         fields = [{"bound": visible[name], "span": span} for (name, _), span in zip(group["names"], spans, strict=True)]
-        result.append({"title": group["title"], "fields": fields, "show_when": group["show_when"]})
+        entry = {"title": group["title"], "fields": fields, "show_when": group["show_when"]}
+        if group["collapsed"]:
+            entry["collapsed"] = True
+            entry["open"] = any(visible[name].errors for name, _ in group["names"])
+        result.append(entry)
     return result
 
 

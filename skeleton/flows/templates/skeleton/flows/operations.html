@@ -1,28 +1,40 @@
 {% extends "skeleton/web/base.html" %}
-{% load i18n skeleton_format %}{% block title %}{% translate "Operação dos processos" %} · {{ site_name }}{% endblock %}
+{% load i18n skeleton_format %}{% block title %}{% translate "Operação" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div>
-  <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Fluxos de processo" %}</p><h1>{% translate "Operação dos processos" %}</h1><p class="page-description">{% translate "O que precisa de ação: processos com falha e tarefas sem responsável, atrasadas ou a vencer em 24 horas." %}</p></div></div>
-  {% include "skeleton/flows/_nav.html" %}
-  <form method="get" class="filter-bar" aria-label="{% translate "Filtros" %}">
-    <div class="field"><label for="ops-flow">{% translate "Fluxo" %}</label><select id="ops-flow" name="flow_key"><option value="">{% translate "Todos" %}</option>{% for key in panel.flow_keys %}<option value="{{ key }}"{% if key == flow_key %} selected{% endif %}>{{ key }}</option>{% endfor %}</select></div>
-    <div class="field"><label for="ops-version">{% translate "Versão" %}</label><input id="ops-version" name="version" type="number" min="1" value="{{ flow_version }}"></div>
-    <div class="filter-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="filter" %}{% translate "Filtrar" %}</button>
-    {% if flow_key or flow_version %}<a class="btn btn-ghost" href="?">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Limpar" %}</a>{% endif %}</div>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/settings-eyebrow.html" %}<h1>{% translate "Operação" %}</h1><p class="page-description">{% translate "O que está parado e o que fazer com cada item." %}</p></div></div>
+{% include "skeleton/web/components/settings-tabs.html" %}
+<dl class="stat-grid">
+  {% include "skeleton/web/components/stat.html" with label=_("Sem responsável") value=panel.counts.unassigned key="unassigned" %}
+  {% include "skeleton/web/components/stat.html" with label=_("Com falha") value=panel.counts.failed key="failed" %}
+  {% include "skeleton/web/components/stat.html" with label=_("Atrasadas") value=panel.counts.overdue key="overdue" %}
+  {% include "skeleton/web/components/stat.html" with label=_("Vencem em 24 horas") value=panel.counts.due_soon key="due_soon" %}
+</dl>
+{% if flows %}<form method="get" class="filter-bar" aria-label="{% translate "Filtros" %}">
+  <div class="field"><label for="ops-flow">{% translate "Fluxo" %}</label><select id="ops-flow" name="flow_key"><option value="">{% translate "Todos" %}</option>{% for key, label in flows %}<option value="{{ key }}"{% if key == flow_key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="ops-version">{% translate "Versão" %}</label><input id="ops-version" name="version" type="number" min="1" value="{{ flow_version }}"></div>
+  <div class="filter-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="filter" %}{% translate "Filtrar" %}</button>
+  {% if flow_key or flow_version %}<a class="btn btn-ghost" href="?">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Limpar" %}</a>{% endif %}</div>
+</form>{% endif %}
+{% if task %}<section class="card mb-6" aria-labelledby="assign" data-side-panel-content>
+  <h2 id="assign" class="mb-1">{% if task.assignee_id %}{% translate "Passar adiante" %}{% else %}{% translate "Atribuir" %}{% endif %}</h2>
+  <p class="mb-4 text-sm text-body-subtle">{{ task.step_label }} · {{ task.flow_label }} {{ task.number }}</p>
+  <form method="post" action="?task={{ task.sysid }}">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">
+    {% include "skeleton/web/components/form-errors.html" with form=form %}
+    {% include "skeleton/web/components/form-fields.html" with form=form %}
+    <div class="form-actions"><a class="btn btn-secondary" href="{% url 'flows:operations' organization_id %}" data-side-panel-cancel>{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Entregar a tarefa" %}</button></div>
   </form>
-  <dl class="stat-grid">
-    {% include "skeleton/web/components/stat.html" with label=_("Instâncias com falha") value=panel.counts.failed key="failed" %}
-    {% include "skeleton/web/components/stat.html" with label=_("Tarefas sem responsável") value=panel.counts.unassigned key="unassigned" %}
-    {% include "skeleton/web/components/stat.html" with label=_("Tarefas atrasadas") value=panel.counts.overdue key="overdue" %}
-    {% include "skeleton/web/components/stat.html" with label=_("A vencer em 24 horas") value=panel.counts.due_soon key="due_soon" %}
-  </dl>
-  <h2 class="section-heading">{% translate "Instâncias com falha" %}</h2>
-  <div class="table-scroll table-stack mb-6"><table><thead><tr><th scope="col">{% translate "Fluxo" %}</th><th scope="col" class="col-num">{% translate "Número" %}</th><th scope="col" class="col-date">{% translate "Atualizada em" %}</th></tr></thead><tbody>
-  {% for row in panel.failed %}<tr><td data-label="{% translate "Fluxo" %}"><a class="cell-primary" href="{% url 'flows:instance' organization_id row.sysid %}">{{ row.flow_key }} v{{ row.flow_version }}</a></td><td data-label="{% translate "Número" %}" class="col-num">{{ row.number|default:"—" }}</td><td data-label="{% translate "Atualizada em" %}" class="col-date">{{ row.updated_at|moment }}</td></tr>
-  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma instância com falha.") hint=_("Tudo certo: processos com falha aparecem aqui para tentar de novo.") icon="check-circle" %}{% endfor %}
-  </tbody></table></div>
-  {% include "skeleton/flows/operations_tasks.html" with heading=_("Tarefas sem responsável") rows=panel.unassigned empty=_("Nenhuma tarefa sem responsável.") %}
-  {% include "skeleton/flows/operations_tasks.html" with heading=_("Tarefas atrasadas") rows=panel.overdue empty=_("Nenhuma tarefa atrasada.") %}
-  {% include "skeleton/flows/operations_tasks.html" with heading=_("A vencer em 24 horas") rows=panel.due_soon empty=_("Nenhuma tarefa a vencer.") %}
-</div>
+</section>{% endif %}
+<h2 class="section-heading">{% translate "Parados" %}</h2>
+<div class="table-scroll table-stack mb-6"><table><thead><tr><th scope="col">{% translate "Item" %}</th><th scope="col">{% translate "Motivo" %}</th><th scope="col">{% translate "Com quem" %}</th><th scope="col" class="col-date">{% translate "Prazo" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+{% for item in stopped %}{% if item.task %}{% include "skeleton/flows/operations_tasks.html" with row=item.task reasons=item.reasons %}{% else %}{% with row=item.instance %}<tr><td data-label="{% translate "Item" %}"><a class="cell-primary" href="{% url 'flows:instance' organization_id row.sysid %}">{{ row.flow_label }}{% if row.number %} {{ row.number }}{% endif %}</a><span class="cell-secondary">{% translate "Parou em" %} {{ row.updated_at|moment }}</span></td>
+<td data-label="{% translate "Motivo" %}">{{ "failed"|status_badge:"flows" }}</td><td data-label="{% translate "Com quem" %}">{% translate "Automático" %}</td><td data-label="{% translate "Prazo" %}" class="col-date">—</td>
+<td data-label="" class="col-actions"><div class="row-actions"><form method="post" action="{% url 'flows:instance-action' organization_id row.sysid 'retry' %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="next" value="operations"><button type="submit" class="btn btn-soft btn-sm">{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Tentar de novo" %}<span class="sr-only"> {{ row.flow_label }} {{ row.number }}</span></button></form></div></td></tr>{% endwith %}{% endif %}
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nada parado.") hint=_("O que ficar sem responsável, falhar ou atrasar aparece aqui.") icon="check-circle" %}{% endfor %}
+</tbody></table></div>
+<h2 class="section-heading">{% translate "Vencem em 24 horas" %}</h2>
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Item" %}</th><th scope="col">{% translate "Com quem" %}</th><th scope="col" class="col-date">{% translate "Prazo" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+{% for row in panel.due_soon %}{% include "skeleton/flows/operations_tasks.html" %}
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nada vence nas próximas 24 horas.") hint=_("Tudo em dia por aqui.") icon="tasks"|concept_icon %}{% endfor %}
+</tbody></table></div>
+{% if truncated %}<p class="mt-3 text-sm text-body-subtle">{% blocktranslate %}As listas mostram até {{ limit }} itens de cada motivo. Filtre por fluxo para ver os outros.{% endblocktranslate %}</p>{% endif %}
 {% endblock %}

@@ -130,7 +130,7 @@ def test_the_editor_creates_saves_and_publishes_a_draft(scenario):
     detail = created["Location"]
     screen = admin.get(detail)
     body = screen.content.decode()
-    assert screen.status_code == 200 and "fill" in body and "Publicar versão nova" in body
+    assert screen.status_code == 200 and "&quot;fill&quot;" in body and "Publicar versão 1" in body
     from skeleton.flows.models import FlowDraft
 
     with system_context(reason="test:editor", organization_id=scenario.a.pk):
@@ -195,7 +195,7 @@ def test_publish_saves_the_edited_text_first_and_is_never_disabled(scenario):
     )
     assert refused.status_code == 302
     shown = admin.get(detail).content.decode()
-    assert "Rascunho salvo; a versão não foi publicada." in shown and "Há problemas de validação" in shown
+    assert "Rascunho salvo; a versão não foi publicada." in shown and "Falta para publicar" in shown
     with system_context(reason="test:editor", organization_id=scenario.a.pk):
         draft = FlowDraft.objects.get(key=DATA_KEY)
     assert (draft.label, draft.published_version) == ("Quebrado", 1)

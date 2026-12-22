@@ -348,3 +348,26 @@ def test_site_script_carries_the_texts_of_the_lists_of_choices(template):
     tag = re.search(r"<script src=\"\{% static 'skeleton/web/site.js' %\}\"[^>]*>", source).group(0)
     for name in ("empty", "count", "count-one", "remove", "placeholder"):
         assert re.search(rf'data-combobox-{name}="\{{% translate "[^"]+" %\}}"', tag), name
+
+
+def test_a_collapsed_section_opens_only_for_its_own_error():
+    """#1487: the advanced options stay closed, and never hide a field the person has to fix."""
+
+    class Sample(forms.Form):
+        sections = ((None, ("name",)), ("Opções avançadas", ("key",), {"collapsed": True}))
+        name = forms.CharField()
+        key = forms.CharField(required=False, max_length=3)
+
+    def drawn(data=None):
+        return render_to_string("skeleton/web/components/form-fields.html", {"form": Sample(data)})
+
+    closed = re.search(r"<details[^>]*>", drawn())
+    assert closed and " open" not in closed.group() and "<summary>Opções avançadas</summary>" in drawn()
+    assert " open" not in re.search(r"<details[^>]*>", drawn({"name": "", "key": "ab"})).group()
+    assert " open" in re.search(r"<details[^>]*>", drawn({"name": "x", "key": "abcdef"})).group()
+
+    class Untitled(Sample):
+        sections = ((None, ("name", "key"), {"collapsed": True}),)
+
+    with pytest.raises(ValueError):
+        form_layout(Untitled())

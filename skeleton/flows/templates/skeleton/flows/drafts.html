@@ -1,19 +1,25 @@
 {% extends "skeleton/web/base.html" %}
-{% load i18n skeleton_format %}{% block title %}{% translate "Fluxos em dados" %} · {{ site_name }}{% endblock %}
+{% load i18n skeleton_format %}{% block title %}{% translate "Rascunhos" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Fluxos de processo" %}</p><h1>{% translate "Fluxos em dados" %}</h1><p class="page-description">{% translate "Processos que a organização define sem código. Um rascunho vira uma versão nova ao ser publicado." %}</p></div></div>
-{% include "skeleton/flows/_nav.html" %}<a class="btn btn-primary" href="{% url 'flows:new' organization_id %}">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Novo fluxo por formulário" %}</a>
-<div class="table-scroll table-stack mb-6"><table><thead><tr><th scope="col">{% translate "Chave" %}</th><th scope="col">{% translate "Rótulo" %}</th><th scope="col" class="col-num">{% translate "Versão publicada" %}</th><th scope="col" class="col-num">{% translate "Problemas" %}</th></tr></thead><tbody>
-{% for row in rows %}<tr><td data-label="{% translate "Chave" %}"><a class="cell-primary" href="{% url 'flows:draft' organization_id row.sysid %}">{{ row.key }}</a></td><td data-label="{% translate "Rótulo" %}">{{ row.label }}</td><td data-label="{% translate "Versão publicada" %}" class="col-num">{{ row.published_version|default:"—" }}</td><td data-label="{% translate "Problemas" %}" class="col-num">{{ row.problems|length }}</td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum fluxo em dados.") hint=_("Os fluxos desenhados nesta organização aparecem aqui; os das apps vêm com elas.") icon="flows"|concept_icon %}{% endfor %}
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/settings-eyebrow.html" %}<h1>{% translate "Rascunhos" %}</h1><p class="page-description">{% translate "Fluxos que você está montando. Só valem depois de publicar." %}</p></div>
+  <nav class="toolbar" aria-label="{% translate "Ações dos rascunhos" %}"><a class="btn btn-primary" href="{% url 'flows:new' organization_id %}">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Novo fluxo" %}</a></nav></div>
+{% include "skeleton/web/components/settings-tabs.html" %}
+<div class="table-scroll table-stack mb-6"><table><thead><tr><th scope="col">{% translate "Fluxo" %}</th><th scope="col">{% translate "Versão em uso" %}</th><th scope="col" class="col-date">{% translate "Mudou em" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+{% for item in rows %}{% with row=item.draft %}<tr><td data-label="{% translate "Fluxo" %}"><a class="cell-primary" href="{% url 'flows:editor' organization_id row.sysid %}">{{ row.label|default:_("Fluxo sem nome") }}</a><span class="cell-secondary">{{ item.app }}</span></td>
+<td data-label="{% translate "Versão em uso" %}">{% if row.published_version %}{% translate "Versão" %} {{ row.published_version }}{% else %}{% translate "Nenhuma" %}{% endif %}</td>
+<td data-label="{% translate "Mudou em" %}" class="col-date">{{ row.updated_at|moment }}</td>
+<td data-label="{% translate "Situação" %}">{% if item.state == "incomplete" %}{{ item.state|status_badge:item.count }}<span class="cell-secondary">{{ item.missing.0.text }}</span>{% else %}{{ item.state|status_badge:"flow_setup" }}{% endif %}</td>
+<td data-label="" class="col-actions"><div class="row-actions">{% if item.state == "ready" %}<form method="post" action="{% url 'flows:editor' organization_id row.sysid %}" data-confirm-title="{% translate "Publicar este fluxo?" %}" data-confirm-text="{% translate "Os próximos pedidos passam a usar a versão nova. Os que estão em andamento seguem na versão em que começaram." %}" data-confirm-submit="{% translate "Publicar" %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="intent" value="publish"><button type="submit" class="btn btn-soft btn-sm">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% translate "Publicar" %}<span class="sr-only"> {{ row.label }}</span></button></form>{% elif item.state == "incomplete" %}<a class="btn btn-soft btn-sm" href="{% url 'flows:editor' organization_id row.sysid %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Continuar" %}<span class="sr-only"> {{ row.label }}</span></a>{% else %}<a class="btn btn-secondary btn-sm" href="{% url 'flows:editor' organization_id row.sysid %}">{% include "skeleton/web/components/icon.html" with name="pencil" class="size-4" only %}{% translate "Editar" %}<span class="sr-only"> {{ row.label }}</span></a>{% endif %}</div></td></tr>{% endwith %}
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum rascunho.") hint=_("Comece por uma aprovação simples ou copie um fluxo que já funciona.") icon="flows"|concept_icon %}{% endfor %}
 </tbody></table></div>
-<details class="card" {% if errors %}open{% endif %}><summary>{% translate "Criar em JSON avançado" %}</summary><section aria-labelledby="new-draft">
-  <h2 id="new-draft" class="section-heading">{% translate "Novo rascunho" %}</h2>
+<details class="card"{% if errors %} open{% endif %}><summary>{% translate "Criar a partir de um JSON" %}</summary><section class="mt-4" aria-labelledby="new-draft">
+  <h2 id="new-draft" class="section-heading">{% translate "Novo rascunho em JSON" %}</h2>
+  <p class="mb-3 text-sm/6 text-body-subtle">{% translate "Para quem cuida da parte técnica e já tem o conteúdo de um fluxo." %}</p>
   {% include "skeleton/web/components/error-summary.html" with errors=errors extra_class="mb-3" %}
   <form method="post">{% csrf_token %}
-    <label class="mb-1 block text-sm font-medium text-heading" for="draft-spec">{% translate "Especificação (JSON, sem a versão)" %}</label>
+    <label class="mb-1 block text-sm font-medium text-heading" for="draft-spec">{% translate "Conteúdo em JSON, sem a versão" %}</label>
     <textarea id="draft-spec" name="specification" rows="12" class="font-mono" required>{{ text }}</textarea>
-    <button type="submit" class="btn btn-primary mt-2">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Criar rascunho" %}</button>
+    <div class="form-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Criar rascunho" %}</button></div>
   </form>
 </section></details>
 {% endblock %}

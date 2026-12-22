@@ -1,2 +1,10 @@
-{% extends "skeleton/web/base.html" %}{% load i18n %}{% load skeleton_format %}{% block content %}<h1>{% translate "Ausências" %}</h1>{% include "skeleton/flows/_nav.html" %}
-{% for row in rows %}<p class="card">{{ row.user_id|person:people }} → {{ row.substitute_id|person:people }} · {{ row.starts_at|moment }} – {{ row.ends_at|moment }}</p>{% empty %}<p>{% translate "Nenhuma ausência registrada." %}</p>{% endfor %}{% endblock %}
+{% extends "skeleton/web/base.html" %}
+{% load i18n skeleton_format %}{% block title %}{% translate "Ausências" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/settings-eyebrow.html" %}<h1>{% translate "Ausências" %}</h1><p class="page-description">{% translate "Enquanto uma pessoa está fora, as tarefas novas dela vão para quem cobre." %}</p></div></div>
+{% include "skeleton/web/components/settings-tabs.html" %}
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Quem sai" %}</th><th scope="col">{% translate "Quem cobre" %}</th><th scope="col" class="col-date">{% translate "De" %}</th><th scope="col" class="col-date">{% translate "Até" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead><tbody>
+{% for row, state in rows %}<tr><td data-label="{% translate "Quem sai" %}"><span class="cell-primary">{{ row.user_id|person:people }}</span></td><td data-label="{% translate "Quem cobre" %}">{{ row.substitute_id|person:people }}</td><td data-label="{% translate "De" %}" class="col-date">{{ row.starts_at|moment }}</td><td data-label="{% translate "Até" %}" class="col-date">{{ row.ends_at|moment }}</td><td data-label="{% translate "Situação" %}">{{ state|status_badge:"absence" }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma ausência registrada.") hint=_("As tarefas continuam com quem foi escolhido em cada etapa.") icon="flows"|concept_icon %}{% endfor %}
+</tbody></table></div>
+{% endblock %}

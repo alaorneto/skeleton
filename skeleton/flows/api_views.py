@@ -259,6 +259,7 @@ def _draft_schema() -> Schema:
             "published_version": nullable(INTEGER),
             "published_at": nullable(DATETIME),
             "problems": array(string()),
+            "updated_at": nullable(DATETIME),
         }
     )
 

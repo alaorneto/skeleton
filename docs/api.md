@@ -208,12 +208,12 @@ Tarefas e instâncias dos [fluxos de processo](flows.md) são expostas em `o/<or
 | `o/<org>/flows/tasks/<id>/reassign/` | POST | `{"to_user": "<uuid>", "comment": "..."}` |
 | `o/<org>/flows/tasks/<id>/complete/` | POST | `{"action": "<chave>", "data": {campo: valor}, "comment": "..."}` |
 | `o/<org>/flows/tasks/<id>/decide/` | POST | `{"decision": "approved" \| "rejected", "data": {...}, "comment": "..."}` |
-| `o/<org>/flows/operations/` | GET | Painel de operação, restrito a quem administra fluxos (`flows.manage`); filtros `flow_key` e `version` |
+| `o/<org>/flows/operations/` | GET | Painel de operação, restrito a quem administra fluxos (`flows.manage`); filtros `flow_key` e `version`. Cada item traz a revisão e os nomes do fluxo, da etapa e da fila (desde 0.42.0) |
 | `o/<org>/flows/migrations/<chave>/<versão>/` | GET, POST | Migração de instâncias de uma versão: `GET` exibe a prévia (`moves` e `skipped` por instância); `POST` enfileira a execução e responde 202 com `job_id`; restrito a quem administra fluxos |
 | `o/<org>/flows/absences/` | GET, POST | Ausências com substituto: lista as próprias ou todas (para quem administra fluxos); `POST {"user", "substitute", "starts_at", "ends_at"}` |
 | `o/<org>/flows/absences/<id>/` | DELETE | Remove a ausência, exigindo `If-Match` |
 | `o/<org>/flows/drafts/` | GET, POST | Fluxos em dados: lista e cria rascunhos `{"specification": {...}}` (formato de `FlowSpec.to_json`, sem versão); restrito a quem administra fluxos |
-| `o/<org>/flows/drafts/<id>/` | GET, PATCH | Rascunho com `problems`; `PATCH` substitui a especificação, exigindo `If-Match` |
+| `o/<org>/flows/drafts/<id>/` | GET, PATCH | Rascunho com `problems` e `updated_at`; a especificação pode trazer `step_assignments`, quem faz cada etapa a partir da próxima publicação (desde 0.42.0); `PATCH` substitui a especificação, exigindo `If-Match` |
 | `o/<org>/flows/drafts/<id>/publish/` | POST | Publica a próxima versão, exigindo `If-Match`; retorna 400 com os problemas de validação |
 | `o/<org>/flows/instances/` | GET | Instâncias visíveis; filtros exatos `flow_key`, `subject_id` e `status` |
 | `o/<org>/flows/instances/<id>/` | GET | Instância com etapas ativas e dados não sensíveis; ETag com a revisão da instância |
