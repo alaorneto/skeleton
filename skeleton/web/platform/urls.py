@@ -15,6 +15,7 @@ from . import (
     native_clients_views,
     nodes_views,
     notifications_views,
+    overview_views,
     packages_views,
     privacy_views,
     remote_instances_views,
@@ -27,7 +28,8 @@ from . import (
 
 app_name = "platform"
 urlpatterns = [
-    path("", views.overview, name="overview"),
+    path("", overview_views.overview, name="overview"),
+    path("overview/state/", overview_views.overview_state, name="overview-state"),
     path("instance/", instance_views.instance, name="instance"),
     path("insights/", insights_views.insights, name="insights"),
     path("nodes/", nodes_views.nodes, name="nodes"),

@@ -1,17 +1,16 @@
 {% extends "skeleton/web/platform/base.html" %}
 {% load i18n skeleton_format %}{% block page_title %}{% translate "Pedidos de eliminação" %}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0">{% include "skeleton/web/platform/area-eyebrow.html" %}<h1>{% translate "Pedidos de eliminação" %}</h1><p class="page-description">{% translate "Pessoas que pediram a anonimização da própria identidade. Aprovar substitui email e nomes, encerra logins, sessões e tokens e apaga notificações e preferências; os registros das organizações ficam ligados à identidade anônima. Não há como desfazer. Quem é o último administrador ativo de uma organização não pode ser anonimizado." %}</p></div></div>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/platform/area-eyebrow.html" %}<h1>{% translate "Pedidos de eliminação" %}</h1><p class="page-description">{% translate "Pessoas que pediram a eliminação dos próprios dados. A decisão não se desfaz." %}</p></div></div>
 {% include "skeleton/web/platform/area-tabs.html" %}
-<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Pessoa" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-date">{% translate "Pedido em" %}</th><th scope="col" class="col-date">{% translate "Decidido em" %}</th><th scope="col" class="col-date">{% translate "Concluído em" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Pessoa" %}</th><th scope="col" class="col-date">{% translate "Pedido em" %}</th><th scope="col" class="col-date">{% translate "Decidido em" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
 {% for row in rows %}<tr>
-  <td data-label="{% translate "Pessoa" %}"><a class="cell-primary" href="{% url 'platform:user' row.user_id %}">{{ row.user.email }}</a></td>
-  <td data-label="{% translate "Situação" %}">{{ row.status|status_badge:row.get_status_display }}</td>
+  <td data-label="{% translate "Pessoa" %}"><a class="cell-primary" href="{% url 'platform:user' row.user_id %}">{{ row.user.email }}</a>{% if row.status == "pending" %}<span class="cell-secondary">{% if row.user_id == request.user.pk %}{% translate "é a sua conta: outro administrador decide" %}{% else %}{% blocktranslate with since=row.created_at|elapsed %}espera há {{ since }}{% endblocktranslate %}{% endif %}</span>{% endif %}</td>
   <td data-label="{% translate "Pedido em" %}" class="col-date">{{ row.created_at|moment }}</td>
   <td data-label="{% translate "Decidido em" %}" class="col-date">{{ row.decided_at|moment }}</td>
-  <td data-label="{% translate "Concluído em" %}" class="col-date">{{ row.completed_at|moment }}</td>
-  <td data-label="" class="col-actions">{% if row.status == "pending" and row.user_id != request.user.pk %}<div class="row-actions"><a class="btn btn-danger-outline btn-sm" href="{% url 'platform:privacy-decide' row.pk %}?decision=approve">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %}{% translate "Aprovar" %}</a><form method="post" action="{% url 'platform:privacy-decide' row.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ row.revision }}"><button type="submit" name="decision" value="reject" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Recusar" %}</button></form></div>{% endif %}</td>
+  <td data-label="{% translate "Situação" %}">{{ row.status|status_badge:row.get_status_display }}</td>
+  <td data-label="" class="col-actions">{% if row.status == "pending" and row.user_id != request.user.pk %}<a class="btn btn-soft btn-sm" href="{% url 'platform:privacy-decide' row.pk %}">{% include "skeleton/web/components/icon.html" with name="eye" class="size-4" only %}{% translate "Analisar" %}<span class="sr-only"> {{ row.user.email }}</span></a>{% endif %}</td>
 </tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhum pedido de eliminação.") hint=_("Os pedidos de eliminação de dados feitos pelas pessoas aparecem aqui.") icon="privacy"|concept_icon %}{% endfor %}
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum pedido de eliminação.") hint=_("Quando uma pessoa pedir a eliminação dos próprios dados, o pedido aparece aqui.") icon="privacy"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% endblock %}
