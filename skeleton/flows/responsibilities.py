@@ -68,6 +68,22 @@ def recipients(groups, people, mode):
     return list(dict.fromkeys(slots)), len(unique)
 
 
+def reach(groups, people):
+    """Who a choice of groups and people reaches today: ``{user_id: group name or ""}``, in order.
+
+    A person chosen directly comes first and keeps the empty origin, even when also in a group.
+    """
+    found = dict.fromkeys(active_people(people), "")
+    members = (
+        GroupMember.objects.filter(group_id__in=groups, group__deleted_at__isnull=True, membership__in=humans())
+        .order_by("group__name", "membership__user__first_name", "membership__user_id")
+        .values_list("membership__user_id", "group__name")
+    )
+    for user, group in members:
+        found.setdefault(user, group)
+    return found
+
+
 def configured_slots(spec, step):
     if not configurable(spec, step):
         return None

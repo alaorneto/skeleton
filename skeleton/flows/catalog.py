@@ -7,7 +7,7 @@ from django.http import Http404
 
 from skeleton.system.app_registry import get_app
 
-from . import registry
+from . import registry, wording
 from .diagram import layout
 from .errors import FlowUnavailable
 from .labels import LABELS
@@ -19,7 +19,10 @@ from .spec import FlowSpec
 def safe_diagram(spec):
     """O catálogo e a edição também mostram fluxos com referências incompletas."""
     try:
-        return layout(spec, active=set(), done=set())
+        diagram = layout(spec, active=set(), done=set())
+        for node in diagram["nodes"]:  # A step without a name reads as its kind, never as its key.
+            node["label"] = wording.step_name(spec.step(node["key"]))[:40]
+        return diagram
     except (KeyError, TypeError, StopIteration, ValueError, AttributeError):
         return None
 
@@ -119,7 +122,59 @@ def describe(spec, *, directory=None, data=False):
     return result
 
 
+def configured_words(directory, row, names):
+    """Who the organization chose for a step: the groups with their size and up to two names."""
+    groups = [directory.groups[item] for item in row.groups if item in directory.groups]
+    people = [item for item in row.people if item in directory.users]
+    texts = [f"{group.name} ({wording.people_words(len(directory.members[str(group.pk)]))})" for group in groups]
+    known = [names[item] for item in people if names.get(item)]
+    if people and len(people) <= 2 and len(known) == len(people):
+        texts += known
+    elif people:
+        texts.append(wording.people_words(len(people)))
+    return ", ".join(texts)
+
+
+def default_reach(step, directory):
+    """Who the definition of a step reaches by group, role or profile: ``{user_id: its name}``."""
+    found = {}
+    for item in step.assignees:
+        target = directory.targets.get((item.kind, item.value)) if item.kind in ("group", "role", "profile") else None
+        for user in sorted(directory.members[str(target.pk)]) if target else ():
+            found.setdefault(user, target.name)
+    return found
+
+
+def reading(spec, row, directory, *, names=None, calendar=None):
+    """The steps of a described flow as the screens show them: who, by when and what happens next."""
+    steps = []
+    flow_paths = wording.paths(spec)
+    for step, described in zip(spec.steps, row["steps"], strict=True):
+        chosen = directory.settings.get((spec.key, step.key)) if directory and described["configurable"] else None
+        steps.append(
+            {
+                "key": step.key,
+                "kind": step.kind,
+                "name": wording.step_name(step),
+                "detail": wording.decision_words(step),
+                "who": configured_words(directory, chosen, names or {})
+                if chosen
+                else wording.who_words(step, spec, directory),
+                "missing": described["warning"],
+                "configurable": described["configurable"],
+                "deadline": wording.deadline_words(step.sla, calendar),
+                "paths": flow_paths[step.key],
+            }
+        )
+    return steps
+
+
 def organization_catalog(actor, key=None, version=None):
+    return [row for _spec, row in organization_flows(actor, key, version)[0]]
+
+
+def organization_flows(actor, key=None, version=None):
+    """``([(spec, row), ...], directory)``: the catalog with what the screens read of each flow."""
     if not is_flow_admin(actor):
         raise Http404
     from django.db.models import OuterRef, Subquery
@@ -172,10 +227,10 @@ def organization_catalog(actor, key=None, version=None):
         )
         if key:
             row["diagram"] = safe_diagram(spec)
-        rows.append(row)
+        rows.append((spec, row))
     if key and not rows:
         raise Http404
-    return rows
+    return rows, directory
 
 
 def platform_catalog(key=None):
@@ -200,6 +255,7 @@ def platform_catalog(key=None):
         )
         if key:
             row["diagram"] = safe_diagram(spec)
+            row["reading"] = reading(spec, row, None)
         rows.append(row)
     if key and not rows:
         raise Http404
