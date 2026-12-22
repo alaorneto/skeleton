@@ -37,6 +37,19 @@ class OrganizationTypeConfig:
     setting: Any = None
     texts: dict[str, Any] = field(default_factory=dict)
     has_text: bool = False
+    # The channels it uses for who never chose: the platform's choice, then the type's (#1489).
+    channels: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Reach:
+    """How many members of the organization receive a type, and by which way: totals, never who."""
+
+    total: int = 0
+    both: int = 0
+    in_app: int = 0
+    email: int = 0
+    none: int = 0
 
 
 def enabled_key(type_code: str) -> str:
@@ -124,9 +137,12 @@ def _config(
     from .registry import org_can_disable, org_can_edit_text, type_context
 
     row = rows.get(kind.code)
+    state = instance.get(kind.code, DEFAULT_STATE)
+    channels = tuple(state.default_channels if state.default_channels is not None else kind.default_channels)
     if kind.mandatory:
+        channels = ("in_app", *(channel for channel in channels if channel != "in_app"))
         enabled, reason = True, "mandatory"
-    elif not enabled_in_instance(kind, instance.get(kind.code, DEFAULT_STATE)):
+    elif not enabled_in_instance(kind, state):
         enabled, reason = False, "instance_disabled"
     elif org_can_disable(kind) and row is not None and not row.enabled:
         enabled, reason = False, "organization_disabled"
@@ -141,7 +157,43 @@ def _config(
         can_disable=org_can_disable(kind),
         can_edit_text=org_can_edit_text(kind),
         setting=row,
+        channels=channels,
     )
+
+
+def reach(*, actor: Any, config: OrganizationTypeConfig) -> Reach:
+    """The members by the way they receive ``config``'s type, from their own choices; two queries.
+
+    Push is left out: it depends on the browser of each person. The type may still go to only some
+    of them (whoever a task was given to), so this is who would receive it, not who did.
+    """
+    from skeleton.tenancy.models import Membership
+
+    from .models import UserNotificationPreference
+    from .preferences import DEFAULT_TYPE, resolve
+
+    require_manager(actor)
+    members = Membership.objects.filter(is_active=True, user__is_active=True)
+    total = members.count()
+    rows: dict[Any, dict[tuple[str, str], Any]] = {}
+    for row in UserNotificationPreference.objects.filter(
+        user_id__in=members.values("user_id"),
+        type_code__in=(config.kind.code, DEFAULT_TYPE),
+        channel__in=("in_app", "email"),
+    ):
+        rows.setdefault(row.user_id, {})[(row.type_code, row.channel)] = row
+
+    def ways(own: dict[tuple[str, str], Any]) -> tuple[bool, bool]:
+        in_app, email = (
+            resolve(config.kind, channel, own, config.channels).mode != "off" for channel in ("in_app", "email")
+        )
+        return in_app, email
+
+    counts = {(True, True): 0, (True, False): 0, (False, True): 0, (False, False): 0}
+    counts[ways({})] += total - len(rows)
+    for own in rows.values():
+        counts[ways(own)] += 1
+    return Reach(total, counts[True, True], counts[True, False], counts[False, True], counts[False, False])
 
 
 def organization_overview(*, actor: Any) -> list[OrganizationTypeConfig]:

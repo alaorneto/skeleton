@@ -111,12 +111,14 @@ As configurações ficam em duas tabelas globais auditadas com revisão: `Instan
 
 ## Configuração da organização
 
-Quem possui a capacidade `notifications.manage` (incluída no papel Administrador) configura os avisos da organização em **Configuração › Comunicação › Notificações** (`/o/<org>/admin/notifications/`, [#785](https://github.com/alaorneto/skeleton/issues/785)). A tela agrupa os avisos recebíveis pela organização em **Da plataforma**, **Da organização** e um grupo para cada aplicativo ativo, sem exibir códigos técnicos. Avisos de uma app só aparecem — e só são entregues — enquanto ela estiver ativa na organização.
+Quem possui a capacidade `notifications.manage` (incluída no papel Administrador) configura os avisos da organização em **Configuração › Comunicação › Notificações** (`/o/<org>/admin/notifications/`, [#785](https://github.com/alaorneto/skeleton/issues/785)). A lista separa **Avisos da organização e dos aplicativos** de **Definidos pela plataforma** e diz, em cada aviso, por onde ele chega por padrão (e-mail, sistema ou os dois), de quem é o texto e a situação, sem exibir códigos técnicos. Avisos de uma app só aparecem — e só são entregues — enquanto ela estiver ativa na organização.
 
 | Contexto do aviso | O que a organização pode fazer |
 |---|---|
 | `platform` | Apenas visualizar estado e texto: nunca desliga nem reescreve |
-| `organization` e `app` | Desligar para todos os membros (com confirmação), se o aviso não for obrigatório e não estiver desligado pela plataforma; personalizar o texto por idioma e restaurar o padrão, salvo quando `org_editable=False` |
+| `organization` e `app` | Desligar para todos os membros, se o aviso não for obrigatório e não estiver desligado pela plataforma; personalizar o texto por idioma e restaurar o padrão, salvo quando `org_editable=False` |
+
+A página do aviso mostra **Quem recebe** ([#1489](https://github.com/alaorneto/skeleton/issues/1489)): quantos membros o recebem por e-mail e no sistema, só no sistema ou só por e-mail, conforme as preferências de cada um (`reach`: só totais, nunca nomes), e **Copiar link**, o endereço das preferências para enviar a quem só quer menos e-mail. **Desligar para todos** vale na hora, sem página de confirmação, e o aviso de sucesso traz **Desfazer**; enquanto desligado, o topo da página diz que ninguém recebe e oferece **Ligar para todos**. As escritas continuam com CSRF, revisão e travas.
 
 Quando desligado na organização, o aviso não cria linha nem gera entrega para nenhum membro dela, sem afetar outras organizações. O texto definido pela organização tem precedência sobre o da plataforma e sobre o de fábrica, valendo apenas para os destinatários dela. Os canais padrão permanecem sob controle da plataforma, pois as preferências individuais valem em todas as organizações da pessoa.
 
