@@ -266,10 +266,10 @@ STATUS = {
     "selected": (_("Selecionadas"), "brand"),
     "none": (_("Nenhuma"), "neutral"),
     # Apps of an organization.
-    "apps:active": (_("Ativa"), "success"),
-    "apps:disabled": (_("Desativada"), "neutral"),
-    "apps:not_contracted": (_("Não contratada"), "warning"),
-    "apps:unavailable": (_("Indisponibilizada pela plataforma"), "warning"),
+    "apps:active": (_("Ativo"), "success"),
+    "apps:disabled": (_("Desligado"), "neutral"),
+    "apps:not_contracted": (_("Não contratado"), "warning"),
+    "apps:unavailable": (_("Retirado pela plataforma"), "warning"),
     # Availability of an installed app to the organizations.
     "availability:all": (_("Todas as organizações"), "success"),
     "availability:selected": (_("Organizações selecionadas"), "brand"),

@@ -167,6 +167,8 @@ def _runtime_fields(m, bundled):
             "secret_fields",
             "inbound_webhooks",
             "public_links",
+            # The steps to connect the app to its provider, shown on the app's page (#1486).
+            "connection_steps",
         )
         if not _core_floor_at_least(m["compatibility"]["skeleton"], MANIFEST_V2_CORE_MINIMUM):
             _fail("Manifest v2 requires a core minimum of " + MANIFEST_V2_CORE_MINIMUM + ".")
@@ -232,6 +234,9 @@ MAX_MANY_OUTBOUND_HOSTS = 64
 # organization's settings rail (#1483).
 NAVIGATION_PROFILES_CORE_MINIMUM = "0.42.0"
 SETTINGS_AREAS_CORE_MINIMUM = "0.42.0"
+# The steps to connect an app to its provider, shown on its page in the organization (#1486).
+CONNECTION_STEPS_CORE_MINIMUM = "0.42.0"
+MAX_CONNECTION_STEPS = 8
 MAX_NAVIGATION_VARIANTS = 10
 MAX_NAVIGATION_ORDER = 10_000
 
@@ -549,7 +554,7 @@ def _validate_access_profiles(m, r, label):
         _fail("runtime.access_profiles requires a core minimum of " + ACCESS_PROFILES_CORE_MINIMUM + ".")
 
 
-INTEGRATION_KEYS = ("outbound_hosts", "secret_fields", "inbound_webhooks", "public_links")
+INTEGRATION_KEYS = ("outbound_hosts", "secret_fields", "inbound_webhooks", "public_links", "connection_steps")
 
 
 def outbound_host_port(entry):
@@ -609,6 +614,37 @@ def _validate_named_entries(value, key, name_key, maximum, fields, required):
     return names
 
 
+def _validate_connection_steps(r):
+    """runtime.connection_steps (#1486): what who manages the apps does to connect it, in order.
+
+    A step may point to one declared webhook (the page shows its address to copy) or to one secret
+    of the organization (the page says whether it is set). Texts only: never an address or a value.
+    """
+    value = r["connection_steps"]
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_CONNECTION_STEPS:
+        _fail(f"runtime.connection_steps requires 1 to {MAX_CONNECTION_STEPS} steps.")
+    webhooks = {entry["code"] for entry in r.get("inbound_webhooks", ())}
+    secrets = {
+        entry["name"] for entry in r.get("secret_fields", ()) if entry.get("scope", "organization") == "organization"
+    }
+    pointed = set()
+    for step in value:
+        _object(step, ("title", "detail", "webhook", "secret"), ("title",))
+        _string(step["title"], 150)
+        if "detail" in step:
+            _string(step["detail"], 300)
+        if "webhook" in step and "secret" in step:
+            _fail("A step of runtime.connection_steps points to a webhook or to a secret, not both.")
+        for key, declared in (("webhook", webhooks), ("secret", secrets)):
+            if key not in step:
+                continue
+            if not isinstance(step[key], str) or step[key] not in declared:
+                _fail(f"runtime.connection_steps {key} is not declared by the app for the organization.")
+            if (key, step[key]) in pointed:
+                _fail(f"runtime.connection_steps repeats a {key}.")
+            pointed.add((key, step[key]))
+
+
 def _validate_integrations(m, r):
     """Hosts, secrets, inbound webhooks and public links of the app (#1200).
 
@@ -648,6 +684,8 @@ def _validate_integrations(m, r):
             ("code", "label"),
             ("code", "label"),
         )
+    if "connection_steps" in r:
+        _validate_connection_steps(r)
     if "public_links" in r:
         _validate_named_entries(
             r["public_links"],

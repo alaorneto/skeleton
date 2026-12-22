@@ -129,7 +129,7 @@ def test_withdrawn_app_is_flagged_blocked_and_can_only_be_closed(setup):
     listed = labels(client, a)[NOTES]
     assert listed["available"] is False and listed["enabled"] is True
     page = client.get(reverse("application-list", kwargs={"organization_id": a.pk}))
-    assert "Indisponibilizada pela plataforma" in page.content.decode()
+    assert "Retirado pela plataforma" in page.content.decode()
     assert client.get(f"/o/{a.pk}/apps/{NOTES}/admin/").status_code == 200
     reopened = put(client, a, enabled=True, revision=listed["revision"], configuration=listed["configuration"])
     assert reopened.status_code == 400 and reopened.json()["code"] == "app_unavailable"

@@ -313,3 +313,46 @@ def test_record_screens_keep_the_functional_menu():
         assert response.status_code == 200 and not response.context["settings_area"]
         menu = sidebar(response.content.decode())
         assert "Voltar para a organização" not in menu and "Anotações" in menu
+
+
+def test_the_overview_joins_what_waits_and_the_settings_of_the_apps(org, subtests):
+    """No repeated menu cards (#1486): the numbers with their hint, what waits and the apps' settings."""
+    import datetime as dt
+
+    from django.utils import timezone
+
+    from skeleton.access.models import Role
+    from skeleton.tenancy.context import tenant_context
+    from skeleton.tenancy.models import Invitation
+
+    organization, people = org
+    hub = url("web:organization-admin", organization)
+    client = login(people["admin"], password=FIXTURE_PASSWORD)
+
+    with subtests.test("nothing pending is one line, and the areas of the rail are not repeated"):
+        page = client.get(hub)
+        html = page.content.decode()
+        assert "Nada precisa de você agora." in html and page.context["sections"] == []
+        assert bool(page.context["app_cards"]) == bool(app_screens_group())
+        assert ("Configurações dos aplicativos" in html) == bool(app_screens_group())
+
+    with subtests.test("an expired invitation is counted beside the open ones and waits for an answer"):
+        with tenant_context(organization_id=organization.pk, actor=people["admin"], source="test:settings-area"):
+            Invitation.objects.create(
+                organization=organization,
+                email="late@settings-area.example.test",
+                role=Role.objects.get(code="member", is_builtin=True),
+                token_digest="0" * 64,
+                expires_at=timezone.now() - dt.timedelta(days=1),
+            )
+        page = client.get(hub)
+        assert "Nada precisa de você agora." not in page.content.decode()
+        assert len(page.context["pending"]) == 1
+        hints = {stat["key"]: stat["hint"] for stat in page.context["stats"]}
+        assert hints["invitations"] == "1 vencido"
+
+    with subtests.test("who only sees people reads neither the invitations' hint nor the apps"):
+        page = login(people["manager"], password=FIXTURE_PASSWORD).get(hub)
+        assert page.context["app_cards"] == [] and page.context["pending"] == []
+        assert page.context["invite_url"] == ""
+        assert "vencido" not in page.content.decode()

@@ -167,8 +167,33 @@ def test_the_billing_pages_stay_open_while_suspended(billing):
 def test_the_apps_page_offers_to_contract_an_unpaid_app(billing):
     scenario, prices, _ = billing
     admin = login(scenario, scenario.admin_a)
-    page = admin.get(reverse("application-list", kwargs={"organization_id": scenario.a.pk})).content.decode()
-    assert "Contratar" in page and reverse("billing-overview", kwargs={"organization_id": scenario.a.pk}) in page
+    url = reverse("application-list", kwargs={"organization_id": scenario.a.pk})
+    contract = reverse("billing-action", kwargs={"organization_id": scenario.a.pk, "action": "add-addon"})
+    page = admin.get(url).content.decode()
+    assert "Contratar" in page and f"{contract}?code=notes" in page
+    assert "R$ 10,00" in page and "Não contratado" in page
+
+
+def test_who_manages_apps_but_not_billing_sees_no_price_and_no_way_to_contract(billing):
+    """The price and the plan are only for ``billing.view`` (#1486)."""
+    from skeleton.access.models import MemberRole, Role
+    from skeleton.tenancy.models import Membership
+
+    scenario, _, _ = billing
+    with system_context(reason="test:surfaces-app-manager", organization_id=scenario.a.pk):
+        role = Role.objects.get(code="app_manager", is_builtin=True)
+        membership = Membership.objects.get(user=scenario.member)
+        MemberRole.objects.create(organization=scenario.a, membership=membership, role=role)
+    manager = login(scenario, scenario.member)
+    kwargs = {"organization_id": scenario.a.pk}
+    for page in (
+        reverse("application-list", kwargs=kwargs),
+        reverse("application-admin", kwargs={**kwargs, "app_label": "example_notes"}),
+    ):
+        response = manager.get(page)
+        html = response.content.decode()
+        assert response.status_code == 200 and "Não contratado" in html
+        assert "R$" not in html and "Contratar" not in html and "/billing/" not in html
 
 
 def test_billing_account_form_keeps_what_was_typed_and_checks_the_tax_id(billing):

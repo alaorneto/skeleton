@@ -8,7 +8,7 @@ every member reaches the hub; the administrative groups show only to whom opens 
 from django.contrib import messages
 from django.http import Http404
 from django.shortcuts import redirect, render
-from django.utils.translation import gettext
+from django.utils.translation import gettext, ngettext
 
 from skeleton.web.navigation import administers, can_open_settings, settings_navigation_for
 from skeleton.web.views import tenant_page
@@ -28,7 +28,8 @@ __all__ = [
 def organization_admin(request, organization_id):
     """``/o/<org>/admin/``: the overview of the settings area (#1323).
 
-    First what waits for a decision, then the numbers of the organization and the index of the areas.
+    The numbers of the organization, what waits for a decision and the settings of the apps, which are
+    not in the rail (#1486). The index of the areas shows only to who would otherwise see an empty page.
     Every number and every pending item is read only for whom passes the gate of the screen it
     leads to, in the tenant context of the request. A plain member has nothing here to configure and
     goes to their own membership (#1483).
@@ -38,17 +39,59 @@ def organization_admin(request, organization_id):
         raise Http404
     if not administers(groups):
         return redirect("web:membership", organization_id=organization_id)  # A plain member has only "Você".
+    app_cards = _app_cards(request, organization_id, groups)
+    facts = _overview_facts(request, organization_id)
     return render(
         request,
         "skeleton/web/settings/hub.html",
         {
-            "title": gettext("Configuração"),
+            "title": gettext("Visão geral"),
             "groups": groups,
-            "sections": _overview_sections(groups),
+            "app_cards": app_cards,
+            "sections": [] if facts["stats"] or facts["shows_pending"] or app_cards else _overview_sections(groups),
             "organization_id": organization_id,
-            **_overview_facts(request, organization_id),
+            **facts,
         },
     )
+
+
+def _app_cards(request, organization_id, groups):
+    """One card per app, or suite, with settings of its own outside the areas of the rail (#1486).
+
+    An app with one screen links it. With several, the card opens the page of the app, which lists
+    them; who does not manage the apps has no such page and gets one card for each screen.
+    """
+    from django.urls import reverse
+
+    from skeleton.access.capabilities import APPS_MANAGE
+    from skeleton.access.overview import join_words
+    from skeleton.web.navigation import navigation_facts
+
+    manages = APPS_MANAGE in navigation_facts(request, request.user, organization_id)["capabilities"]
+    cards = []
+    for group in groups:
+        if not group.get("list"):
+            continue
+        by_app = {}
+        for entry in group["items"]:
+            by_app.setdefault(entry.get("app_label") or entry.get("suite_id"), []).append(entry)
+        for app_label, entries in by_app.items():
+            first = entries[0]
+            icon = {"icon": first["icon"], "icon_svg": first.get("icon_svg", "") or group.get("icon_svg", "")}
+            if len(entries) > 1 and not manages:
+                cards.extend(
+                    {**icon, "label": entry["label"], "text": entry["description"], "url": entry["url"]}
+                    for entry in entries
+                )
+                continue
+            url = first["url"]
+            if len(entries) > 1:
+                kwargs = {"organization_id": organization_id, "app_label": app_label}
+                url = reverse("application-admin", kwargs=kwargs)
+            names = [str(entry["label"]) for entry in entries]
+            text = join_words([names[0], *(name[:1].lower() + name[1:] for name in names[1:])])
+            cards.append({**icon, "label": first["description"], "text": text, "url": url})
+    return cards
 
 
 def _overview_sections(groups):
@@ -125,7 +168,12 @@ def _overview_facts(request, organization_id):
     from django.urls import reverse
     from django.utils import timezone
 
-    from skeleton.access.capabilities import ADMISSION_DECIDE, APPS_MANAGE, RESOURCE_VIEW_CAPABILITIES
+    from skeleton.access.capabilities import (
+        ADMISSION_DECIDE,
+        APPS_MANAGE,
+        INVITATIONS_MANAGE,
+        RESOURCE_VIEW_CAPABILITIES,
+    )
     from skeleton.common.db import count_together
     from skeleton.tenancy.admission import pending_requests
     from skeleton.tenancy.models import Invitation, Membership
@@ -152,13 +200,37 @@ def _overview_facts(request, organization_id):
 
     stats = []
     if sees_members:
-        stats.append({"key": "members", "value": members, "url": url("web:access-list", resource="memberships")})
-    if sees_invitations:
+        from skeleton.system.limits import MEMBERS, limit_status
+
+        limit = limit_status(MEMBERS).limit
         stats.append(
-            {"key": "invitations", "value": invitations, "url": url("web:access-list", resource="invitations")}
+            {
+                "key": "members",
+                "value": members,
+                "url": url("web:access-list", resource="memberships"),
+                "hint": gettext("de %(limit)s vagas") % {"limit": limit} if limit is not None else "",
+            }
+        )
+    if sees_invitations:
+        # ``waiting`` follows attention_querysets: requests, invoices, expired invitations, steps.
+        expired = waiting[2] if INVITATIONS_MANAGE in capabilities else 0
+        hint = ngettext("%(count)s vencido", "%(count)s vencidos", expired) % {"count": expired} if expired else ""
+        stats.append(
+            {
+                "key": "invitations",
+                "value": invitations,
+                "url": url("web:access-list", resource="invitations"),
+                "hint": hint,
+            }
         )
     if decides:
-        stats.append({"key": "requests", "value": requests, "url": url("web:join-requests")})
+        hint = ""
+        if requests:
+            from skeleton.flows.presentation import day_words
+
+            oldest = pending_requests().values_list("created_at", flat=True).first()
+            hint = gettext("o mais antigo: %(day)s") % {"day": day_words(oldest)} if oldest else ""
+        stats.append({"key": "requests", "value": requests, "url": url("web:join-requests"), "hint": hint})
     if manages_apps:
         from skeleton.system.app_registry import is_library
         from skeleton.system.applications import application_states
@@ -168,7 +240,7 @@ def _overview_facts(request, organization_id):
             for label, state in application_states().items()
             if state["available"] and state["enabled"] and not is_library(label)
         )
-        stats.append({"key": "apps", "value": active, "url": url("application-list")})
+        stats.append({"key": "apps", "value": active, "url": url("application-list"), "hint": ""})
     # The same rows of the home (#1484), and the setup that is still open.
     pending = attention_rows(organization_id, waiting, origin="settings")
     wizard = setup_wizard_home_card(request.user, organization_id) if manages_apps else None
@@ -185,6 +257,7 @@ def _overview_facts(request, organization_id):
         )
     return {
         "stats": stats,
+        "invite_url": url("web:access-create", resource="invitations") if INVITATIONS_MANAGE in capabilities else "",
         # Whoever may decide something here sees the block, also empty ("Nada precisa de você agora.").
         "shows_pending": decides or manages_apps or bool(pending),
         "pending": pending,

@@ -78,7 +78,7 @@ Todos os números são calculados diretamente das partidas de lançamentos selad
 ### Telas de configuração (#549, #1112)
 O livro tem apenas duas telas, ambas de configuração da organização (`administration.screens`, `organization_admin_only`), renderizadas no servidor e sem JavaScript, sobre o livro padrão:
 
-- **Livro contábil** (`settings/`): livros da organização, criação do livro padrão (regime de caixa ou competência), trava de período e concessão de leitura aos membros, com a linha "Usado por <apps>".
+- **Livro contábil** (`settings/`): livros da organização, criação do livro padrão (regime de caixa ou competência), trava de período, quem pode ler os livros (com **Liberar para os membros** enquanto eles não leem) e a linha "Usado por <apps>". Um pedido que não pode ser atendido diz o motivo e o que fazer, sem gravar nada.
 - **Plano de contas** (`settings/accounts/`): contas, ativação e desativação, vínculos das chaves, centros de custo e aplicação do modelo inicial.
 
 Regras transversais:

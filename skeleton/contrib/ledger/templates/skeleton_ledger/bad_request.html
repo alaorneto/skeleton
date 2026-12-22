@@ -1,4 +1,6 @@
-{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Livro contábil" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Pedido inválido" %} · {% translate "Livro contábil" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div>{% url 'skeleton_ledger:settings' organization_id as back_url %}{% include "skeleton/web/components/error-summary.html" with message=detail title=_("Pedido inválido") heading="h1" back_url=back_url back_label=_("Voltar ao livro contábil") %}</div>
+{% url 'skeleton_ledger:settings' organization_id as back_url %}
+<div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'web:organization-admin' organization_id %}">{% translate "Configuração" %}</a></li><li><a href="{{ back_url }}">{% translate "Livro contábil" %}</a></li><li><span aria-current="page">{% translate "Pedido inválido" %}</span></li></ol></nav><h1>{% translate "Pedido inválido" %}</h1><p class="page-description">{% translate "O pedido foi recusado; nada foi alterado." %}</p></div></div>
+{% include "skeleton/web/components/error-summary.html" with title=reason message=advice back_url=back_url back_label=_("Voltar ao livro contábil") only %}
 {% endblock %}

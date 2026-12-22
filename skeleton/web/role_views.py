@@ -248,7 +248,15 @@ def group_people(request: Any, organization_id: Any, sysid: Any, resource: str =
             except FAILURES as exc:
                 status = form_error(form, exc)
             else:
-                _report(request, group, result, [member for member in members if member.pk in already])
+                report_people(
+                    request,
+                    result,
+                    [member for member in members if member.pk in already],
+                    one=gettext("%(people)s entrou no grupo %(target)s."),
+                    many=gettext("%(people)s entraram no grupo %(target)s."),
+                    present=gettext("Já no grupo: %(people)s."),
+                    target=group.name,
+                )
                 return redirect(page)
     return render(
         request,
@@ -278,18 +286,16 @@ def _member_ids(group: Any) -> Any:
     return GroupMember.objects.filter(group=group).values_list("membership_id", flat=True)
 
 
-def _report(request: Any, group: Any, result: Any, already: list[Any]) -> None:
+def report_people(
+    request: Any, result: Any, already: list[Any], *, one: str, many: str, present: str, target: str
+) -> None:
+    """Say who entered, who already was there and who did not, each with the reason; nobody is left out."""
     if result.done:
         names = overview.join_words(display_name(member.user) for member in result.done)
-        text = (
-            gettext("%(people)s entrou no grupo %(group)s.")
-            if len(result.done) == 1
-            else gettext("%(people)s entraram no grupo %(group)s.")
-        )
-        messages.success(request, text % {"people": names, "group": group.name})
+        messages.success(request, (one if len(result.done) == 1 else many) % {"people": names, "target": target})
     if already:
         names = overview.join_words(display_name(member.user) for member in already)
-        messages.info(request, gettext("Já no grupo: %(people)s.") % {"people": names})
+        messages.info(request, present % {"people": names, "target": target})
     for member, reason in result.refused:
         messages.warning(
             request,

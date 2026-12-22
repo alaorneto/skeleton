@@ -11,7 +11,7 @@ revision it was based on, and a conflict comes back as a readable message.
 from __future__ import annotations
 
 import datetime as dt
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID as UUIDValue
 
 from django import forms
@@ -19,6 +19,7 @@ from django.contrib import messages
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
+from django.utils.formats import date_format
 from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
@@ -51,7 +52,11 @@ KIND_CARDS = ChoiceCards(
 
 
 class BadParameter(Exception):
-    pass
+    """A value of the request that cannot be used: the reason and what the person does next."""
+
+    def __init__(self, reason: str, advice: str) -> None:
+        super().__init__(reason)
+        self.reason, self.advice = reason, advice
 
 
 def _service() -> LedgerService:
@@ -83,9 +88,13 @@ def _default_book(request: HttpRequest) -> Any:
     return next((book for book in books if book.is_default), None)
 
 
-def _bad_request(request: HttpRequest, organization_id: UUID, detail: str) -> HttpResponse:
+def _bad_request(request: HttpRequest, organization_id: UUID, error: BadParameter) -> HttpResponse:
+    """What was wrong and what to do; nothing was written."""
     return render(
-        request, "skeleton_ledger/bad_request.html", {"organization_id": organization_id, "detail": detail}, status=400
+        request,
+        "skeleton_ledger/bad_request.html",
+        {"organization_id": organization_id, "reason": error.reason, "advice": error.advice},
+        status=400,
     )
 
 
@@ -95,9 +104,15 @@ def _date(value: str | None, default: dt.date | None = None) -> dt.date | None:
     try:
         parsed = dt.date.fromisoformat(value)
     except ValueError:
-        raise BadParameter(gettext("Data inválida: use AAAA-MM-DD.")) from None
+        raise BadParameter(
+            gettext("A data da trava não existe ou está incompleta"),
+            gettext("Escolha o dia no calendário do campo, ou deixe em branco para destravar."),
+        ) from None
     if not 1900 <= parsed.year <= 2999:
-        raise BadParameter(gettext("Data fora do intervalo aceito."))
+        raise BadParameter(
+            gettext("O ano %(year)s não é aceito na trava") % {"year": parsed.year},
+            gettext("Escolha uma data entre 1900 e 2999."),
+        )
     return parsed
 
 
@@ -136,8 +151,10 @@ def settings(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         books = _service().books(actor=request.user)
     except Forbidden:
         raise Http404 from None
+    from skeleton.service_api.access import AccessService
     from skeleton.system.applications import application_state
 
+    access, person = AccessService(), cast(Any, request.user)
     default = next((book for book in books if book.is_default), None)
     return render(
         request,
@@ -147,6 +164,8 @@ def settings(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "books": books,
             "has_default": default is not None,
             "book": default,
+            "members_read": "read" in access.member_table_access(actor=person, table_key="skeleton_ledger.book"),
+            "can_grant": "access.manage" in access.capabilities(actor=person),
             "used_by": [application_state(label)["label"] for label in application_state("skeleton_ledger")["used_by"]],
         },
     )
@@ -173,7 +192,7 @@ def lock(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     try:
         locked_until = _date(request.POST.get("locked_until"))
     except BadParameter as error:
-        return _bad_request(request, organization_id, str(error))
+        return _bad_request(request, organization_id, error)
     try:
         _service().set_lock(actor=request.user, locked_until=locked_until, expected_revision=_revision(request))
     except (Forbidden, NotFound):
@@ -181,9 +200,14 @@ def lock(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     except Conflict as error:
         messages.error(request, _conflict_text(error))
     except InvalidInput:
-        messages.error(request, gettext("Data inválida."))
+        messages.error(request, gettext("A trava não mudou: escolha outra data."))
     else:
-        messages.success(request, gettext("Trava de período atualizada."))
+        messages.success(
+            request,
+            gettext("Período travado até %(day)s.") % {"day": date_format(locked_until, "d/m/Y")}
+            if locked_until
+            else gettext("Período destravado."),
+        )
     return redirect("skeleton_ledger:settings", organization_id=organization_id)
 
 
@@ -199,7 +223,7 @@ def member_access(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         raise Http404 from None
     messages.success(
         request,
-        gettext("Acesso de leitura concedido aos membros.") if added else gettext("Os membros já tinham acesso."),
+        gettext("Livros liberados para leitura dos membros.") if added else gettext("Os membros já tinham acesso."),
     )
     return redirect("skeleton_ledger:settings", organization_id=organization_id)
 
