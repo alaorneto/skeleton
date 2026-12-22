@@ -84,7 +84,8 @@ def test_access_screens_are_grouped_by_section_with_sibling_tabs(resource, secti
     assert [tab["resource"] for tab in current["tabs"] if tab["current"]] == [resource]
     html = response.content.decode()
     for sibling in siblings:
-        if sibling == resource:  # A list reached from its area's screens is not a tab of it (#1483).
+        # The lists of links (#1483) are not offered: the person, the group and the role pages cover them (#1485).
+        if sibling in ("member-roles", "group-members", "group-roles", "table-permissions"):
             continue
         url = reverse("web:access-list", kwargs={"organization_id": organization.pk, "resource": sibling})
         assert f'href="{url}"' in html
@@ -105,31 +106,31 @@ def test_profile_lives_in_account_area():
 
 
 def test_access_lists_show_one_column_per_field_without_uuid_or_revision_columns():
-    """Each field of a dedicated access resource has its own column; the UUID is a second line (#470)."""
+    """The lists of links keep one column per field; the UUID is a second line (#470)."""
     from skeleton.access.resources import dedicated_model
     from skeleton.web.forms import dedicated_label
 
     client, _, organization = logged_client("nav-columns")
-    response = client.get(reverse("web:access-list", kwargs={"organization_id": organization.pk, "resource": "roles"}))
+    response = client.get(
+        reverse("web:access-list", kwargs={"organization_id": organization.pk, "resource": "member-roles"})
+    )
     assert response.status_code == 200
-    model, fields = dedicated_model("roles")
-    # The name comes first and the code goes on the second line (#767); no column for either id.
-    shown = ["name", *(name for name in fields if name not in ("code", "name"))]
-    assert response.context["headings"] == [dedicated_label(model, name) for name in shown]
+    model, fields = dedicated_model("member-roles")
+    assert response.context["headings"] == [dedicated_label(model, name) for name in fields]
     html = response.content.decode()
     header = html.split("<thead>", 1)[1].split("</thead>", 1)[0]
-    assert header.count('<th scope="col"') == len(shown) + 1
-    assert ">UUID<" not in header and ">Revisão<" not in header and ">Código<" not in header
+    assert header.count('<th scope="col"') == len(fields) + 1
+    assert ">UUID<" not in header and ">Revisão<" not in header
     row = response.context["rows"].object_list[0]
-    assert len(row["cells"]) == len(shown)
+    assert len(row["cells"]) == len(fields) and row["secondary"] == row["sysid"]
     assert f'<span class="cell-secondary"><code class="uuid">{row["secondary"]}</code></span>' in html
     assert 'class="btn btn-danger-outline btn-sm"' in html
-    memberships = client.get(
-        reverse("web:access-list", kwargs={"organization_id": organization.pk, "resource": "memberships"})
-    )
-    member = memberships.context["rows"].object_list[0]
-    assert member["secondary"] == member["sysid"]  # Without a code, the UUID is the second line.
-    assert 'class="badge badge-success badge-dot">Ativo<' in memberships.content.decode()
+    # The lists people use have names only: no internal code, no identifier (#1485).
+    for resource in ("roles", "groups", "memberships", "invitations", "record-grants"):
+        page = client.get(
+            reverse("web:access-list", kwargs={"organization_id": organization.pk, "resource": resource})
+        ).content.decode()
+        assert 'class="uuid"' not in page and "organization_admin" not in page, resource
 
 
 def test_forms_mark_only_the_optional_fields():
@@ -152,7 +153,7 @@ def test_audit_shows_the_actor_by_name_and_the_identifier_in_the_details():
     client, actor, organization = logged_client("nav-audit")
     created = client.post(
         reverse("web:access-create", kwargs={"organization_id": organization.pk, "resource": "groups"}),
-        {"code": "audit-group", "name": "Grupo auditado", "description": ""},
+        {"name": "Grupo auditado", "description": ""},
     )
     assert created.status_code == 302
     html = client.get(reverse("web:audit", kwargs={"organization_id": organization.pk})).content.decode()

@@ -92,12 +92,10 @@ def test_html_grant_created_by_name_and_listed_by_name(fixture):
     assert _grants(fixture) == [(str(fixture.private.pk), "read", fixture.bob_membership.pk, None)]
     page = client.get(created["Location"])
     html = page.content.decode()
-    assert "Acesso concedido a bob@security.example.test: Ler em Private (Anotações)." in html
-    row = page.context["rows"].object_list[0]
-    assert row["cells"][0]["value"] == "Private"
-    assert row["secondary"] == fixture.private.pk
-    assert fixture.table.label in [cell["value"] for cell in row["cells"]]
-    assert "Ler" in [cell["value"] for cell in row["cells"]]
+    assert "bob@security.example.test agora tem acesso a Private (Anotações): Ver." in html
+    row = html.split("<tbody>", 1)[1]
+    assert "Private" in row and fixture.table.label in row and "Ver" in row and "bob@security.example.test" in row
+    assert str(fixture.private.pk) not in row
     assert "Foreign" not in html
 
 
@@ -143,8 +141,8 @@ def test_html_grant_by_name_never_reaches_another_organization(fixture):
     assert _grants(fixture) == []
 
 
-def test_record_without_readable_name_is_listed_by_uuid(fixture):
-    """A grant whose record is gone from the reader's view shows its UUID, without error."""
+def test_record_out_of_reach_is_listed_without_name_or_identifier(fixture):
+    """A grant whose record is gone from the reader's view says so, without error (#1485)."""
     from skeleton.access.services import create_record_grant
 
     with actor_tenant(fixture.admin, fixture.a):
@@ -162,7 +160,8 @@ def test_record_without_readable_name_is_listed_by_uuid(fixture):
         reverse("web:access-list", kwargs={"organization_id": fixture.a.pk, "resource": "record-grants"})
     )
     assert page.status_code == 200
-    assert page.context["rows"].object_list[0]["cells"][0]["value"] == str(fixture.private.pk)
+    row = page.content.decode().split("<tbody>", 1)[1]
+    assert "Registro que você não vê" in row and "Private" not in row and f">{fixture.private.pk}<" not in row
 
 
 def test_update_grant_does_not_read_and_the_form_grants_read_too(fixture, subtests):
@@ -224,7 +223,7 @@ def test_form_says_what_each_action_grants(fixture):
         reverse("web:access-create", kwargs={"organization_id": fixture.a.pk, "resource": "record-grants"})
     )
     html = page.content.decode()
-    assert "Alterar o registro. Para vê-lo, é preciso também Ler." in html
+    assert "Também deixar ver o registro" in html
     assert 'name="include_read"' in html and 'data-show-when="action=update|delete"' in html
     assert "Ver e alterar o registro." not in html
 

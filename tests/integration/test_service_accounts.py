@@ -83,7 +83,8 @@ def test_admin_creates_a_service_account_bound_to_one_organization(access):
     marked = {row["user"]: row["account_type"] for row in listing.json()["results"]}
     assert marked[str(service.pk)] == "service" and marked[str(fixture.alice.pk)] == "human"
     page = client.get(reverse("web:access-list", kwargs={"organization_id": fixture.a.pk, "resource": "memberships"}))
-    assert "(conta de serviço)" in page.content.decode()
+    html = page.content.decode()
+    assert "Conta de serviço" in html and service.email not in html
 
 
 def test_every_interactive_path_refuses_a_service_account(access):
