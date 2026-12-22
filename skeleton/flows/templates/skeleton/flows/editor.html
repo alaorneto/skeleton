@@ -1,19 +1,55 @@
-{% extends "skeleton/web/base.html" %}{% load i18n %}{% block content %}
-<div class="page-header"><h1>{{ draft.label|default:"Novo fluxo" }}</h1>
-{% if draft %}<a href="{% url 'flows:draft' organization_id draft.sysid %}">{% translate "JSON avançado" %}</a>
-<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}"><button class="btn btn-primary" name="intent" value="publish">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Publicar versão salva" %}</button></form>{% endif %}</div>
-{% if draft.published_version %}<a href="{% url 'flows:catalog-detail' organization_id draft.key %}">{% translate "Configurar responsáveis da versão publicada" %}</a>{% endif %}
+{% extends "skeleton/web/base.html" %}
+{% load i18n skeleton_format %}{% block title %}{{ draft.label }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}
+  <h1>{{ draft.label|default:_("Fluxo sem nome") }} {{ "draft"|status_badge }}</h1>
+  <p class="page-description">{% if draft.published_version %}{% blocktranslate trimmed with version=draft.published_version %}Mude o que precisar. A versão {{ version }} continua valendo até você publicar.{% endblocktranslate %}{% else %}{% translate "Mude o que precisar. O fluxo só vale depois de publicar." %}{% endif %}</p></div>
+  <nav class="toolbar" aria-label="{% translate "Ações do rascunho" %}"><details class="more-menu"><summary class="btn btn-secondary btn-icon" aria-label="{% translate "Mais ações" %}" data-tooltip="{% translate "Mais ações" %}">{% include "skeleton/web/components/icon.html" with name="ellipsis" class="size-5" %}</summary><div class="more-menu-panel">
+    {% if draft.published_version %}<a class="nav-link" href="{% url 'flows:catalog-detail' organization_id draft.key %}">{% include "skeleton/web/components/icon.html" with name="eye" %}{% translate "Ver a versão em uso" %}</a>{% endif %}
+    <a class="nav-link" href="{% url 'flows:draft' organization_id draft.sysid %}">{% include "skeleton/web/components/icon.html" with name="format-code" %}{% translate "Edição em JSON" %}</a>
+  </div></details></nav></div>
+{% include "skeleton/web/components/segmented.html" with options=views label=_("Partes do fluxo") %}
+{% if missing %}<div class="message warning mt-5" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div><p class="font-medium">{% translate "Falta para publicar" %}</p><ul class="list-disc ps-5">{% for row in missing %}<li><a href="{{ row.url }}">{{ row.text }}</a></li>{% endfor %}</ul></div></div>{% endif %}
+{% if view == "steps" %}
 {% if diagram %}{% include "skeleton/flows/diagram.html" %}{% endif %}
-{% for problem in draft.problems %}<p role="alert">{{ problem }}</p>{% endfor %}
-<div class="grid gap-4 lg:grid-cols-2">
-{% if draft %}<section class="card"><h2>{% translate "Partes do fluxo" %}</h2>
-{% for key,section in sections.items %}<h3>{{ section.0 }}</h3>
-{% for row in section.1 %}<p><a href="?part={{ key }}&amp;index={{ forloop.counter0 }}#edit">{{ row.label }} {{ row.key }} {{ row.name }} {{ row.kind }} {% if row.source %}{{ row.source }} → {{ row.target }} {{ row.on }} {{ row.description }}{% endif %}</a></p>
-{% for problem in draft.problems %}{% if row.key and row.key in problem %}<p>{{ problem }}</p>{% endif %}{% endfor %}{% endfor %}
-<a href="?part={{ key }}#edit">{% translate "Adicionar ·" %} {{ section.0 }}</a>{% endfor %}</section>{% endif %}
-<form class="card" id="edit" data-reversible method="post">{% csrf_token %}<h2>{{ title }}</h2>
-<input type="hidden" name="revision" value="{{ revision }}">
-{% include "skeleton/web/components/form-errors.html" with form=form %}
-{% include "skeleton/web/components/form-fields.html" with form=form %}
-<div class="form-actions"><button class="btn btn-primary" name="intent" value="save">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar rascunho" %}</button>
-{% if editing %}<button class="btn btn-danger-outline" name="intent" value="remove" formnovalidate>{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Remover" %}</button>{% endif %}</div></form></div>{% endblock %}
+<div class="card-heading mt-6"><h2 class="section-heading">{% translate "Etapas" %}</h2><a class="btn btn-secondary btn-sm" href="?part=steps&amp;new=1#edit">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Nova etapa" %}</a></div>
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Etapa" %}</th><th scope="col">{% translate "Quem faz" %}</th><th scope="col">{% translate "O que acontece depois" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead><tbody>
+{% for row in steps %}<tr><td data-label="{% translate "Etapa" %}"><a class="cell-primary" href="?part=steps&amp;index={{ row.index }}#edit">{{ row.name }}</a><span class="cell-secondary">{{ row.detail }}</span></td>
+<td data-label="{% translate "Quem faz" %}">{{ row.who|default:"—" }}</td>
+<td data-label="{% translate "O que acontece depois" %}">{% for path in row.paths %}<span class="block">{{ path.sentence }}</span>{% empty %}{% if row.kind == "end" %}{% translate "O pedido termina aqui" %}{% else %}—{% endif %}{% endfor %}</td>
+<td data-label="{% translate "Situação" %}">{{ row.state|status_badge:"flow_setup" }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma etapa.") hint=_("Crie a primeira etapa do fluxo.") icon="flows"|concept_icon %}{% endfor %}
+</tbody></table></div>
+{% elif view == "transitions" %}
+<p class="mt-5">{% translate "Diga para onde o pedido vai em cada caso." %}</p>
+{% for row in steps %}<section class="mt-6" id="from-{{ row.key }}" aria-labelledby="from-{{ row.key }}-title"><div class="card-heading"><h2 id="from-{{ row.key }}-title" class="section-heading">{{ row.name }}</h2>{% if row.kind != "start" and row.kind != "join" and row.kind != "timer" %}<a class="btn btn-secondary btn-sm" href="?part=transitions&amp;new=1&amp;source={{ row.key }}#edit">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Novo caminho" %}<span class="sr-only"> {% translate "depois de" %} {{ row.name }}</span></a>{% endif %}</div>
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Quando" %}</th><th scope="col">{% translate "Para onde vai" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+{% for path in row.paths %}<tr><td data-label="{% translate "Quando" %}">{{ path.when }}</td>
+<td data-label="{% translate "Para onde vai" %}">{% if path.index == None %}{{ "step_missing"|status_badge:"flow_setup" }}{% elif path.back %}{% translate "Volta para" %} “{{ path.target_name }}”{% elif path.ends %}{% translate "Termina em" %} “{{ path.target_name }}”{% else %}{% translate "Vai para" %} “{{ path.target_name }}”{% endif %}</td>
+<td data-label="" class="col-actions"><div class="row-actions">{% if path.index == None %}<a class="btn btn-soft btn-sm" href="?part=transitions&amp;new=1&amp;source={{ row.key }}&amp;on={{ path.on|urlencode }}#edit">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Escolher para onde" %}</a>{% else %}<a class="btn btn-secondary btn-sm" href="?part=transitions&amp;index={{ path.index }}#edit">{% include "skeleton/web/components/icon.html" with name="pencil" class="size-4" only %}{% translate "Editar" %}<span class="sr-only"> {{ path.sentence }}</span></a>{% endif %}</div></td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum caminho a partir daqui.") hint=_("Crie um caminho para dizer o que acontece depois.") icon="flows"|concept_icon %}{% endfor %}
+</tbody></table></div></section>{% endfor %}
+{% else %}
+<p class="mt-5">{% translate "O que a pessoa preenche ao pedir, em cada etapa e ao escolher um caminho." %}</p>
+{% for group in forms %}<section class="mt-6" aria-labelledby="form-{{ group.part }}"><div class="card-heading"><h2 id="form-{{ group.part }}" class="section-heading">{{ group.title }}</h2><a class="btn btn-secondary btn-sm" href="?part={{ group.part }}&amp;new=1#edit">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Novo campo" %}<span class="sr-only"> · {{ group.title }}</span></a></div>
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Campo" %}</th><th scope="col">{% translate "Tipo de resposta" %}</th><th scope="col">{% translate "Resposta" %}</th></tr></thead><tbody>
+{% for field in group.fields %}<tr><td data-label="{% translate "Campo" %}"><a class="cell-primary" href="?part={{ group.part }}&amp;index={{ forloop.counter0 }}#edit">{{ field.label|default:field.name }}</a></td><td data-label="{% translate "Tipo de resposta" %}">{{ field.type_label }}</td><td data-label="{% translate "Resposta" %}">{% if field.required %}{% translate "Obrigatória" %}{% else %}{% translate "Opcional" %}{% endif %}{% if field.sensitive %} · {% translate "Restrita" %}{% endif %}{% if field.personal %} · {% translate "Dado pessoal" %}{% endif %}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum campo.") hint=_("Sem campos, a pessoa só decide ou segue.") icon="flows"|concept_icon %}{% endfor %}
+</tbody></table></div></section>{% endfor %}
+{% endif %}
+{% if form %}
+<form class="card mt-6" id="edit"{% if part != "steps" %} data-reversible{% endif %} method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="editing" value="1">
+  <h2 class="mb-4">{% if part == "steps" %}{% if old %}{% translate "Editar etapa" %}{% else %}{% translate "Nova etapa" %}{% endif %}{% elif part == "transitions" %}{% if old %}{% translate "Editar caminho" %}{% else %}{% translate "Novo caminho" %}{% endif %}{% else %}{% if old %}{% translate "Editar campo" %}{% else %}{% translate "Novo campo" %}{% endif %}{% endif %}</h2>
+  {% include "skeleton/web/components/form-errors.html" with form=form %}
+  {% include "skeleton/web/components/form-fields.html" with form=form %}
+  <div class="form-actions">{% if old and part == "steps" and old.kind != "start" %}<a class="btn btn-danger-outline form-actions-end" href="?part=steps&amp;index={{ index }}&amp;remove=1">{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Remover etapa" %}</a>{% elif old and part != "steps" %}<button class="btn btn-danger-outline form-actions-end" name="intent" value="remove" formnovalidate>{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% if part == "transitions" %}{% translate "Remover caminho" %}{% else %}{% translate "Remover campo" %}{% endif %}</button>{% endif %}
+  <a class="btn btn-ghost" href="?part={{ view }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Fechar" %}</a>
+  <button class="btn btn-secondary" name="intent" value="save">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar rascunho" %}</button>
+  <button class="btn btn-primary" name="intent" value="publish">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% blocktranslate with version=next_version %}Publicar versão {{ version }}{% endblocktranslate %}</button></div>
+</form>
+{% else %}
+<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">
+  <div class="form-actions"><a class="btn btn-secondary" href="{% url 'flows:drafts' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar aos rascunhos" %}</a><button class="btn btn-primary" name="intent" value="publish">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% blocktranslate with version=next_version %}Publicar versão {{ version }}{% endblocktranslate %}</button></div>
+</form>
+{% endif %}
+{% endblock %}
