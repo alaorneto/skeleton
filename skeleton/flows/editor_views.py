@@ -497,6 +497,7 @@ def _describe_removal(page):
         cancel_url=f"{page.request.path}?part=steps&index={page.index}#edit",
         hidden={"revision": page.item.revision, "intent": "remove"},
         consequences=tuple(consequences),
+        reversible=True,  # Only the draft changes: the step may be added again.
         context={"organization_id": page.organization_id},
     )
 

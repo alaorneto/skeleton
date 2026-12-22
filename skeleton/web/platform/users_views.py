@@ -220,6 +220,7 @@ def user_mfa_reset(request, sysid):
                 gettext("A pessoa sai de todos os aparelhos"),
                 gettext("Ela configura de novo ao entrar, com a senha ou o login corporativo"),
             ),
+            "reversible": True,
             "error": error,
             "submit_label": gettext("Redefinir os dois fatores"),
             "cancel_url": reverse("platform:user", kwargs={"sysid": user.pk}),

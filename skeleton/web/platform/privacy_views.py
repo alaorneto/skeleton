@@ -96,6 +96,7 @@ def _reject(row: Any) -> Confirmation:
             gettext("O pedido sai da fila como recusado"),
             gettext("A pessoa pode pedir de novo quando quiser"),
         ),
+        reversible=True,
         submit_label=gettext("Recusar pedido"),
         cancel_url=reverse("platform:privacy-decide", args=(row.pk,)),
         hidden={"decision": "reject", "revision": row.revision},
