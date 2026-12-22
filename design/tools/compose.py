@@ -424,7 +424,8 @@ class Composer:
         if not wide and not aside and arch in ("detalhe", "documento", "hub", "mensagem", "conversa"):
             main_w = form_w if arch != "hub" else w
         danger = any(b["k"] == "consequences" for b in d["blocks"])
-        for b in d["blocks"]:
+        # "after": what the page shows below the buttons of the form.
+        for b in (b for b in d["blocks"] if not b.get("after")):
             if b is lone:
                 b = {**b, "_secondary": (d.get("secondary") or [])[:1], "action": b.get("action") or d.get("primary")}
             self.block(b, target, main_w)
@@ -451,6 +452,8 @@ class Composer:
                 labels.insert(0, (d["danger"], "Perigo contorno"))
             if labels:
                 self.actions(labels, target, None, main_w)
+        for b in (b for b in d["blocks"] if b.get("after")):
+            self.block(b, target, main_w)
 
     @staticmethod
     def submits(d):
@@ -559,7 +562,7 @@ class Composer:
         sec = [x for x in (d.get("secondary") or [])]
         sec.sort(key=lambda x: 0 if x.lower().startswith(("cancelar", "voltar")) else 1)
         if d["arch"] in ("formulario", "confirmacao") and not any(
-            x.lower().startswith(("cancelar", "voltar")) for x in sec
+            x.lower().startswith(("cancelar", "voltar", "fazer depois")) for x in sec
         ):
             sec.insert(0, "Cancelar")
         if d["arch"] == "etapas" and d.get("step", 1) > 1 and not any(x.lower().startswith("voltar") for x in sec):
@@ -924,7 +927,9 @@ class Composer:
             "code": "Código",
             "search": "Busca",
         }
-        if n >= 6 and COPY.match(label) and ("https://" in value or value.startswith("skt_")):
+        if kind == "people":  # several records, chosen as chips inside the field
+            put("Busca ao vivo", {"Tipo": "Várias", "Estado": "Escolhidos", "Rótulo": label, "Ajuda": help_text or " "})
+        elif n >= 6 and COPY.match(label) and ("https://" in value or value.startswith("skt_")):
             put("Campo com copiar", {"Rótulo": label, "Valor": self.one_line(value, width - 130)})
         elif kind in special:
             props = {"Tipo": special[kind], "Rótulo": label, **hp}
@@ -1029,6 +1034,10 @@ class Composer:
                 self.put(p, "Conteúdo", "Pé do painel", {"Rótulo": b["foot"]}, width=w)
         elif k == "now":
             self.highlight(b, parent, w)
+        elif k == "error":  # components/error-summary.html, with the way back
+            props = {"Tom": "Erro", "Título": title, "Texto": b["body"], "Mostrar texto": True}
+            self.add(parent, "Mensagem", props, title, width=w)
+            self.button(parent, None, b["action"], "Neutro", parent=True)
         elif k == "menu":
             m = self.add(parent, "Menu aberto", {"Título": title or "Menu aberto"}, title)
             for t in b["items"]:
