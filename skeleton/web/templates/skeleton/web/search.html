@@ -4,7 +4,7 @@
 <div class="page-header">
   <div class="min-w-0">
     <h1>{% translate "Busca" %}</h1>
-    <p class="page-description">{% translate "Procura no que você pode consultar nesta organização: as tabelas pesquisáveis e o que cada aplicativo oferece à busca. Os resultados vêm em grupos." %}</p>
+    <p class="page-description"{% if searched %} role="status"{% endif %}>{% if searched and total %}{% if partial %}{% blocktranslate trimmed with term=term %}Os primeiros {{ total }} resultados para “{{ term }}”.{% endblocktranslate %}{% else %}{% blocktranslate trimmed count n=total with term=term %}{{ n }} resultado para “{{ term }}”.{% plural %}{{ n }} resultados para “{{ term }}”.{% endblocktranslate %}{% endif %}{% else %}{% translate "Procura no que você pode consultar nesta organização." %}{% endif %}</p>
   </div>
 </div>
 {# The term goes by POST (#1245): it never reaches the address, the history, the server log or the Referer. The explicit action drops whatever query string the page was opened with (an old "?q=" link). #}
@@ -12,7 +12,7 @@
   <div class="field"><label for="search-q">{% translate "Termo" %}</label><input id="search-q" type="search" name="q" value="{{ term }}" minlength="2" maxlength="200" required autocomplete="off"{% if error %} aria-invalid="true" aria-describedby="search-hint-global search-q-error"{% else %} aria-describedby="search-hint-global"{% endif %}>{% if error %}<p class="errorlist" id="search-q-error">{{ error }}</p>{% endif %}</div>
   <div class="filter-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="search" %}{% translate "Buscar" %}</button></div>
 </form>
-{% include "skeleton/web/components/search-hint.html" with scope="global" only %}
+<div class="mb-6">{% include "skeleton/web/components/search-hint.html" with scope="global" only %}</div>
 {% if searched %}
 <div class="space-y-4">
   {% for group in groups %}

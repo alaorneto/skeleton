@@ -915,7 +915,7 @@ def register():
 
 **O que não entra.** Conteúdo sensível nunca vai para a busca: nenhum campo de `sensitive_fields`, corpo de texto livre, conteúdo de documento ou anexo, nem como critério de procura nem no título ou no detalhe. Dado pessoal só entra quando é o próprio identificador do conceito (o nome de um cliente) e apenas para quem já o lê na tela da app.
 
-O núcleo registra um provedor próprio, `skeleton.people` ("Pessoas", ordem 900): acha um membro da organização pelo nome ou pelo email e abre o vínculo na área de acesso. Só existe para quem lê a lista de membros (capacidade `members.view`, que um token de API nunca tem).
+O núcleo registra um provedor próprio, `skeleton.people` ("Pessoas", ordem 900): acha um membro da organização pelo nome ou pelo email e abre o vínculo na área de acesso, com o email e os papéis dela no detalhe. Só existe para quem lê a lista de membros (capacidade `members.view`, que um token de API nunca tem).
 
 #### Sinais de contexto
 
@@ -1521,7 +1521,7 @@ register_dashboard_widget(
 ```
 
 - O portão e `visible(*, actor)` dizem para quem é o quadro; os dois só escondem, e o `context` continua autorizando pela API de serviços da app. Um `context` que devolve `None` (ou recebe uma recusa do serviço) não mostra nada: a região fica como se o quadro não existisse. Num quadro adiado (o padrão), o lugar já foi desenhado e a resposta vira a linha "Nada precisa de você agora."; por isso, decida em `visible` quando a pessoa não deve ver o quadro.
-- Quando alguma app preenche `main` para a pessoa, o conteúdo dela substitui os blocos padrão (Aplicativos, Minhas tarefas, Notificações). Blocos que o administrador publicou continuam, depois dos quadros da região. Sem quadro em `main`, vale o Início do núcleo.
+- Quando alguma app preenche `main` para a pessoa, o conteúdo dela substitui o [Início do núcleo](ui-design.md#início-do-núcleo) inteiro, com o destaque da tarefa atrasada e **Precisa de você**. Um quadro em `now` só tira o destaque do núcleo. Blocos que o administrador publicou continuam, depois dos quadros da região. Sem quadro em `main`, vale o Início do núcleo.
 - Um quadro com região não aparece entre as escolhas do editor nem como bloco `widget`.
 - O template recebe o `csrf_token` da página, então um quadro pode ter um formulário `POST` curto para uma rota da própria app.
 - `register_home_heading("acme_orders", heading, order=100)` troca o título do Início: `heading(*, actor)` devolve `HomeHeading(title, line="")` (texto simples) ou `None` para deixar o título à próxima app e, por fim, ao núcleo. Roda junto com a página: leia pouco. Um erro custa só o título.
