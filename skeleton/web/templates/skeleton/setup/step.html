@@ -12,6 +12,6 @@
 {% if agent_schema %}<p class="text-sm/6 text-body">{% translate "O agente de deployment já criou as tabelas com a role dona do schema. Esta etapa só confere o banco com a role de aplicação; nenhuma senha é pedida." %}</p>
 {% elif step == "storage" %}{% include "skeleton/setup/storage_fields.html" %}
 {% else %}{% include "skeleton/setup/fields.html" %}{% endif %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Validar e salvar" %}</button>{% if previous %}<a class="btn btn-secondary" href="{% url previous %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar" %}</a>{% endif %}</div>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Validar e continuar" %}</button>{% if previous %}<a class="btn btn-secondary" href="{% url previous %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar" %}</a>{% endif %}</div>
 </form>
 {% endblock %}

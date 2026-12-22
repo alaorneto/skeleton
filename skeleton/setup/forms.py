@@ -42,6 +42,7 @@ class TokenForm(forms.Form):
         max_length=200,
         strip=True,
         widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false", "autocapitalize": "none"}),
+        help_text=gettext_lazy("Criado quando o sistema subiu. Serve uma vez e vale 24 horas."),
     )
 
 
@@ -265,14 +266,14 @@ class DatabaseForm(SetupSections, forms.Form):
         ),
     )
     db_user = forms.CharField(
-        label=gettext_lazy("Usuário"),
+        label=gettext_lazy("Usuário da aplicação"),
         max_length=63,
         required=False,
         initial="skeleton_runtime",
         help_text=gettext_lazy("O bootstrap cria skeleton_runtime."),
     )
     db_password = forms.CharField(
-        label=gettext_lazy("Senha dessa role"),
+        label=gettext_lazy("Senha desse usuário"),
         max_length=500,
         required=False,
         strip=False,
@@ -338,14 +339,14 @@ class SchemaForm(SetupSections, forms.Form):
     )
 
     owner_user = forms.CharField(
-        label=gettext_lazy("Usuário"),
+        label=gettext_lazy("Usuário dono das tabelas"),
         max_length=63,
         required=False,
         initial="skeleton_owner",
         help_text=gettext_lazy("O bootstrap cria skeleton_owner."),
     )
     owner_password = forms.CharField(
-        label=gettext_lazy("Senha dessa role"),
+        label=gettext_lazy("Senha desse usuário"),
         max_length=500,
         required=False,
         strip=False,
