@@ -223,6 +223,10 @@ Assim que a etapa é resolvida, as demais tarefas abertas são canceladas. Cada 
 
 **Substituição por ausência ([#418](https://github.com/alaorneto/skeleton/issues/418)).** Cada pessoa pode cadastrar seu período de ausência e um substituto (`FlowAbsence`, via REST em `GET` e `POST /api/v1/o/<org>/flows/absences/` e `DELETE .../absences/<id>/` com `If-Match`); quem administra fluxos pode registrar ausências para qualquer membro. Pessoa e substituto devem ser membros humanos ativos e distintos, com período máximo de um ano. Durante a ausência, novas tarefas atribuídas à pessoa nascem atribuídas ao substituto, com `delegated_from` apontando para o titular (registrado no histórico como `absence_delegated`). Se o substituto não puder ler o registro de negócio, a tarefa permanece com o titular e o histórico registra `absence_substitute_refused`. A substituição afeta apenas tarefas criadas durante o período — tarefas já abertas e tarefas de fila não são alteradas.
 
+### Passar as tarefas de uma pessoa
+
+Quando alguém sai da organização ou muda de função, quem administra fluxos passa as tarefas abertas dela para outra pessoa na própria página da pessoa ou na tela de removê-la ([#1485](https://github.com/alaorneto/skeleton/issues/1485)). `skeleton/flows/handover.py` lê até 50 tarefas (`open_tasks_of`, só para quem administra fluxos) e chama `reassign_task` em cada uma, com a revisão exibida e um savepoint próprio (`hand_over`): a tarefa que mudou no meio do caminho fica onde está e a tela avisa quantas não foram.
+
 ### Prazos (SLA)
 
 `Sla(due_seconds, remind_before_seconds=(), on_overdue="notify", escalate_to=(), business_hours=False)`:
