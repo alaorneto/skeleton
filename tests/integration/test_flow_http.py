@@ -6,9 +6,12 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from django import forms
+from django.template.loader import render_to_string
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.safestring import mark_safe
 
 from skeleton.access.models import MemberRole, Role
 from skeleton.flows import registry as flows
@@ -421,8 +424,10 @@ def test_task_page_escapes_field_help_text_and_password_change_keeps_formatted_h
         assert "<a href='https://evil.test'>" not in html
         assert "&lt;a href=&#x27;https://evil.test&#x27;&gt;Clique para validar&lt;/a&gt;" in html
 
-    with subtests.test("django password change help_text stays formatted"):
-        change = alice.get(reverse("account_change_password"))
-        assert change.status_code == 200
-        html = change.content.decode()
-        assert "<ul>" in html and "<li>" in html
+    with subtests.test("help_text marked safe by the server stays formatted"):
+        # The password page shows one plain line since #1490; the shared field still renders safe markup.
+        form = forms.Form()
+        form.fields["secret"] = forms.CharField(help_text=mark_safe("<ul><li>Regra</li></ul>"))
+        html = render_to_string("skeleton/web/components/form-fields.html", {"form": form})
+        assert "<ul><li>Regra</li></ul>" in html
+        assert alice.get(reverse("account_change_password")).status_code == 200

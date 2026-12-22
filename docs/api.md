@@ -212,7 +212,7 @@ Tarefas e instâncias dos [fluxos de processo](flows.md) são expostas em `o/<or
 | `o/<org>/flows/migrations/<chave>/<versão>/` | GET, POST | Migração de instâncias de uma versão: `GET` exibe a prévia (`moves` e `skipped` por instância); `POST` enfileira a execução e responde 202 com `job_id`; restrito a quem administra fluxos |
 | `o/<org>/flows/absences/` | GET, POST | Ausências com substituto: lista as próprias ou todas (para quem administra fluxos); `POST {"user", "substitute", "starts_at", "ends_at"}` |
 | `o/<org>/flows/absences/<id>/` | DELETE | Remove a ausência, exigindo `If-Match` |
-| `o/<org>/flows/drafts/` | GET, POST | Fluxos em dados: lista e cria rascunhos `{"specification": {...}}` (formato de `FlowSpec.to_json`, sem versão); restrito a quem administra fluxos |
+| `o/<org>/flows/drafts/` | GET, POST | Rascunhos de fluxo: lista e cria rascunhos `{"specification": {...}}` (formato de `FlowSpec.to_json`, sem versão); restrito a quem administra fluxos |
 | `o/<org>/flows/drafts/<id>/` | GET, PATCH | Rascunho com `problems` e `updated_at`; a especificação pode trazer `step_assignments`, quem faz cada etapa a partir da próxima publicação (desde 0.42.0); `PATCH` substitui a especificação, exigindo `If-Match` |
 | `o/<org>/flows/drafts/<id>/publish/` | POST | Publica a próxima versão, exigindo `If-Match`; retorna 400 com os problemas de validação |
 | `o/<org>/flows/instances/` | GET | Instâncias visíveis; filtros exatos `flow_key`, `subject_id` e `status` |
