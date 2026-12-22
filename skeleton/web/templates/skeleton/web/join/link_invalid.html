@@ -1,5 +1,8 @@
-{% extends 'skeleton/web/base.html' %}
-{% block title %}Link inválido · {{ site_name }}{% endblock %}
+{% extends "account/base_entrance.html" %}{% load i18n skeleton_format %}
+{% block head_title %}{% translate "Link indisponível" %}{% endblock %}
 {% block content %}
-<div><div class="card"><h1 class="text-xl">Este link não está disponível</h1><p class="mt-2">O link pode ter expirado, atingido o limite de usos ou sido revogado. Peça um novo a quem administra a organização.</p></div></div>
+<span class="mb-4 grid size-12 place-items-center rounded-base bg-warning-soft text-fg-warning">{% include "skeleton/web/components/icon.html" with name="warning" %}</span>
+<h1>{% translate "Este link não está disponível" %}</h1>
+<p class="mt-1.5 text-sm/6 text-body">{% translate "Pode ter expirado, atingido o limite de usos ou sido revogado. Peça um novo a quem administra a organização." %}</p>
+<p class="mt-6"><a class="btn btn-primary w-full" href="{% url 'web:home' %}">{% include "skeleton/web/components/icon.html" with name="home"|concept_icon class="size-4" only %}{% translate "Ir para o início" %}</a></p>
 {% endblock %}

@@ -1,2 +1,9 @@
-{% extends "account/base_entrance.html" %}{% load i18n skeleton_format %}{% block head_title %}{% translate "Cadastro por convite" %}{% endblock %}
-{% block content %}<span class="mb-4 grid size-12 place-items-center rounded-base bg-brand-softer text-fg-brand">{% include "skeleton/web/components/icon.html" with name="admission"|concept_icon %}</span><h1>{% translate "Cadastro por convite" %}</h1><p class="mt-1.5 text-sm/6 text-body">{% translate "Solicite um convite ou utilize o provedor de identidade da sua organização." %}</p>{% endblock %}
+{% extends "account/base_entrance.html" %}
+{% load i18n skeleton_format %}
+{% block head_title %}{% translate "Cadastro por convite" %}{% endblock %}
+{% block content %}
+<span class="mb-4 grid size-12 place-items-center rounded-base bg-brand-softer text-fg-brand">{% include "skeleton/web/components/icon.html" with name="admission"|concept_icon %}</span>
+<h1>{% translate "Cadastro por convite" %}</h1>
+<p class="mt-1.5 text-sm/6 text-body">{% translate "Se você recebeu um convite, abra o link que está no e-mail. Se não, peça um a quem administra a sua organização." %}</p>
+<p class="mt-6"><a class="btn btn-primary w-full" href="{% url 'account_login' %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar para o login" %}</a></p>
+{% endblock %}

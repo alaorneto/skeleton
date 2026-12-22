@@ -1,10 +1,10 @@
 {% extends "account/base_entrance.html" %}
-{% load socialaccount sites i18n %}
+{% load socialaccount sites i18n skeleton_format %}
 {% block head_title %}{% translate "Entrar" %}{% endblock %}
 {% block content %}
 <div class="mb-6">
   <h1>{% translate "Entrar" %}</h1>
-  <p class="mt-1.5 text-sm/6 text-body">{% if site_mode %}{% blocktranslate with name=site_name %}Use sua conta para acessar {{ name }}.{% endblocktranslate %}{% else %}{% translate "Use sua conta para acessar as organizações em que você tem vínculo." %}{% endif %}</p>
+  <p class="mt-1.5 text-sm/6 text-body">{% if site_mode %}{% blocktranslate with name=site_name %}Use sua conta para acessar {{ name }}.{% endblocktranslate %}{% else %}{% translate "Use sua conta para acessar suas organizações." %}{% endif %}</p>
 </div>
 <form method="post" action="{% url 'account_login' %}">
   {% csrf_token %}{% include "skeleton/web/components/form-fields.html" with hide_marks=True %}{{ redirect_field }}
@@ -14,20 +14,22 @@
 {% site_providers socialaccount_providers as login_providers %}
 {% site_sso as sso %}
 {% if login_providers %}
+<section class="mt-8" aria-labelledby="other-ways">
+<h2 id="other-ways" class="section-heading mb-3">{% translate "Outras formas de entrar" %}</h2>
 <div class="space-y-3" data-login-providers>
 {% for provider in login_providers %}
-{% if forloop.first %}<div class="divider">{% translate "ou" %}</div>{% endif %}
-{% if provider.id == "ldap" %}<a class="btn btn-secondary w-full" href="{% provider_login_url provider %}">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% translate "Entrar com" %} {{ provider.name }}</a>{% elif site_mode %}{% if sso.enabled %}{% provider_site_login_url provider sso as remote_url %}
-  {% if provider.is_govbr %}<a class="br-sign-in govbr-sign-in" href="{{ remote_url }}" aria-label="{% translate "Entrar com GOV.BR" %}">{% translate "Entrar com" %} <strong>{% translate "GOV.BR" %}</strong></a>{% else %}<a class="btn btn-secondary w-full" href="{{ remote_url }}">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% translate "Entrar com" %} {{ provider.name }}</a>{% endif %}{% endif %}{% else %}
+{% if provider.id == "ldap" %}<a class="link-card" href="{% provider_login_url provider %}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name="organization"|concept_icon %}</span><span class="min-w-0"><span class="link-card-title">{% blocktranslate with name=provider.name %}Entrar com {{ name }}{% endblocktranslate %}</span><span class="link-card-text">{% translate "A conta que você usa no trabalho" %}</span></span></a>{% elif site_mode %}{% if sso.enabled %}{% provider_site_login_url provider sso as remote_url %}
+  {% if provider.is_govbr %}<a class="br-sign-in govbr-sign-in" href="{{ remote_url }}" aria-label="{% translate "Entrar com GOV.BR" %}">{% translate "Entrar com" %} <strong>{% translate "GOV.BR" %}</strong></a>{% else %}<a class="link-card" href="{{ remote_url }}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name="organization"|concept_icon %}</span><span class="min-w-0"><span class="link-card-title">{% blocktranslate with name=provider.name %}Entrar com {{ name }}{% endblocktranslate %}</span><span class="link-card-text">{% translate "A conta que você usa no trabalho" %}</span></span></a>{% endif %}{% endif %}{% else %}
 <form method="post" action="{% provider_login_url provider process='login' %}">
   {% csrf_token %}
   {% if provider.is_govbr %}
   <button type="submit" class="br-sign-in govbr-sign-in" aria-label="{% translate "Entrar com GOV.BR" %}">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% translate "Entrar com" %} <strong>{% translate "GOV.BR" %}</strong></button>
   {% else %}
-  <button type="submit" class="btn btn-secondary w-full">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% translate "Entrar com" %} {{ provider.name }}</button>
+  <button type="submit" class="link-card w-full cursor-pointer text-start"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name="organization"|concept_icon %}</span><span class="min-w-0"><span class="link-card-title">{% blocktranslate with name=provider.name %}Entrar com {{ name }}{% endblocktranslate %}</span><span class="link-card-text">{% translate "A conta que você usa no trabalho" %}</span></span></button>
   {% endif %}
 </form>{% endif %}
 {% endfor %}
 </div>
+</section>
 {% endif %}
 {% endblock %}

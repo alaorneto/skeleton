@@ -1,0 +1,9 @@
+{% extends "account/base_entrance.html" %}
+{% load i18n %}{% comment %}A confirmação de identidade (#1490), no lugar da página do allauth: o título e o motivo; o método entra no bloco.{% endcomment %}
+{% block head_title %}{% translate "Confirmar identidade" %}{% endblock %}
+{% block content %}
+<div class="mb-6"><h1>{% translate "Confirmar identidade" %}</h1><p class="mt-1.5 text-sm/6 text-body">{% block reauthenticate_reason %}{% translate "É uma proteção para mudanças de segurança." %}{% endblock %}</p></div>
+{% block reauthenticate_content %}{% endblock %}
+<p class="mt-3"><a class="btn btn-secondary w-full" href="{% url 'web:home' %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a></p>
+{% if reauthentication_alternatives %}<section class="mt-8" aria-labelledby="other-methods"><h2 id="other-methods" class="section-heading mb-3">{% translate "Outras formas de confirmar" %}</h2><div class="space-y-3">{% for alt in reauthentication_alternatives %}<a class="btn btn-secondary w-full" href="{{ alt.url }}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{{ alt.description }}</a>{% endfor %}</div></section>{% endif %}
+{% endblock %}

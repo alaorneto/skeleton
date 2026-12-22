@@ -5,12 +5,12 @@ e-mail principal não tem "Remover". A única ação primária é "Adicionar e-m
 {% block head_title %}{% translate "E-mail" %}{% endblock %}
 {% block content %}
 <h1>{% translate "E-mail" %}</h1>
-<p class="page-description">{% translate "Endereços da sua conta. O principal recebe as mensagens do sistema e serve para recuperar a senha; qualquer endereço confirmado serve para entrar." %}</p>
+<p class="page-description">{% translate "O principal recebe as mensagens do sistema e serve para recuperar a senha. Qualquer e-mail confirmado serve para entrar." %}</p>
 {% url 'account_email' as email_url %}
 <div class="mt-4 table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "E-mail" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
 {% for address in emailaddresses %}<tr>
   <td data-label="{% translate "E-mail" %}"><span class="cell-primary break-all">{{ address.email }}</span></td>
-  <td data-label="{% translate "Situação" %}">{% if address.verified %}{{ "verified"|status_badge }}{% else %}{{ "pending"|status_badge:_("Não confirmado") }}{% endif %}{% if address.primary %} {{ "primary"|marker:_("Principal") }}{% endif %}</td>
+  <td data-label="{% translate "Situação" %}">{% if address.verified %}{{ "verified"|status_badge:_("Confirmado") }}{% else %}{{ "pending"|status_badge:_("Não confirmado") }}{% endif %}{% if address.primary %} {{ "primary"|marker:_("Principal") }}{% endif %}</td>
   <td data-label="" class="col-actions"><div class="row-actions">
     {% if not address.verified %}<form method="post" action="{{ email_url }}">{% csrf_token %}<input type="hidden" name="email" value="{{ address.email }}"><button type="submit" name="action_send" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="email"|concept_icon class="size-4" only %}{% translate "Reenviar confirmação" %}<span class="sr-only"> {% blocktranslate with email=address.email %}para {{ email }}{% endblocktranslate %}</span></button></form>{% endif %}
     {% if address.verified and not address.primary %}<form method="post" action="{{ email_url }}">{% csrf_token %}<input type="hidden" name="email" value="{{ address.email }}"><button type="submit" name="action_primary" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Tornar principal" %}<span class="sr-only"> {{ address.email }}</span></button></form>{% endif %}
@@ -21,7 +21,7 @@ e-mail principal não tem "Remover". A única ação primária é "Adicionar e-m
 {% if can_add_email %}
 <section class="mt-8" aria-labelledby="add-email-heading">
 <h2 id="add-email-heading" class="section-heading">{% translate "Adicionar e-mail" %}</h2>
-<p class="mt-1 text-sm/6 text-body-subtle">{% translate "Enviamos um link de confirmação para o novo endereço; ele passa a valer depois de confirmado." %}</p>
+<p class="mt-1 text-sm/6 text-body-subtle">{% translate "Enviamos um link de confirmação. O e-mail passa a valer depois de confirmado." %}</p>
 <form method="post" action="{{ email_url }}" class="mt-4">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" with form=add_email_form %}
 {% include "skeleton/web/components/form-fields.html" with form=add_email_form hide_marks=True %}

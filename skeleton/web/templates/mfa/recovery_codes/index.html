@@ -7,12 +7,10 @@ back to mfa_index: native validation, no script, nothing written. The checkbox h
 the query string stays empty.
 {% endcomment %}
 {% block content %}
-    {% element h1 %}
-        {% translate "Códigos de recuperação" %}
-    {% endelement %}
-    {% element p %}
-        {% blocktranslate count unused_count=unused_codes|length %}Há {{ unused_count }} de {{ total_count }} código de recuperação disponível.{% plural %}Há {{ unused_count }} de {{ total_count }} códigos de recuperação disponíveis.{% endblocktranslate %}
-    {% endelement %}
+    <h1>{% translate "Códigos de recuperação" %}</h1>
+    <p class="page-description">{% translate "Guarde em um lugar seguro, fora do celular. Se você o perder, entra com um destes códigos." %}</p>
+    <h2 class="section-heading">{% blocktranslate count unused_count=unused_codes|length %}{{ unused_count }} de {{ total_count }} código disponível{% plural %}{{ unused_count }} de {{ total_count }} códigos disponíveis{% endblocktranslate %}</h2>
+    <p class="mt-1 mb-4 text-sm/6 text-body-subtle">{% translate "Cada código serve uma vez. Gerar novos códigos cancela estes." %}</p>
     {% if can_view_codes %}
         {% element field id="recovery_codes" type="textarea" rows=unused_codes|length readonly=True %}
             {% slot label %}

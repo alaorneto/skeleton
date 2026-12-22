@@ -10,7 +10,7 @@ class ProfileForm(forms.Form):
     """The person's profile (#956): the name, then the preferences of the interface."""
 
     sections = (
-        (gettext_lazy("Nome"), (("first_name", 6), ("last_name", 6), "display_name")),
+        (gettext_lazy("Identificação"), (("first_name", 6), ("last_name", 6), "display_name")),
         (gettext_lazy("Preferências"), ("timezone", "language", "color_scheme")),
     )
 
@@ -31,7 +31,7 @@ class ProfileForm(forms.Form):
         required=False,
         label=gettext_lazy("Nome de exibição"),
         widget=forms.TextInput(attrs={"autocomplete": "nickname"}),
-        help_text=gettext_lazy("Como você aparece para as outras pessoas. Em branco, aparecem o nome e o sobrenome."),
+        help_text=gettext_lazy("Em branco, aparecem nome e sobrenome."),
     )
     timezone = forms.ChoiceField(
         label=gettext_lazy("Fuso horário"),

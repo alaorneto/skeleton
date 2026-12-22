@@ -20,10 +20,12 @@ from allauth.account.forms import (
 from allauth.core import context
 from allauth.socialaccount.forms import SignupForm as SocialSignupForm
 from django import forms
+from django.contrib.auth.password_validation import MinimumLengthValidator, get_default_password_validators
 from django.utils.translation import gettext, gettext_lazy
 
 from skeleton.accounts.emails import normalize_email
 from skeleton.accounts.services import password_allowed
+from skeleton.tenancy.external import pending_invitation as pending_external_invitation
 from skeleton.tenancy.invitations import pending_invitation
 
 EMAIL_EXAMPLE = "nome@empresa.com.br"
@@ -41,6 +43,23 @@ def secret_attrs(autocomplete: str) -> dict:
         "data-reveal-show": gettext_lazy("Mostrar"),
         "data-reveal-hide": gettext_lazy("Ocultar"),
     }
+
+
+def password_rule() -> str:
+    """The length rule in one short line; the other rules appear as errors when a password breaks them."""
+    for validator in get_default_password_validators():
+        if isinstance(validator, MinimumLengthValidator):
+            return gettext("Pelo menos %(count)d caracteres.") % {"count": validator.min_length}
+    return ""
+
+
+NEW_PASSWORD_LABELS = (gettext_lazy("Nova senha"), gettext_lazy("Repita a nova senha"))
+
+
+def new_password_fields(form, labels=NEW_PASSWORD_LABELS):
+    """The pair of new password fields with the words of the core and the one-line rule (#1490)."""
+    form.fields["password1"].label, form.fields["password2"].label = labels
+    form.fields["password1"].help_text = password_rule()
 
 
 def guide_fields(form, *, login_field: str | None = None) -> None:
@@ -85,6 +104,13 @@ class GuidedReauthenticateForm(GuideFieldsMixin, ReauthenticateForm):
     pass
 
 
+def _invited(request):
+    """The invitation this sign-up comes from: a member's one or a portal's one by email (#1490)."""
+    if request is None:
+        return None
+    return pending_invitation(request) or pending_external_invitation(request)
+
+
 class InvitationSignupForm(SignupForm):
     """The sign-up; from an invitation, the email is fixed and the name comes from it (#1076).
 
@@ -95,16 +121,17 @@ class InvitationSignupForm(SignupForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         guide_fields(self)
-        request = context.request
-        proof = pending_invitation(request) if request is not None else None
+        new_password_fields(self, (gettext_lazy("Senha"), gettext_lazy("Repita a senha")))
+        proof = self.invitation = _invited(context.request)
         if proof is not None:
             self.initial["email"] = proof.email
             self.fields["email"].disabled = True
+            self.fields["email"].label = gettext_lazy("E-mail do convite (não pode mudar)")
             self.fields["name"] = forms.CharField(
                 label=gettext_lazy("Nome"),
                 max_length=300,
                 required=False,
-                initial=proof.name,
+                initial=getattr(proof, "name", ""),
                 help_text=gettext_lazy("Como você aparece para as outras pessoas. Dá para mudar depois no perfil."),
                 widget=forms.TextInput(attrs={"autocomplete": "name"}),
             )
@@ -112,8 +139,7 @@ class InvitationSignupForm(SignupForm):
 
     def clean_email(self):
         email = super().clean_email()
-        request = context.request
-        proof = pending_invitation(request) if request is not None else None
+        proof = _invited(context.request)
         if proof is not None and normalize_email(email) != proof.email:
             raise forms.ValidationError(gettext("O email do convite não pode ser alterado."))
         return email
@@ -161,15 +187,29 @@ class PolicyResetPasswordForm(GuideFieldsMixin, ResetPasswordForm):
         return email
 
 
-class PolicyResetPasswordKeyForm(PasswordPolicyMixin, GuideFieldsMixin, ResetPasswordKeyForm):
+class NewPasswordMixin(PasswordPolicyMixin, GuideFieldsMixin):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        new_password_fields(self)
+
+
+class PolicyResetPasswordKeyForm(NewPasswordMixin, ResetPasswordKeyForm):
     pass
 
 
-class PolicyChangePasswordForm(PasswordPolicyMixin, GuideFieldsMixin, ChangePasswordForm):
-    pass
+class PolicyChangePasswordForm(NewPasswordMixin, ChangePasswordForm):
+    sections = ((None, (("oldpassword", 12), ("password1", 6), ("password2", 6))),)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The recovery is asked for signed out: the link of the message ends this session anyway.
+        self.fields["oldpassword"].label = gettext_lazy("Senha atual")
+        self.fields["oldpassword"].help_text = gettext_lazy(
+            "Esqueceu? Saia da conta e use “Esqueceu a senha?” na entrada."
+        )
 
 
-class PolicySetPasswordForm(PasswordPolicyMixin, GuideFieldsMixin, SetPasswordForm):
+class PolicySetPasswordForm(NewPasswordMixin, SetPasswordForm):
     pass
 
 
@@ -184,7 +224,7 @@ class PhoneCodeForm(forms.Form):
         label=gettext_lazy("Código"),
         max_length=6,
         min_length=6,
-        help_text=gettext_lazy("Os 6 dígitos da mensagem que enviamos ao seu telefone."),
+        help_text=gettext_lazy("Os 6 dígitos da mensagem."),
         widget=forms.TextInput(
             attrs={
                 "inputmode": "numeric",

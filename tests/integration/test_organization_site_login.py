@@ -71,7 +71,7 @@ def test_login_page_on_the_host_speaks_of_the_organization_and_lists_its_provide
     assert query["next"] == [f"https://{host_of(scenario.a)}/tables/x/"]
     main = Client().get("/accounts/login/").content.decode()
     assert "SSO de A" in main and "SSO de B" in main  # The main domain lists every provider, as before.
-    assert "as organizações em que você tem vínculo" in main
+    assert "Use sua conta para acessar suas organizações." in main
 
 
 def test_general_providers_stay_and_foreign_ones_go(scenario, monkeypatch):

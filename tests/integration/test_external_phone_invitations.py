@@ -311,7 +311,11 @@ def test_the_pages_never_show_the_number_or_the_code(scenario, channel, django_c
         assert 'autocomplete="one-time-code"' in sent.content.decode()
         wrong = "000000" if code != "000000" else "111111"
         neutral = person.post(page, {"csrfmiddlewaretoken": csrf, "action": "confirm", "code": wrong})
-        assert neutral.status_code == 400 and "Convite indisponível" in neutral.content.decode()
+        refusal = neutral.content.decode()
+        # #1490: the form again, with one message; the typed code is not written back.
+        assert neutral.status_code == 200 and "Código não aceito" in refusal and "Convite indisponível" not in refusal
+        assert f'value="{wrong}"' not in refusal and PHONE not in refusal
+        assert 'autocomplete="one-time-code"' in refusal
         accepted = person.post(page, {"csrfmiddlewaretoken": csrf, "action": "confirm", "code": code})
         assert accepted.status_code == 200 and "Convite aceito" in accepted.content.decode()
         assert person.get(page).status_code == 400  # Used: the neutral page.
@@ -339,3 +343,94 @@ def test_the_channel_runs_in_the_system_context_of_the_invitation_organization(
     finally:
         external._phone_channels.pop(APP, None)
     assert seen == [(True, scenario.a.pk, scenario.a.pk)]
+
+
+def body_of(response):
+    """The page without what changes at every request: the CSRF token."""
+    html = re.search(r"<main.*?</main>", response.content.decode(), re.S).group(0)
+    return re.sub(r'name="csrfmiddlewaretoken" value="[^"]+"', "", html)
+
+
+def test_every_refusal_of_a_code_answers_the_same_page_and_keeps_the_limits(
+    scenario, channel, django_capture_on_commit_callbacks, monkeypatch
+):
+    """#1490: wrong, malformed, foreign, never requested, expired or past the attempts: one answer."""
+    from django.utils import timezone
+
+    from tests import support
+
+    info, token = invited(scenario, channel, django_capture_on_commit_callbacks)
+    page = reverse("external-invitation", kwargs={"organization_id": scenario.a.pk, "token": token})
+    person = support.login(verified(scenario.outsider), password=scenario.password)
+    other = support.login(verified(scenario.member), password=scenario.password)
+    for client in (person, other):
+        client.get(page)  # The first page takes the "signed in" message with it.
+
+    def confirm(client, code):
+        response = client.post(
+            page, {"csrfmiddlewaretoken": client.cookies["csrftoken"].value, "action": "confirm", "code": code}
+        )
+        assert response.status_code == 200  # A 4xx would roll back the attempt the service counted.
+        return body_of(response)
+
+    never_requested = confirm(person, "123456")
+    assert "Código não aceito" in never_requested
+    code = code_for(scenario, channel, django_capture_on_commit_callbacks, scenario.outsider, token)
+    wrong = "000000" if code != "000000" else "111111"
+    assert "Confirmar e aceitar o convite" in person.get(page).content.decode()  # A reload keeps the field.
+    assert confirm(person, wrong) == never_requested
+    assert confirm(person, "abc") == never_requested
+    assert confirm(other, code) == never_requested  # The right code, with another account.
+    assert invitation_row(scenario, info.sysid).code_attempts == 2  # Only the account's own tries count.
+    for _ in range(external.PHONE_CODE_ATTEMPTS - 2):
+        assert confirm(person, wrong) == never_requested
+    assert confirm(person, code) == never_requested  # Past the limit, even the right code.
+    fresh = code_for(scenario, channel, django_capture_on_commit_callbacks, scenario.outsider, token)
+    later = timezone.now() + timedelta(minutes=external.PHONE_CODE_TTL_MINUTES + 1)
+    with monkeypatch.context() as clock:
+        clock.setattr(external.timezone, "now", lambda: later)
+        assert confirm(person, fresh) == never_requested
+    monkeypatch.setattr(external, "ACCEPT_ATTEMPTS_PER_HOUR", 1)
+    limited = person.post(
+        page, {"csrfmiddlewaretoken": person.cookies["csrftoken"].value, "action": "confirm", "code": fresh}
+    )
+    assert limited.status_code == 429 and "Convite indisponível" in limited.content.decode()
+
+
+def test_an_invitation_that_is_not_live_keeps_the_neutral_page(scenario, channel, django_capture_on_commit_callbacks):
+    """#1490: the form never comes back for an unknown, revoked or closed invitation."""
+    from skeleton.testing.external import enable_portal
+    from tests import support
+
+    info, token = invited(scenario, channel, django_capture_on_commit_callbacks)
+    person = support.login(verified(scenario.outsider), password=scenario.password)
+    person.get(reverse("external-invitation", kwargs={"organization_id": scenario.a.pk, "token": token}))
+
+    def confirm(value):
+        address = reverse("external-invitation", kwargs={"organization_id": scenario.a.pk, "token": value})
+        csrf = person.cookies["csrftoken"].value
+        response = person.post(address, {"csrfmiddlewaretoken": csrf, "action": "confirm", "code": "123456"})
+        assert response.status_code == 400
+        return body_of(response)
+
+    unknown = confirm("x" * 43)
+    assert "Convite indisponível" in unknown and "Código não aceito" not in unknown
+    enable_portal(scenario.a, enabled=False)
+    assert confirm(token) == unknown
+    enable_portal(scenario.a)
+    row = invitation_row(scenario, info.sysid)
+    with acting_as(scenario.admin_a, scenario.a) as admin:
+        ExternalAccessService().revoke_invitation(actor=admin, invitation_id=row.pk, expected_revision=row.revision)
+    assert confirm(token) == unknown
+
+
+def test_a_phone_invitation_never_opens_the_sign_up(scenario, channel, django_capture_on_commit_callbacks):
+    """#1490: the link proves a phone, not an email address, so it is no permission to create an account."""
+    from django.test import Client
+
+    _, token = invited(scenario, channel, django_capture_on_commit_callbacks)
+    page = reverse("external-invitation", kwargs={"organization_id": scenario.a.pk, "token": token})
+    visitor = Client()
+    html = visitor.get(page).content.decode()
+    assert external.SESSION_KEY not in visitor.session and "Criar conta" not in html
+    assert "Cadastro por convite" in visitor.get(reverse("account_signup")).content.decode()

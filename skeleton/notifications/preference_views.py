@@ -19,6 +19,7 @@ from skeleton.api.views import SessionAPI, request_fields
 from skeleton.common.exceptions import ConcurrentUpdate
 
 from . import preferences
+from .catalog import CHANNEL_LABELS
 from .channels.push import public_key as push_public_key
 from .models import DEFAULT_TYPE
 
@@ -242,7 +243,7 @@ def preferences_page(request):
                     "source": line.channels[channel][0].source,
                     "revision": line.channels[channel][1].revision if line.channels[channel][1] else "",
                     "modes": preferences.MODES[channel],
-                    "channel_label": dict(preferences.CHANNEL_LABELS)[channel],
+                    "channel_label": CHANNEL_LABELS[channel],
                     "options": [(mode, dict(preferences.MODE_LABELS)[mode]) for mode in preferences.MODES[channel]],
                     "digest": line.channels[channel][0].mode in ("daily", "weekly"),
                     "locked": line.mandatory and channel == "in_app",
@@ -268,7 +269,7 @@ def preferences_page(request):
             "errors": errors,
             "hours": HOURS,
             "mode_labels": dict(preferences.MODE_LABELS),
-            "channel_labels": dict(preferences.CHANNEL_LABELS),
+            "channel_labels": CHANNEL_LABELS,
             "push_key": push_public_key(),
         },
         status=status,

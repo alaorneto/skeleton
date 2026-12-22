@@ -26,8 +26,8 @@ AUDIENCE_LABELS = {
     "platform": gettext_lazy("Administradores da plataforma"),
 }
 CHANNEL_LABELS = {
-    "in_app": gettext_lazy("Na aplicação"),
-    "email": gettext_lazy("Email"),
+    "in_app": gettext_lazy("No sistema"),
+    "email": gettext_lazy("E-mail"),
     "push": gettext_lazy("Push no navegador"),
 }
 
