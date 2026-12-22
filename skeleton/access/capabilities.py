@@ -70,20 +70,43 @@ class BuiltinRole:
     code: str
     name: StrOrPromise  # Translated lazily.
     capabilities: frozenset[str]
+    # One line of what the role lets a person do (#1485); the stored row has no description of its own.
+    description: StrOrPromise = ""
 
 
 BUILTIN_ROLES: dict[str, BuiltinRole] = {
     role.code: role
     for role in (
-        BuiltinRole("organization_admin", gettext_lazy("Administrador"), CAPABILITIES),
+        BuiltinRole(
+            "organization_admin",
+            gettext_lazy("Administrador"),
+            CAPABILITIES,
+            gettext_lazy("Pode tudo, inclusive plano e segurança"),
+        ),
         BuiltinRole(
             "people_manager",
             gettext_lazy("Gestor de pessoas"),
             frozenset({MEMBERS_VIEW, MEMBERS_MANAGE, INVITATIONS_MANAGE, ADMISSION_DECIDE}),
+            gettext_lazy("Convida, aprova e remove pessoas"),
         ),
-        BuiltinRole("app_manager", gettext_lazy("Gestor de apps"), frozenset({APPS_MANAGE})),
-        BuiltinRole("process_manager", gettext_lazy("Gestor de processos"), frozenset({FLOWS_MANAGE})),
-        BuiltinRole("member", gettext_lazy("Membro"), frozenset()),
+        BuiltinRole(
+            "app_manager",
+            gettext_lazy("Gestor de apps"),
+            frozenset({APPS_MANAGE}),
+            gettext_lazy("Liga, desliga e configura aplicativos"),
+        ),
+        BuiltinRole(
+            "process_manager",
+            gettext_lazy("Gestor de processos"),
+            frozenset({FLOWS_MANAGE}),
+            gettext_lazy("Acompanha e corrige processos"),
+        ),
+        BuiltinRole(
+            "member",
+            gettext_lazy("Membro"),
+            frozenset(),
+            gettext_lazy("Entra na organização, sem acesso a aplicativos"),
+        ),
     )
 }
 BUILTIN_CODES: frozenset[str] = frozenset(BUILTIN_ROLES)

@@ -111,6 +111,7 @@
   "sk_tenancy.externalsignuppolicy": "9f0a0a374c5e7ecb9907bf015f4465c65e75f37fd9b1622abf7d8827eb0b5136",
   "sk_tenancy.identityprovideradmission": "4b3472aa16e9fe90b0009f4d464e5d99842eac214a1603668b65aa5f4203d0f1",
   "sk_tenancy.invitation": "a932679c0ff161c87c665413ff2f69e200109bc30bc47f0fbc17e3a47623262d",
+  "sk_tenancy.invitationgroup": "fbb63307cb3b6c05f59491d19bd73a4a63f969a730965fe4720d02ed4f6f244b",
   "sk_tenancy.joinlink": "187232f4c70aa40ac8fe45f82573acb0588f11548822a3a487f542b8b2db78e8",
   "sk_tenancy.joinrequest": "82e4a6022ebb98e82f99bf28be14a2c965394f49926ef7af812049c62552c413",
   "sk_tenancy.membership": "91969aea7299961546107b8e50f0dcac429cd629ed77a5de9aca049dd8caca05",
