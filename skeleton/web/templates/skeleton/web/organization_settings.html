@@ -1,13 +1,13 @@
 {% extends 'skeleton/web/base.html' %}
-{% load i18n %}
-{% block title %}{% translate "Configurações da organização" %} · {{ site_name }}{% endblock %}
+{% load i18n skeleton_format %}
+{% block title %}{% translate "Geral" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
 <div class="page-header">
   <div class="min-w-0">
     {% include "skeleton/web/components/settings-eyebrow.html" %}
-    <h1>{% translate "Configurações da organização" %}</h1>
-    <p class="page-description">{% translate "Nome de exibição e marca, idioma e fuso padrão e calendário de expediente." %}</p>
+    <h1>{% translate "Geral" %}</h1>
+    <p class="page-description">{% translate "Nome, marca, idioma, horário e endereço da organização." %}</p>
   </div>
 </div>
 {% include "skeleton/web/components/settings-tabs.html" %}
@@ -18,35 +18,20 @@
 {% if site_form %}
 <section aria-labelledby="site-heading" class="mt-8">
   <h2 id="site-heading" class="section-heading">{% translate "Endereço próprio" %}</h2>
-  <p class="mb-2">{% translate "Endereço:" %} <code>{{ site_origin }}</code></p>
-  <div class="message warning mb-4" role="note">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Ao ativar, o nome de exibição, a cor, o logo e o ícone desta organização ficam visíveis para qualquer pessoa que abra esse endereço, mesmo sem login." %}</div></div>
   {% include 'skeleton/web/components/form-fields.html' with form=site_form %}
-  {% if custom_domains %}<p class="mt-2"><a href="{% url 'web:site-domains' organization_id %}">{% translate "Domínios próprios" %}</a></p>{% endif %}
 </section>
 {% endif %}
 <div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar configurações" %}</button></div>
 </form>
-{# Marca e identificador (#1323): cada um muda na sua própria tela, fora do formulário acima; lado a lado, com o estado atual e a ação. #}
+{# Marca e identificador (#1323, #1489): cada um muda na sua própria tela; o cartão diz o que está em uso hoje. #}
 <section aria-labelledby="assets-heading" class="mt-10">
   <h2 id="assets-heading" class="section-heading">{% translate "Imagens e identificador" %}</h2>
   <p class="mb-3 text-sm/6 text-body-subtle">{% translate "Cada item muda na sua própria tela, sem depender do botão Salvar acima." %}</p>
-  <div class="grid gap-3 lg:grid-cols-3">
-    <section class="card flex flex-col gap-3 p-5!" aria-labelledby="logo-heading">
-      <h3 id="logo-heading" class="text-base font-semibold text-heading">{% translate "Logo" %}</h3>
-      {% if has_logo %}<p><img class="h-12 w-auto rounded-base border border-default bg-neutral-primary p-1" src="{% url 'web:organization-logo' organization_id %}" alt="{% translate "Logo atual da organização" %}"></p>{% else %}<p class="text-sm/6 text-body-subtle">{% translate "Nenhum logo enviado." %}</p>{% endif %}
-      {% if logo_locked %}<p class="mt-auto text-sm/6 text-body-subtle">{% translate "Definido pela plataforma." %}</p>{% else %}<div class="toolbar mt-auto"><a class="btn btn-secondary btn-sm" href="{% url 'web:organization-logo-update' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" %}{% translate "Enviar logo" %}</a>{% if has_logo %}<a class="btn btn-danger-outline btn-sm" href="{% url 'web:organization-logo-update' organization_id %}?action=remove">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover logo" %}</a>{% endif %}</div>{% endif %}
-    </section>
-    <section class="card flex flex-col gap-3 p-5!" aria-labelledby="icon-heading">
-      <h3 id="icon-heading" class="text-base font-semibold text-heading">{% translate "Ícone" %}</h3>
-      {% if has_icon %}<p><img class="size-12 rounded-base border border-default bg-neutral-primary p-1" src="{% url 'web:organization-icon' organization_id %}" alt="{% translate "Ícone atual da organização" %}"></p>{% else %}<p class="text-sm/6 text-body-subtle">{% translate "Nenhum ícone enviado." %}</p>{% endif %}
-      {% if icon_locked %}<p class="mt-auto text-sm/6 text-body-subtle">{% translate "Definido pela plataforma." %}</p>{% else %}<div class="toolbar mt-auto"><a class="btn btn-secondary btn-sm" href="{% url 'web:organization-icon-update' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" %}{% translate "Enviar ícone" %}</a>{% if has_icon %}<a class="btn btn-danger-outline btn-sm" href="{% url 'web:organization-icon-update' organization_id %}?action=remove">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover ícone" %}</a>{% endif %}</div>{% endif %}
-    </section>
-    <section class="card flex flex-col gap-3 p-5!" aria-labelledby="slug-heading">
-      <h3 id="slug-heading" class="text-base font-semibold text-heading">{% translate "Identificador" %}</h3>
-      <p class="text-sm/6 text-body-subtle">{% translate "Identificador atual:" %} <code>{{ organization_slug }}</code></p>
-      <div class="toolbar mt-auto"><a class="btn btn-secondary btn-sm" href="{% url 'web:organization-slug' organization_id %}">{% include "skeleton/web/components/icon.html" with name="pencil" %}{% translate "Trocar identificador" %}</a></div>
-    </section>
-  </div>
+  <ul class="grid list-none gap-3 p-0 lg:grid-cols-3">
+    <li>{% if logo_locked %}<div class="link-card"><span class="link-card-icon" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="appearance"|concept_icon only %}</span><span class="min-w-0 flex-1"><span class="link-card-title">{% translate "Logo" %}</span><span class="link-card-text break-words">{% translate "Definido pela plataforma." %}</span></span>{% if has_logo %}<img class="h-9 w-auto shrink-0 rounded-base border border-default bg-neutral-primary p-1" src="{% url 'web:organization-logo' organization_id %}" alt="{% translate "Logo atual da organização" %}">{% endif %}</div>{% else %}<a class="link-card" href="{% url 'web:organization-logo-update' organization_id %}"><span class="link-card-icon" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="appearance"|concept_icon only %}</span><span class="min-w-0 flex-1"><span class="link-card-title">{% translate "Logo" %}</span><span class="link-card-text break-words">{% if has_logo %}{% translate "Em uso no menu e nos e-mails" %}{% else %}{% translate "Nenhum: aparece o nome da organização" %}{% endif %}</span></span>{% if has_logo %}<img class="h-9 w-auto shrink-0 rounded-base border border-default bg-neutral-primary p-1" src="{% url 'web:organization-logo' organization_id %}" alt="{% translate "Logo atual da organização" %}">{% endif %}</a>{% endif %}</li>
+    <li>{% if icon_locked %}<div class="link-card"><span class="link-card-icon" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="appearance"|concept_icon only %}</span><span class="min-w-0 flex-1"><span class="link-card-title">{% translate "Ícone" %}</span><span class="link-card-text break-words">{% translate "Definido pela plataforma." %}</span></span>{% if has_icon %}<img class="size-9 shrink-0 rounded-base border border-default bg-neutral-primary p-1" src="{% url 'web:organization-icon' organization_id %}" alt="{% translate "Ícone atual da organização" %}">{% endif %}</div>{% else %}<a class="link-card" href="{% url 'web:organization-icon-update' organization_id %}"><span class="link-card-icon" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="appearance"|concept_icon only %}</span><span class="min-w-0 flex-1"><span class="link-card-title">{% translate "Ícone" %}</span><span class="link-card-text break-words">{% if has_icon %}{% translate "Em uso na aba do navegador" %}{% else %}{% translate "Nenhum: usa o da plataforma" %}{% endif %}</span></span>{% if has_icon %}<img class="size-9 shrink-0 rounded-base border border-default bg-neutral-primary p-1" src="{% url 'web:organization-icon' organization_id %}" alt="{% translate "Ícone atual da organização" %}">{% endif %}</a>{% endif %}</li>
+    <li><a class="link-card" href="{% url 'web:organization-slug' organization_id %}"><span class="link-card-icon" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="site_domains"|concept_icon only %}</span><span class="min-w-0 flex-1"><span class="link-card-title">{% translate "Identificador" %}</span><span class="link-card-text break-words">{{ organization_slug }}</span></span></a></li>
+  </ul>
 </section>
 {% if not site_form %}
 {# Nothing to save here: the notice stays out of the settings form, like the logo and icon sections (#749). #}

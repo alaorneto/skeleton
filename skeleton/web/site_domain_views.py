@@ -28,7 +28,7 @@ class SiteDomainForm(forms.Form):
     domain = forms.CharField(
         label=gettext_lazy("Domínio"),
         max_length=253,
-        help_text=gettext_lazy("Só o domínio, sem https:// nem barra."),
+        help_text=gettext_lazy("Só o domínio, sem https:// nem barra. Um domínio só vale para uma organização."),
         widget=forms.TextInput(
             attrs={
                 "placeholder": "portal.empresa.com.br",
@@ -45,9 +45,36 @@ def _require_feature():
         raise Http404
 
 
+def _problem(record):
+    """Why the last check did not prove the domain, in words; "" when nothing failed."""
+    if not record.last_error_code:
+        return ""
+    if record.last_error_code == "challenge_missing":
+        return gettext("O registro TXT ainda não apareceu. A mudança no DNS pode levar algumas horas.")
+    if record.last_error_code == "unavailable":
+        return gettext("Este domínio não pode ser usado por esta organização.")
+    return gettext("Não foi possível consultar o DNS deste domínio. Tente de novo em alguns minutos.")
+
+
+def _rows(request, organization_id):
+    """Each domain with what is left to do; only the ownership is checked by the system."""
+    from skeleton.support.drafts import SITE_CERTIFICATE, draft_url
+
+    rows = []
+    for record in site_domains.site_domains():
+        rows.append(
+            {
+                "record": record,
+                "proven": record.status == "verified",
+                "problem": _problem(record),
+                "ticket_url": draft_url(request.user, organization_id, SITE_CERTIFICATE, record.pk),
+            }
+        )
+    return rows
+
+
 def _page(request, organization_id, form, *, status=200, error=None):
     record = current_settings()
-    settings_url = reverse("web:organization-settings", kwargs={"organization_id": organization_id})
     public = urlsplit((getattr(settings, "SKELETON_PUBLIC_URL", "") or "").strip())
     return render(
         request,
@@ -55,15 +82,11 @@ def _page(request, organization_id, form, *, status=200, error=None):
         {
             "form": form,
             "organization_id": organization_id,
-            "rows": list(site_domains.site_domains()),
+            "rows": _rows(request, organization_id),
             "prefix": site_domains.SITE_CHALLENGE_PREFIX,
             "platform_host": public.hostname or "",
             "site_enabled": bool(record is not None and record.site_enabled),
             "error": error,
-            "breadcrumbs": [
-                {"label": gettext("Configurações"), "url": settings_url},
-                {"label": gettext("Domínios próprios")},
-            ],
         },
         status=status,
     )
@@ -87,7 +110,7 @@ def site_domain_list(request, organization_id):
 
         form_error(form, exc)
         return _page(request, organization_id, form, status=400)
-    messages.success(request, gettext("Domínio cadastrado. Publique o registro TXT e verifique."))
+    messages.success(request, gettext("Domínio cadastrado. Siga os passos abaixo."))
     return redirect("web:site-domains", organization_id=organization_id)
 
 
@@ -109,7 +132,16 @@ def _describe_revoke(request, organization_id, sysid):
         submit_label=gettext("Remover domínio"),
         cancel_url=reverse("web:site-domains", kwargs={"organization_id": organization_id}),
         hidden={"action": "revoke", "revision": record.revision},
-        context={"organization_id": organization_id},
+        context={
+            "organization_id": organization_id,
+            "breadcrumbs": [
+                {
+                    "label": gettext("Domínios próprios"),
+                    "url": reverse("web:site-domains", kwargs={"organization_id": organization_id}),
+                },
+                {"label": gettext("Remover domínio")},
+            ],
+        },
     )
 
 
@@ -142,13 +174,9 @@ def site_domain_action(request, organization_id, sysid):
     if record is None:
         messages.success(request, gettext("Domínio removido."))
     elif record.status == "verified":
-        messages.success(request, gettext("%(domain)s verificado.") % {"domain": record.domain})
+        messages.success(request, gettext("%(domain)s comprovado.") % {"domain": record.domain})
     else:
-        messages.warning(
-            request,
-            gettext("O registro TXT de %(domain)s não foi encontrado (%(code)s).")
-            % {"domain": record.domain, "code": record.last_error_code},
-        )
+        messages.warning(request, f"{record.domain}: {_problem(record)}")
     return redirect("web:site-domains", organization_id=organization_id)
 
 

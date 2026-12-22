@@ -21,6 +21,7 @@ from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_POST
 
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
+from skeleton.service_api.platform_support import ticket_draft
 from skeleton.web.form_widgets import ChoiceCards
 from skeleton.web.views import tenant_page
 
@@ -147,7 +148,13 @@ def new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     queues = service.queues(actor=person(request))
     if not queues:
         raise PermissionDenied
-    form = TicketForm(request.POST if request.method == "POST" else None, queues=queues)
+    initial: dict[str, Any] = {}
+    if request.method != "POST" and "draft" in request.GET:
+        # A screen of the core asked for this ticket (#1489): the person checks the text and sends it.
+        draft = ticket_draft(actor=person(request), code=request.GET["draft"], ref=request.GET.get("ref", ""))
+        if draft is not None:
+            initial = {"subject": draft.subject, "body": draft.body}
+    form = TicketForm(request.POST if request.method == "POST" else None, queues=queues, initial=initial)
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
         try:

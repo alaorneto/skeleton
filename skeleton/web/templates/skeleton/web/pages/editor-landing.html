@@ -1,8 +1,8 @@
 {% extends base_template %}
-{% load i18n %}{% comment %}Os campos que a landing page escolhida declara (#1472).{% endcomment %}{% block title %}{% translate "Conteúdo da landing page" %} · {{ site_name }}{% endblock %}
+{% load i18n %}{% comment %}Os campos que a landing page escolhida declara (#1472).{% endcomment %}{% block title %}{% translate "Conteúdo da página pronta" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{{ editor.title }}</p><h1>{% translate "Conteúdo da landing page" %}</h1><p class="page-description">{% blocktranslate trimmed with name=landing.current.name %}Modelo {{ name }}. Todo texto sai como você digita, sem HTML.{% endblocktranslate %}</p></div></div>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{% translate "Conteúdo da página pronta" %}</h1><p class="page-description">{% blocktranslate trimmed with name=landing.current.name %}Modelo {{ name }}. Todo texto sai como você digita, sem HTML.{% endblocktranslate %}</p></div></div>
 <form method="post" action="{{ form_action }}" class="card">
   {% csrf_token %}
   {% include "skeleton/web/components/form-errors.html" %}

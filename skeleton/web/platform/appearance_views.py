@@ -729,6 +729,7 @@ def home_page_editor(request):
         ),
         scope="platform",
         preview=_home_preview,
+        crumbs=({"label": gettext("Aparência"), "url": reverse("platform:appearance")},),
         extra_context={"platform_section": "appearance"},
     )
 

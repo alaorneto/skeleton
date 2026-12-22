@@ -90,7 +90,7 @@ def register() -> None:
     )
     for code in (TICKET_OPENED_EVENT, TICKET_CHANGED_EVENT):
         register_event_type(EventType(code, TABLE, payload_fields=EVENT_FIELDS, webhook=True, owner_app=LABEL))
-    register_support_channel(SupportChannel(owner_app=LABEL, screen_id=SCREEN_ID))
+    register_support_channel(SupportChannel(owner_app=LABEL, screen_id=SCREEN_ID, new_url_name=f"{LABEL}:new"))
     register_admin_handler(LABEL, SCREEN_ID, platform_views.queue)
     declare_slot(
         Slot(

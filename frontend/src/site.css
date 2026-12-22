@@ -281,6 +281,11 @@ svg[data-icon] {
     }
   }
 
+  /* O menu de uma linha (#1492) sai da área de rolagem da tabela enquanto está aberto. */
+  .table-scroll:has(.more-menu[open]) {
+    @apply overflow-visible;
+  }
+
   /* Item destrutivo de menu (#1259): sempre o último, depois de .dropdown-separator. */
   .dropdown-separator {
     @apply my-1 border-t border-default;
