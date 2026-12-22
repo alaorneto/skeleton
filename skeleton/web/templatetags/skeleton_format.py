@@ -13,6 +13,7 @@ from datetime import date, datetime, time
 from django import template
 from django.utils import formats, timezone
 from django.utils.html import format_html
+from django.utils.translation import gettext, ngettext
 from django.utils.translation import gettext_lazy as _
 
 from skeleton.flows.labels import LABELS as FLOW_LABELS
@@ -49,6 +50,31 @@ def moment(value, kind="datetime"):
     else:
         text = formats.time_format(value, "TIME_FORMAT")
     return format_html('<time datetime="{}">{}</time>', iso, text)
+
+
+@register.filter
+def elapsed(value):
+    """How long since ``value``, short and in one unit (#1491): "35 min", "3 h", "2 dias".
+
+    Always the time already gone by: write the "há" (or "espera há") around it in the template. A
+    moment in the future or less than a minute ago is "menos de 1 min"; anything else gives "—".
+    """
+    if isinstance(value, datetime):
+        seconds = int((timezone.now() - value).total_seconds()) if timezone.is_aware(value) else None
+    elif isinstance(value, date):
+        seconds = (timezone.localdate() - value).days * 86400
+    else:
+        seconds = None
+    if seconds is None:
+        return EMPTY
+    if seconds < 60:
+        return gettext("menos de 1 min")
+    if seconds < 3600:
+        return gettext("%(n)d min") % {"n": seconds // 60}
+    if seconds < 86400:
+        return gettext("%(n)d h") % {"n": seconds // 3600}
+    days = seconds // 86400
+    return ngettext("%(n)d dia", "%(n)d dias", days) % {"n": days}
 
 
 # State code -> (label, tone) for every *Status/*State TextChoices of the core (#469). Tone rule:
@@ -173,6 +199,7 @@ STATUS = {
     "subscription:active": (_("Ativa"), "success"),
     "subscription:canceled": (_("Cancelada"), "neutral"),
     "invoice:open": (_("Em aberto"), "warning"),
+    "invoice:overdue": (_("Vencida"), "warning"),
     "payment:succeeded": (_("Confirmado"), "success"),
     "payment:failed": (_("Recusado"), "danger"),
     "item:pending": (_("Aguardando pagamento"), "warning"),

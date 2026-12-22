@@ -5,16 +5,19 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext
 from django.views.decorators.http import require_http_methods, require_safe
 
 from skeleton.access.administration import designate_organization_admin, organization_overview
 from skeleton.access.services import LastAdministrator
 from skeleton.accounts.reauthentication import recent_authentication_required
+from skeleton.billing import engine, standing
 from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.tenancy.services import create_organization, update_organization
 from skeleton.web.views import form_error, pagination
 
+from .billing_text import amounts
 from .forms import (
     OrganizationAdministratorForm,
     OrganizationCreateForm,
@@ -22,6 +25,7 @@ from .forms import (
 )
 from .guards import platform_page
 from .helpers import _model, _search, _show_chips
+from .package_text import summaries
 
 # --------------------------------------------------------------------------- organizations
 
@@ -38,41 +42,71 @@ def organizations(request):
     from skeleton.tenancy import signup
     from skeleton.tenancy.models import OrganizationSignup
 
-    options = [("", gettext("Todas"))]
+    options = [("", gettext("Todas")), ("active", gettext("Ativas")), ("inactive", gettext("Inativas"))]
     if signup.enabled():
         options.append(("signup", gettext("Criadas por cadastro")))
-    options.append(("inactive", gettext("Inativas")))
     # ?signup=1 is the address before the chips (#715), still honoured.
     requested = request.GET.get("show") or ("signup" if request.GET.get("signup") == "1" else "")
     show, chips, filters = _show_chips(request, filters, options, requested=requested)
-    # The indicators above the list (#1305): two counts of the whole instance, before the search.
-    every = _model("sk_tenancy.Organization").objects
+    # The indicators above the list (#1305): the whole instance, before the search.
+    active = _model("sk_tenancy.Organization").objects.filter(is_active=True)
+    month = timezone.localtime().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    totals = standing.overdue_totals() if engine.billing_enabled() else None
     stats = {
-        "active": every.filter(is_active=True).count(),
-        "inactive": every.filter(is_active=False).count(),
+        "active": active.count(),
+        "created": active.filter(created_at__gte=month).count(),
+        "overdue": totals,
+        "owed": amounts(totals["amounts"]) if totals else "",
         "people": _model("sk_accounts.User").objects.filter(account_type="human", is_active=True).count(),
     }
     by_signup = show == "signup"
     if by_signup:
         # Created by the self-service signup (#715).
         queryset = queryset.filter(pk__in=OrganizationSignup.objects.values("signup_organization_id"))
-    elif show == "inactive":
-        queryset = queryset.filter(is_active=False)
+    elif show in ("active", "inactive"):
+        queryset = queryset.filter(is_active=show == "active")
+    rows = pagination(request, queryset, validated_filters=filters)
+    _describe_rows(rows)
     return render(
         request,
         "skeleton/web/platform/organizations.html",
         {
             "platform_section": "organizations",
-            "rows": pagination(request, queryset, validated_filters=filters),
+            "rows": rows,
             "q": query,
             "by_signup": by_signup,
             "chips": chips,
-            "showing_inactive": show == "inactive",
             "stats": stats,
+            "billing_enabled": totals is not None,
             "signup_enabled": signup.enabled(),
             "signup_blocked": signup.enabled() and signup.unavailable_reason() is not None,
         },
     )
+
+
+def _describe_rows(rows):
+    """Put on each organization of the page its package and payment, in three global queries (#1491)."""
+    from django.db.models import Count
+
+    from skeleton.system.models import OrganizationAddon, OrganizationBundle
+
+    ids = [row.pk for row in rows]
+    packages = dict(
+        OrganizationBundle.objects.filter(bundled_organization_id__in=ids).values_list(
+            "bundled_organization_id", "bundle__label"
+        )
+    )
+    addons = dict(
+        OrganizationAddon.objects.filter(addon_organization_id__in=ids)
+        .values_list("addon_organization_id")
+        .annotate(total=Count("pk"))
+        .order_by()
+    )
+    accounts = standing.of_organizations(ids) if engine.billing_enabled() else {}
+    for row in rows:
+        row.package = packages.get(row.pk, "")
+        row.addons = addons.get(row.pk, 0)
+        row.standing = accounts.get(row.pk)
 
 
 @platform_page
@@ -87,13 +121,7 @@ def organization_create(request):
             data = form.cleaned_data
             try:
                 with transaction.atomic():
-                    organization = create_organization(
-                        owner=data["owner"],
-                        slug=data["slug"],
-                        name=data["name"],
-                        settings=form.provided_settings(),
-                        storage_location=data["storage_location"] if "storage_location" in form.fields else "default",
-                    )
+                    organization = _create(request, form, data)
             except ValidationError as exc:
                 status = form_error(form, exc)
             except IntegrityError:
@@ -111,13 +139,49 @@ def organization_create(request):
             "platform_section": "organizations",
             "form": form,
             "title": gettext("Nova organização"),
-            "eyebrow": gettext("Organizações"),
-            "description": gettext("Cria a organização, os papéis padrão e o vínculo do administrador inicial."),
+            "breadcrumbs": [
+                {"label": gettext("Organizações"), "url": reverse("platform:organizations")},
+                {"label": gettext("Nova organização")},
+            ],
+            "description": gettext("Ela já nasce com o pacote e com quem a administra."),
+            "note": gettext("A pessoa ainda não tem conta?"),
+            "note_link": {"label": gettext("Criar conta para outra pessoa"), "url": reverse("platform:user-create")},
             "submit_label": gettext("Criar organização"),
             "cancel_url": reverse("platform:organizations"),
         },
         status=status,
     )
+
+
+def _create(request, form, data):
+    """The organization with the chosen packages, all or nothing (#1491).
+
+    Without a choice, or with the default package chosen, the usual hook gives the default one.
+    """
+    from contextlib import nullcontext
+
+    from skeleton.system import product_packages
+
+    chosen = data.get("base_package")
+    default = product_packages.default_bundle()
+    other = chosen is not None and (default is None or chosen.pk != default.pk)
+    with product_packages.skip_default_package() if other else nullcontext():
+        organization = create_organization(
+            owner=data["owner"],
+            slug=data["slug"],
+            name=data["name"],
+            settings=form.provided_settings(),
+            storage_location=data["storage_location"] if "storage_location" in form.fields else "default",
+        )
+    try:
+        if other:
+            product_packages.assign_bundle(actor=request.user, organization_id=organization.pk, bundle=chosen)
+        for addon in data.get("addons") or ():
+            product_packages.assign_addon(actor=request.user, organization_id=organization.pk, bundle=addon)
+    except ValidationError as error:
+        # The packages' own field names ("bundle", "price") mean the choice of this form.
+        raise ValidationError({"base_package": error.messages}) from None
+    return organization
 
 
 def _organization_form(organization, data=None):
@@ -160,6 +224,18 @@ def _organization_apps(overview):
     ]
 
 
+def _app_state(row):
+    """One state per app, instead of three yes/no columns: what the organization has now (#1491)."""
+    app = row["app"]
+    if app.effective:
+        return {"code": "active", "label": gettext("Em uso")}
+    if app.enabled:
+        return {"code": "past_due", "label": gettext("Bloqueado")}
+    if app.available:
+        return {"code": "inactive", "label": gettext("Não ativado")}
+    return {"code": "inactive", "label": gettext("Não atribuído")}
+
+
 def _organization_page(
     request, organization, *, form=None, admin_form=None, quota_form=None, apps_error=None, status=200
 ):
@@ -190,7 +266,9 @@ def _organization_page(
             "storage_location": _storage_location(organization),
             "bundle": _bundle_choices(organization),
             "site_address": _site_address(organization),
-            "apps": _organization_apps(overview),
+            "apps": [{**row, "state": _app_state(row)} for row in _organization_apps(overview)],
+            "billing_enabled": engine.billing_enabled(),
+            "standing": standing.of_organizations((organization.pk,)).get(organization.pk),
             "apps_error": apps_error,
             "member_limit": _member_limit(request, organization),
         },
@@ -210,11 +288,17 @@ def _bundle_choices(organization):
     packages = organization_packages(organization.pk)
     active = AppBundle.objects.filter(is_active=True).order_by("position", "label")
     contracted = {addon.pk for addon in packages.addons}
+    held = [row for row in (packages.base, *packages.addons) if row is not None]
+    texts = summaries(held)
     return {
+        "current_text": texts.get(packages.base.pk) if packages.base is not None else "",
         "current": packages.base,
         "scheduled": packages.scheduled_base,
         "scheduled_for": packages.scheduled_for,
-        "addons": [{"bundle": addon, "ends_at": packages.addon_ends.get(addon.pk)} for addon in packages.addons],
+        "addons": [
+            {"bundle": addon, "text": texts[addon.pk], "ends_at": packages.addon_ends.get(addon.pk)}
+            for addon in packages.addons
+        ],
         "choices": list(active.filter(kind=AppBundle.Kind.BASE)),
         "addon_choices": [row for row in active.filter(kind=AppBundle.Kind.ADDON) if row.pk not in contracted],
     }

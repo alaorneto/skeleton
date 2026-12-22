@@ -35,6 +35,9 @@ class SupportTicketIndex(OperationalRecord):
     priority = models.CharField(max_length=40, blank=True, default="")
     category = models.CharField(max_length=80, blank=True, default="")
     awaiting = models.CharField(max_length=16, choices=AWAITING_CHOICES)
+    # When ``awaiting`` took its current value (#1491): how long the other side has waited. Empty on
+    # the lines written before the column; their last activity stands in for it.
+    awaiting_since = models.DateTimeField(null=True, blank=True)
     opened_at = models.DateTimeField()
     last_activity_at = models.DateTimeField()
     closed_at = models.DateTimeField(null=True, blank=True)

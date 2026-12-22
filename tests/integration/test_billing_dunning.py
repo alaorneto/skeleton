@@ -72,6 +72,55 @@ def test_the_level_follows_the_days_overdue(billing, subtests):
             assert dunning.derived_level(billing_account, now=due + timedelta(days=days)) is expected
 
 
+def test_the_days_the_access_changes_follow_the_same_thresholds(billing, subtests):
+    from skeleton.billing.standing import upcoming
+
+    scenario, _ = billing
+    due = invoice_due(scenario).due_at
+    with in_a(scenario):
+        billing_account = engine.account()
+        for change in upcoming(due, now=due):
+            if change.state == "canceled":
+                assert change.at == due + timedelta(days=60)
+                continue
+            with subtests.test(state=change.state):
+                assert dunning.derived_level(billing_account, now=change.at).value == change.state
+                before = dunning.derived_level(billing_account, now=change.at - timedelta(seconds=1))
+                assert before.value != change.state
+        held = due + timedelta(days=40)  # Past the suspension: both levels meet on the day it ends.
+        assert [change.state for change in upcoming(due, now=due, override_until=held)] == ["suspended", "canceled"]
+        assert upcoming(due, now=due, override_until=held)[0].at == held
+        assert upcoming(None, now=due) == ()
+
+
+def test_the_standing_line_follows_the_account(billing):
+    from skeleton.billing import standing
+    from skeleton.billing.models import AccountStanding
+
+    scenario, _ = billing
+    invoice = invoice_due(scenario)
+    with in_a(scenario):
+        dunning.run(now=invoice.due_at - timedelta(hours=1))
+        line = AccountStanding.objects.get()
+        assert (line.overdue_count, line.access_state) == (0, "active")
+        dunning.run(now=invoice.due_at + timedelta(days=8))
+    line = standing.overdue().get()
+    assert (line.subject_organization_id, line.access_state, line.overdue_amount) == (
+        scenario.a.pk,
+        "restricted",
+        10000,
+    )
+    assert (line.invoice_id, line.invoice_number, line.oldest_due_at) == (invoice.pk, invoice.number, invoice.due_at)
+    assert standing.overdue_totals() == {"organizations": 1, "suspended": 0, "amounts": [(10000, "BRL")]}
+    written = line.updated_at
+    with in_a(scenario):
+        dunning.run(now=invoice.due_at + timedelta(days=8, hours=1))
+        assert AccountStanding.objects.get().updated_at == written  # Nothing changed: nothing is written.
+        engine.void_invoice(invoice)
+        dunning.refresh_access(now=invoice.due_at + timedelta(days=9))
+    assert not standing.overdue().exists() and standing.of_organizations([scenario.b.pk]) == {}
+
+
 def test_run_stores_the_level_notifies_each_step_once_and_payment_reactivates(billing):
     from skeleton.billing.models import BillingAccount
     from skeleton.events.models import DomainEvent

@@ -124,7 +124,7 @@ def test_platform_override_wins_over_the_default(scenario):
     )
     admin = login(platform)
     html = admin.get(page).content.decode()
-    assert "Armazenamento" in html and "padrão da instância" in html
+    assert "Armazenamento" in html and "Padrão da instância" in html
     csrf = admin.cookies["csrftoken"].value
     assert admin.post(storage, {"mode": "limited", "csrfmiddlewaretoken": csrf}).status_code == 400
     assert admin.post(storage, {"mode": "limited", "quota_mib": "1", "csrfmiddlewaretoken": csrf}).status_code == 302

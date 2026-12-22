@@ -14,7 +14,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import redirect, render
-from django.urls import reverse
+from django.urls import Resolver404, resolve, reverse
 from django.utils import translation
 from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
@@ -90,18 +90,20 @@ def notifications_home(request):
     filters = {"view": view} if view != "unread" else {}
     page = pagination(request, inbox_queryset(request.user, view=view), validated_filters=filters)
     base = reverse("platform:notifications")
+    areas = tabs(request, "inbox")
     return render(
         request,
         "skeleton/web/platform/notifications/inbox.html",
         {
             "platform_section": SECTION,
-            "tabs": tabs(request, "inbox"),
+            "tabs": areas,
+            "unread": areas[0]["count"],
             "rows": page,
             "view": view,
             "views": [
-                {"label": gettext("Não lidas"), "url": base, "current": view == "unread"},
-                {"label": gettext("Todas"), "url": f"{base}?view=all", "current": view == "all"},
-                {"label": gettext("Arquivadas"), "url": f"{base}?view=archived", "current": view == "archived"},
+                {"label": gettext("Não lidos"), "url": base, "current": view == "unread"},
+                {"label": gettext("Todos"), "url": f"{base}?view=all", "current": view == "all"},
+                {"label": gettext("Arquivados"), "url": f"{base}?view=archived", "current": view == "archived"},
             ],
         },
     )
@@ -139,18 +141,46 @@ def notification_read_all(request):
 @platform_page(any_role=True)
 @require_safe
 def notification_item(request, notification_id):
-    """The ``{link}`` of a notice's text (#806): the person's own row of it, then as opening it."""
+    """The ``{link}`` of a notice's text (#806): the person's own row of it, shown before what it points to.
+
+    Who comes from an email reads the notice first, with a button to its target (#1491); the inbox
+    goes straight there, because the text was already on the line.
+    """
     from skeleton.notifications.platform import own_row_of_notification
 
     row = own_row_of_notification(request.user, notification_id)
     if row is None:
         raise Http404
     if row.in_app:
-        return redirect("platform:notification-open", sysid=row.pk)
+        return redirect(reverse("platform:notification-open", args=(row.pk,)) + "?view=notice")
     from skeleton.notifications.platform import destination
 
     target = destination(request.user, row)
     return redirect(target or "platform:notifications")
+
+
+TARGET_LABELS = {
+    "jobs": gettext_lazy("Abrir os jobs"),
+    "updates": gettext_lazy("Abrir as atualizações"),
+    "updates-operation": gettext_lazy("Abrir a operação"),
+    "privacy": gettext_lazy("Abrir os pedidos de eliminação"),
+    "organization-billing": gettext_lazy("Abrir a cobrança"),
+}
+
+
+def _target_label(target):
+    """What the button of the notice opens, by the route of the target (an app's page: the general text)."""
+    if not target:
+        return ""
+    try:
+        match = resolve(target.split("?", 1)[0].split("#", 1)[0])
+    except Resolver404:
+        match = None
+    if match is not None and match.namespace == "platform" and match.url_name in TARGET_LABELS:
+        return TARGET_LABELS[match.url_name]
+    if match is not None and match.namespace == "skeleton_support":
+        return gettext("Abrir o chamado")
+    return gettext("Abrir o assunto do aviso")
 
 
 def _is_prefetch(request):
@@ -163,7 +193,11 @@ def _is_prefetch(request):
 @platform_page(any_role=True)
 @require_safe
 def notification_open(request, sysid):
-    """Mark the notice read and go where its type leads, re-authorized; else show the notice."""
+    """Mark the notice read and go where its type leads, re-authorized.
+
+    ``?view=notice`` shows the notice with a button to that page; without a target the person may
+    open, the notice is shown without it.
+    """
     from skeleton.notifications.platform import change, destination, own_row
 
     row = own_row(request.user, sysid)
@@ -172,7 +206,7 @@ def notification_open(request, sysid):
     if request.method == "GET" and not _is_prefetch(request):
         change(request.user, sysid, "read")
     target = destination(request.user, row)
-    if target:
+    if target and request.GET.get("view") != "notice":
         return redirect(target)
     return render(
         request,
@@ -180,6 +214,8 @@ def notification_open(request, sysid):
         {
             "platform_section": SECTION,
             "row": row,
+            "target": target,
+            "target_label": _target_label(target),
             "breadcrumbs": [
                 {"label": gettext("Caixa"), "url": reverse("platform:notifications")},
                 {"label": row.title, "url": ""},
@@ -688,14 +724,25 @@ def announcement_send(request, sysid):
     count = len(targets(record))
     context = {
         "platform_section": SECTION,
-        "eyebrow": gettext("Comunicados"),
+        "breadcrumbs": [
+            {"label": gettext("Comunicados"), "url": reverse("platform:announcements")},
+            {"label": record.title, "url": reverse("platform:announcement", args=(record.pk,))},
+            {"label": gettext("Enviar")},
+        ],
         "title": gettext("Enviar comunicado"),
-        "subject_label": record.title,
-        "message": gettext(
-            "Enviar a %(count)s organizações? Quem recebe: %(audience)s. Depois de enviado, o comunicado não pode "
-            "ser alterado nem cancelado."
-        )
-        % {"count": count, "audience": record.get_audience_display()},
+        "subject_label": gettext("Confira o texto e quem recebe."),
+        "announcement": record,
+        "receivers": [
+            (
+                gettext("Organizações"),
+                gettext("Escolhidas, %(count)s") % {"count": count}
+                if record.organizations
+                else gettext("Todas as ativas, %(count)s") % {"count": count},
+            ),
+            (gettext("Pessoas"), record.get_audience_display()),
+            (gettext("Por onde"), gettext("Notificações e, para quem não desligou, email")),
+        ],
+        "consequences": [gettext("Depois de enviado, o comunicado não pode ser alterado nem cancelado")],
         "submit_label": gettext("Enviar"),
         "submit_class": "btn-primary",
         "cancel_url": reverse("platform:announcement", kwargs={"sysid": record.pk}),

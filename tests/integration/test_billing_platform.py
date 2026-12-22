@@ -101,7 +101,7 @@ def test_invalid_catalog_input_comes_back_on_its_field_never_500(platform):
     html = refused.content.decode()
     assert refused.status_code == 400 and not Voucher.objects.filter(code="PROMO").exists()
     assert 'value="promo"' in html and 'value="abc"' in html and 'id="voucher_percent_error"' in html
-    assert 'id="voucher_valid_until_error"' in html and '<details class="create-panel mt-4" open>' in html
+    assert 'id="voucher_valid_until_error"' in html and "<h1>Criar voucher</h1>" in html
     fixed = post(
         client,
         "platform:billing-voucher",
@@ -138,7 +138,7 @@ def test_the_voucher_form_speaks_of_months_and_restricts_to_one_organization(pla
     scenario, _, client = platform
     package_price(make_package("essencial", price=9900))
     base = {"kind": "percent", "percent": "20", "max_redemptions": "50", "valid_until": "2026-03-31"}
-    page = client.get(reverse("platform:billing")).content.decode()
+    page = client.get(reverse("platform:billing-voucher")).content.decode()
     assert f"{scenario.a.name} · {scenario.a.slug}" in page and "Essencial · essencial" in page
     months = post(
         client,
@@ -176,7 +176,7 @@ def test_the_voucher_form_speaks_of_months_and_restricts_to_one_organization(pla
         html = refused.content.decode()
         assert refused.status_code == 400 and 'id="voucher_restricted_organization_error"' in html
     assert not Voucher.objects.filter(code__in=("SEMMESES", "OUTRA")).exists()
-    listing = client.get(reverse("platform:billing")).content.decode()
+    listing = client.get(reverse("platform:billing") + "?tab=vouchers").content.decode()
     for text in ("20%", "3 meses", "Indeterminado", scenario.a.name, "Qualquer", "0 de 50", "Até "):
         assert text in listing, text
 
@@ -238,8 +238,10 @@ def test_provider_secrets_are_never_shown_and_an_empty_secret_keeps_them(platfor
         html = missing.content.decode()
         assert missing.status_code == 400 and 'value="Fake 3"' in html and "sk_typed" not in html
         assert 'id="provider_new_webhook_secret_error"' in html and 'id="provider_new_currencies_error"' in html
-        page = client.get(reverse("platform:billing")).content.decode()
-        assert "sk_secret_new" not in page and "whsec_secret_new" not in page
+        listing = client.get(reverse("platform:billing") + "?tab=providers").content.decode()
+        page = client.get(reverse("platform:billing-provider", kwargs={"sysid": account.pk})).content.decode()
+        assert reverse("platform:billing-provider", kwargs={"sysid": account.pk}) in listing
+        assert "sk_secret_new" not in page + listing and "whsec_secret_new" not in page + listing
         assert f"/billing/webhooks/fake/{account.pk}/" in page
         kept = post(
             client,
@@ -359,7 +361,8 @@ def test_the_billing_platform_role_runs_the_catalog_but_not_accounts(platform):
         EmailAddress.objects.create(user=operator, email=operator.email, verified=True, primary=True)
         PlatformRoleAssignment(user=operator, role="billing").save()
     client = support.login(operator, password=FIXTURE_PASSWORD)
-    assert client.get(reverse("platform:billing")).status_code == 200
+    opened = client.get(reverse("platform:billing") + "?tab=overdue").content.decode()
+    assert "Criar voucher" in opened and "Contas em atraso" not in opened  # Who owes is the administrator's.
     created = post(
         client,
         "platform:billing-voucher",
@@ -395,8 +398,10 @@ def test_the_platform_changes_the_billing_day_with_a_reason(platform):
     with system_context(reason="test:platform-day", organization_id=scenario.a.pk):
         subscription = engine.current_subscription()
     html = client.get(url).content.decode()
-    assert "Próxima fatura em" in html and "todo dia 1" in html and 'id="billing_day_day"' in html
     action = {"sysid": scenario.a.pk, "action": "day"}
+    day_page = reverse("platform:organization-billing-action", kwargs=action)
+    assert "Próxima fatura" in html and "depois, todo dia 1" in html and day_page in html
+    assert 'id="billing_day_day"' in client.get(day_page).content.decode()
     data = {"day": "31", "revision": subscription.revision}
     no_reason = post(client, "platform:organization-billing-action", {**data, "reason": ""}, **action)
     assert no_reason.status_code == 400 and 'id="billing_day_reason_error"' in no_reason.content.decode()
@@ -414,7 +419,68 @@ def test_the_platform_changes_the_billing_day_with_a_reason(platform):
     assert refused.status_code == 403
     with system_context(reason="test:platform-day-b", organization_id=scenario.b.pk):
         assert engine.current_subscription() is None
-    assert (
-        'id="billing_day_day"'
-        not in client.get(reverse("platform:organization-billing", kwargs={"sysid": scenario.b.pk})).content.decode()
-    )  # Without a subscription, no form.
+    other = {"sysid": scenario.b.pk, "action": "day"}  # Without a subscription, no link and no page.
+    other_day = reverse("platform:organization-billing-action", kwargs=other)
+    other_page = client.get(reverse("platform:organization-billing", kwargs={"sysid": scenario.b.pk}))
+    assert other_day not in other_page.content.decode() and client.get(other_day).status_code == 404
+
+
+def _overdue(scenario, *, days):
+    """An open invoice of organization A that is due ``days`` days ago, with the level derived."""
+    from skeleton.billing import dunning
+    from skeleton.testing.billing import make_package, package_price
+
+    started = datetime.now(UTC) - timedelta(days=days)
+    bundle = make_package("devido", price=25000)
+    with system_context(reason="test:platform-overdue", organization_id=scenario.a.pk):
+        engine.start_subscription(package_price(bundle), now=started)
+        invoice = engine.current_subscription().invoices.get()
+        dunning.refresh_access(now=invoice.due_at + timedelta(days=days, minutes=1))
+        return invoice
+
+
+def test_the_billing_page_opens_on_who_owes_with_the_day_the_access_changes(platform):
+    from skeleton.billing.models import AccountStanding
+    from skeleton.web.platform.billing_text import day
+
+    scenario, _, client = platform
+    assert "Ninguém deve nada agora." in client.get(reverse("platform:billing")).content.decode()
+    invoice = _overdue(scenario, days=2)
+    AccountStanding.objects.update(oldest_due_at=datetime.now(UTC) - timedelta(days=2, minutes=1))
+    html = client.get(reverse("platform:billing")).content.decode()
+    restricted = AccountStanding.objects.get().oldest_due_at + timedelta(days=7)
+    assert scenario.a.name in html and invoice.number in html and "2 dias" in html and "250,00 BRL" in html
+    assert "Em atraso" in html and f"Somente leitura em {day(restricted)}" in html and scenario.b.name not in html
+    actions = reverse("platform:organization-billing-action", kwargs={"sysid": scenario.a.pk, "action": "paid"})
+    assert f"{actions}?invoice={invoice.pk}" in html
+    page = client.get(reverse("platform:organization-billing", kwargs={"sysid": scenario.a.pk})).content.decode()
+    suspended = restricted + timedelta(days=23)
+    assert f"só para leitura em {day(restricted)} e suspenso em {day(suspended)}" in page
+    paid = post(
+        client,
+        "platform:organization-billing-action",
+        {"invoice": invoice.pk, "reason": "Transferência"},
+        sysid=scenario.a.pk,
+        action="paid",
+    )
+    assert paid.status_code == 302 and AccountStanding.objects.get().overdue_count == 0
+    assert "Ninguém deve nada agora." in client.get(reverse("platform:billing")).content.decode()
+    member = support.login(scenario.admin_a, password=FIXTURE_PASSWORD)
+    assert member.get(reverse("platform:billing")).status_code == 403
+
+
+def test_extending_the_access_has_its_own_page_and_refuses_a_stale_account(platform):
+    scenario, _, client = platform
+    invoice = _overdue(scenario, days=8)
+    target = {"sysid": scenario.a.pk, "action": "extend"}
+    page = client.get(reverse("platform:organization-billing-action", kwargs=target)).content.decode()
+    assert f"A fatura {invoice.number} continua vencida e em aberto" in page
+    with system_context(reason="test:platform-extend", organization_id=scenario.a.pk):
+        revision = engine.account().revision
+    data = {"until": (datetime.now(UTC) + timedelta(days=10)).date().isoformat(), "reason": "Combinado"}
+    stale = post(client, "platform:organization-billing-action", {**data, "revision": revision - 1}, **target)
+    assert stale.status_code == 400 and 'value="Combinado"' in stale.content.decode()
+    saved = post(client, "platform:organization-billing-action", {**data, "revision": revision}, **target)
+    assert saved.status_code == 302
+    listing = client.get(reverse("platform:billing")).content.decode()
+    assert "Em dia" in listing and "Prorrogada até" in listing  # Still owes, with the access held.

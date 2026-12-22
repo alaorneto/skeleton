@@ -10,7 +10,7 @@ Quem está no grupo acompanha só os chamados que abriu; a administração vê t
 
 1. Abra **Chamados** no menu, ou **Abrir chamado** na Ajuda.
 2. Escolha a fila **Suporte da plataforma** e uma categoria.
-3. Escreva um assunto curto e descreva o pedido: o que aconteceu, o que você esperava e como repetir o problema. O texto aceita Markdown.
+3. Escreva um assunto curto e descreva o pedido: o que você fez e o que apareceu na tela. Não cole senhas nem códigos.
 4. Escolha **Abrir chamado**.
 
 O chamado recebe um código, como `CH-2026-000001`. A numeração é da sua organização e recomeça a cada ano, sem saltos. Use o código ao falar do chamado com a equipe da plataforma.

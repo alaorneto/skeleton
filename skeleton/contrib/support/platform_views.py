@@ -21,13 +21,14 @@ from django.utils.translation import gettext
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound, as_uuid
 from skeleton.service_api.platform_support import PlatformSupportService
 
-from .presentation import ACTION_LABELS, action_buttons, conversation, ticket_steps
+from .presentation import ACTION_LABELS, action_buttons, conversation
 from .service_api import SupportService
 from .services import as_platform
 from .views import MessageForm, person
 
 PAGE_SIZE = 50
 PLATFORM_ACTIONS = ("reply", "resolve")
+VIEWS = ("platform", "organization", "closed")
 
 
 def _base() -> str:
@@ -54,27 +55,25 @@ def queue(request: HttpRequest) -> HttpResponse:
 
 def _queue(request: HttpRequest) -> HttpResponse:
     view = request.GET.get("view", "platform")
-    awaiting = {"platform": "platform", "organization": "organization"}.get(view)
+    if view not in VIEWS:  # Also the former "open": it was these two lists together.
+        view = "platform"
     closed = view == "closed"
-    if view not in ("platform", "organization", "open", "closed"):
-        view, awaiting = "platform", "platform"
+    service = PlatformSupportService()
     try:
-        page = PlatformSupportService().queue(
+        page = service.queue(
             actor=person(request),
-            awaiting=awaiting,
-            include_closed=closed,
+            awaiting=None if closed else view,
+            only_closed=closed,
             page_size=PAGE_SIZE,
             cursor=request.GET.get("cursor") or None,
         )
     except InvalidInput:
         raise Http404 from None
-    entries = [entry for entry in page.items if not closed or entry.closed_at is not None]
     tabs = [
         {"label": label, "url": f"{_base()}?view={code}", "current": view == code}
         for code, label in (
-            ("platform", gettext("Aguardando a plataforma")),
-            ("organization", gettext("Aguardando a organização")),
-            ("open", gettext("Em andamento")),
+            ("platform", gettext("Esperando você")),
+            ("organization", gettext("Esperando a organização")),
             ("closed", gettext("Encerrados")),
         )
     ]
@@ -85,8 +84,10 @@ def _queue(request: HttpRequest) -> HttpResponse:
         {
             "platform_section": "apps",
             "entries": [
-                {"entry": entry, "url": _ticket_url(entry.organization_id, entry.ticket_id)} for entry in entries
+                {"entry": entry, "url": _ticket_url(entry.organization_id, entry.ticket_id)} for entry in page.items
             ],
+            "view": view,
+            "totals": service.queue_totals(actor=person(request)),
             "tabs": tabs,
             "next_url": next_url,
         },
@@ -160,7 +161,8 @@ def _render_ticket(
             "entry": entry,
             "ticket": found,
             "conversation": entries,
-            "steps": ticket_steps(found.status),
+            "status": found.status,
+            "organization_url": reverse("platform:organization", args=(organization_id,)),
             "form": form,
             "actions": action_buttons(actions, lambda _name: url),
             "queue_url": _base(),

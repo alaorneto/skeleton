@@ -98,6 +98,28 @@ def organization_overview(*, actor, organization, using="default"):
         )
 
 
+def is_sole_administrator(*, actor, user, using="default"):
+    """Whether some active organization would lose its last administrator without ``user`` (#1491).
+
+    The same guard of the deactivation, asked and rolled back: nothing changes and no lock stays.
+    It does not say which organization: a request may open only one, so naming it would need a
+    read across tenants that the platform does not have.
+    """
+    from skeleton.access.services import LastAdministrator, assert_user_deactivation
+    from skeleton.accounts.platform import require_context_actor, require_platform_admin
+
+    require_platform_admin(actor)
+    require_context_actor(actor)
+    with transaction.atomic(using=using):
+        try:
+            assert_user_deactivation(user, using=using)
+        except LastAdministrator:
+            return True
+        finally:
+            transaction.set_rollback(True, using=using)
+    return False
+
+
 def _applications():
     """Availability, activation and effectiveness of every installed app in the inspected tenant.
 

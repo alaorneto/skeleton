@@ -21,7 +21,7 @@ def raw_dates(text: str) -> list[int]:
         name = expression.split("|", 1)[0].strip()
         if not DATE_NAME.match(name) or name.endswith(".isoformat"):
             continue
-        if "|moment" in expression or "|date:" in expression:
+        if any(kept in expression for kept in ("|moment", "|date:", "|elapsed")):
             continue
         lines.append(text.count("\n", 0, match.start()) + 1)
     return lines

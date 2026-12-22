@@ -174,7 +174,8 @@ def test_pages(world, subtests):
     record = PlatformAnnouncement.objects.get(title="Aviso")
     send_url = reverse("platform:announcement-send", kwargs={"sysid": record.pk})
     with subtests.test("confirmation names the count"):
-        assert "Enviar a 1 organizações?" in client.get(send_url).content.decode()
+        page = client.get(send_url).content.decode()
+        assert "Escolhidas, 1" in page and "não pode ser alterado nem cancelado" in page
     with subtests.test("send, then the page is read only"):
         assert post(client, send_url, {"revision": record.revision}).status_code == 302
         detail = reverse("platform:announcement", kwargs={"sysid": record.pk})

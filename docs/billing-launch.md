@@ -42,7 +42,7 @@ Em `/platform/instance/` (seções "Cobrança", "Segurança e acesso", "Limites 
 
 *Como conferir:* a tela mostra cada chave com a origem (`?origem=instance`); `manage.py instance show` lista o mesmo. Depois do reinício, `manage.py check --deploy` continua sem `skeleton.E037` e `skeleton.W037`.
 
-**Conta do provedor.** Em `/platform/billing/` › **Contas de provedor** › **Nova conta de provedor**: provedor, nome, **Modo** `test`, moedas (vazio aceita todas), **Chave da API**, **Segredo do webhook** e **Conta padrão** marcada. Salvar exige autenticação recente, e os segredos nunca voltam à tela. A linha da conta mostra a URL do **Webhook**, `https://<origem pública>/billing/webhooks/<provedor>/<sysid da conta>/`: cadastre-a no painel do provedor com os eventos da seção do provedor em [provedores de pagamento](billing.md#provedores-de-pagamento).
+**Conta do provedor.** Em `/platform/billing/` › **Contas de provedor** › **Cadastrar conta**: provedor, nome, **Modo** `test`, moedas (vazio aceita todas), **Chave da API**, **Segredo do webhook** e **Conta padrão** marcada. Salvar exige autenticação recente, e os segredos nunca voltam à tela. A página da conta (**Editar**) mostra o **Endereço do webhook**, `https://<origem pública>/billing/webhooks/<provedor>/<sysid da conta>/`: cadastre-a no painel do provedor com os eventos da seção do provedor em [provedores de pagamento](billing.md#provedores-de-pagamento).
 
 *Como conferir:* o painel do provedor aceita a URL (alguns enviam um evento de teste; um evento sem pagamento correspondente não muda nada). A quitação de verdade é conferida no passo 6.
 
@@ -64,11 +64,11 @@ Em `/platform/packages/` (**Pacotes**; [a tela de pacotes](product-instances.md#
 
 Sem preço adicional, usuários e MB **param na franquia**; com ele, o que passa é cobrado pelo pico do mês ([cotas](billing.md#cotas)). Mudar um preço cria uma versão nova: as organizações atuais continuam na delas. Mudar apps, usuários ou MB vale para todas as organizações que têm o pacote.
 
-*Como conferir:* a lista mostra cada pacote com o **preço atual** (nunca **Sem preço** num pacote oferecido), a oferta no cadastro e a situação ativa. A página do pacote mostra as versões do preço. `/platform/billing/` traz só o atalho **Pacotes e preços**.
+*Como conferir:* a lista mostra cada pacote com o **preço atual** (nunca **Sem preço** num pacote oferecido), a oferta no cadastro e a situação ativa. A página do pacote mostra as versões do preço. `/platform/billing/` traz só o atalho **Ver pacotes e preços**.
 
 ## 5. Vouchers de lançamento
 
-Em `/platform/billing/` › **Novo voucher** ([vouchers](billing.md#vouchers)): código `LANCAMENTO20`, tipo **Percentual**, 20%, **Por alguns meses** com 3 meses de desconto, **Máximo de usos** 100 e **Pode ser usado até** o último dia da campanha. Deixe **Só para a organização** vazio: um voucher restrito a uma organização é sempre recusado no cadastro, porque a organização ainda não existe.
+Em `/platform/billing/` › **Vouchers** › **Criar voucher** ([vouchers](billing.md#vouchers)): código `LANCAMENTO20`, tipo **Percentual**, 20%, **Por alguns meses** com 3 meses de desconto, **Máximo de usos** 100 e **Pode ser usado até** o último dia da campanha. Deixe **Só para a organização** vazio: um voucher restrito a uma organização é sempre recusado no cadastro, porque a organização ainda não existe.
 
 Resgatado no cadastro, o desconto vale a partir da primeira fatura (com o mês grátis, as de 2º, 3º e 4º mês da organização). O administrador de uma organização já em andamento resgata em `/o/<org>/billing/`, e o desconto vale da próxima fatura em diante.
 
@@ -82,7 +82,7 @@ Com a conta do provedor em modo `test` e `SKELETON_BILLING_FREE_MONTHS=0` (a pri
 2. Com uma conta de teste (e-mail confirmado), abra `/organizations/new/`, escolha *Essencial* e *Relatórios*, informe `LANCAMENTO20`, clique **Atualizar resumo** e confira mensalidades, total, franquia somada, desconto e datas. Aceite os termos e clique **Criar organização** ([cadastro do cliente](product-instances.md#7-cadastro-do-cliente)).
 3. Sem meses grátis, o cadastro emite a primeira fatura (pacotes adiantados com o desconto do voucher) e leva ao **checkout de teste** do provedor. Pague com o meio de teste do provedor.
 4. O webhook chega em `/billing/webhooks/<provedor>/<sysid>/`, o job `billing.process_event` consulta o pagamento no provedor e quita a fatura. Em `/o/<org>/billing/`, a fatura aparece **Paga** e o acesso **Em dia**. Se a fatura continuar em aberto, o webhook não está chegando: confira a URL, o segredo e `SKELETON_PUBLIC_URL` (a conciliação `billing.reconcile`, a cada 30 minutos, cobre um aviso perdido, mas não substitui o webhook).
-5. Na mesma página, contrate e remova um add-on, troque de pacote em `/o/<org>/billing/package/` e veja a **Próxima fatura (estimativa)**. Em `/platform/organizations/<id>/billing/`, mude o **Dia da fatura** (com motivo) e confira "Próxima fatura em <data>".
+5. Na mesma página, contrate e remova um add-on, troque de pacote em `/o/<org>/billing/package/` e veja a **Próxima fatura (estimativa)**. Em `/platform/organizations/<id>/billing/`, use **Mudar dia da fatura** (com motivo) e confira a data em **Próxima fatura**.
 6. Pela API, o mesmo vale para quem integra: `GET /api/v1/o/<org>/billing/` e `POST /api/v1/o/<org>/billing/<ação>/` com `change-package`, `add-addon` e `remove-addon` (`code` e `terms_version`), sob `billing.manage` ([API](api.md#recursos)). Apps usam `BillingService` (`packages`, `current_packages`, `change_base_package`, `add_addon`, `remove_addon`, `next_invoice`; [API de serviços](service-api.md#billingservice)).
 7. Volte `SKELETON_BILLING_FREE_MONTHS` para `1` e cadastre outra organização: ela nasce em gratuidade, sem fatura, e a página mostra "Grátis até <data>. Primeira fatura em <data>.".
 
@@ -94,7 +94,7 @@ O núcleo registra na conta de cobrança que os termos foram aceitos e a versão
 
 Na instância de produção, repita os passos 1 a 5 com a conta do provedor em **produção**:
 
-1. Em `/platform/billing/` › **Nova conta de provedor**, cadastre a conta com **Modo** `live`, a chave e o segredo de produção e **Conta padrão**. Se uma conta `test` foi cadastrada nesta instância, desmarque **Habilitada** nela: contas de cobrança ligadas a ela passam a usar a conta padrão habilitada da moeda.
+1. Em `/platform/billing/` › **Contas de provedor** › **Cadastrar conta**, cadastre a conta com **Modo** `live`, a chave e o segredo de produção e **Conta padrão**. Se uma conta `test` foi cadastrada nesta instância, desmarque **Habilitada** nela: contas de cobrança ligadas a ela passam a usar a conta padrão habilitada da moeda.
 2. Cadastre no painel de produção do provedor a URL de **Webhook** que a linha da nova conta mostra (o `sysid` é outro).
 3. `SKELETON_BILLING_FREE_MONTHS` em `1` (ou o que o contrato prevê) e só então `SKELETON_ORGANIZATION_SIGNUP_ENABLED=true`.
 4. `manage.py check --deploy` sem avisos (nenhum `skeleton.E037` nem `skeleton.W037`).
@@ -105,7 +105,8 @@ Na instância de produção, repita os passos 1 a 5 com a conta do provedor em *
 
 | O quê | Onde |
 |---|---|
-| Faturas, pagamentos e assinatura de uma organização; baixa manual, anulação, prorrogação de acesso, cortesia e dia da fatura (sempre com motivo) | `/platform/organizations/<id>/billing/` (atalho **Abrir a cobrança** na página da organização) |
+| Faturas, pagamentos e assinatura de uma organização; baixa manual, anulação, prorrogação de acesso, cortesia e dia da fatura (sempre com motivo) | `/platform/organizations/<id>/billing/` (atalho **Ver a cobrança** na página da organização) |
+| Quem está com fatura vencida e quando o acesso muda | `/platform/billing/` › **Contas em atraso** |
 | Organizações criadas pelo cadastro | `/platform/organizations/` › "Criadas por cadastro" |
 | Valores em aberto e vencidos por moeda, MRR e organizações com valores vencidos (com `SKELETON_INSIGHTS_ENABLED`) | `/platform/insights/` ([resumo e métricas](platform-api.md#resumo-e-métricas-skeletoninsights)) |
 | Alertas de suspensão, estorno e pagamento duplicado, para quem tem `billing.operate` | Caixa da plataforma ([alertas da plataforma](notifications.md#alertas-da-plataforma)) |

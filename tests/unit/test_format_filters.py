@@ -1,11 +1,12 @@
 """Dates and times as DD/MM/AAAA HH:mm in the active time zone (#468)."""
 
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
+from unittest import mock
 
 from django.template import Context, Template
 from django.utils import formats, timezone, translation
 
-from skeleton.web.templatetags.skeleton_format import moment
+from skeleton.web.templatetags.skeleton_format import elapsed, moment
 
 INSTANT = datetime(2026, 11, 15, 17, 30, tzinfo=UTC)
 
@@ -34,6 +35,23 @@ def test_moment_in_the_active_time_zone(subtests):
         for value, kwargs, expected in cases:
             with subtests.test(value=value, **kwargs):
                 assert str(moment(value, **kwargs)) == expected
+
+
+def test_elapsed_uses_one_short_unit(subtests):
+    now = datetime(2026, 11, 15, 17, 30, tzinfo=UTC)
+    cases = (
+        (timedelta(seconds=20), "menos de 1 min"),
+        (timedelta(minutes=-5), "menos de 1 min"),
+        (timedelta(minutes=35), "35 min"),
+        (timedelta(hours=3, minutes=59), "3 h"),
+        (timedelta(days=1, hours=2), "1 dia"),
+        (timedelta(days=34), "34 dias"),
+    )
+    with translation.override("pt-br"), mock.patch.object(timezone, "now", return_value=now):
+        for gone, text in cases:
+            with subtests.test(gone=gone):
+                assert elapsed(now - gone) == text
+        assert elapsed(None) == "—" and elapsed("2026-11-15") == "—"
 
 
 def test_text_that_is_not_a_date_is_escaped():

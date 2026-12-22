@@ -940,3 +940,37 @@ class ProviderEvent(OperationalRecord):
 
     def __str__(self):
         return f"{self.provider_account_id} {self.event_id} {self.status}"
+
+
+class AccountStanding(OperationalRecord):
+    """What each organization owes now, for the platform's lists (#1491).
+
+    One global row per billing account, written only by ``skeleton.billing.standing.refresh`` in the
+    transaction that derives the access level: the invoices themselves stay in the organization's
+    tables. It holds amounts, dates and one invoice number, never a name, a payment method or a
+    provider reference.
+    """
+
+    subject_organization = models.OneToOneField("sk_tenancy.Organization", on_delete=models.PROTECT, related_name="+")
+    currency = models.CharField(max_length=3)
+    access_state = models.CharField(max_length=16, choices=BillingAccount.AccessState.choices)
+    access_override_until = models.DateTimeField(null=True, blank=True)
+    overdue_amount = models.BigIntegerField(default=0)
+    overdue_count = models.PositiveIntegerField(default=0)
+    # The oldest unpaid invoice: the one that decides the access level and when it changes.
+    invoice_id = models.UUIDField(null=True, blank=True)
+    invoice_number = models.CharField(max_length=40, blank=True, default="")
+    invoice_status = models.CharField(max_length=16, blank=True, default="")
+    oldest_due_at = models.DateTimeField(null=True, blank=True)
+    payment_pending = models.BooleanField(default=False)
+    immutable_fields = ("subject_organization_id",)
+
+    class Meta(OperationalRecord.Meta):
+        indexes = [
+            models.Index(
+                fields=("oldest_due_at",), name="sk_billing_standing_overdue", condition=Q(overdue_count__gt=0)
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.subject_organization_id} {self.access_state}"

@@ -188,9 +188,15 @@ def test_inbox_pages(people, subtests):
         path = reverse("platform:notification-item", kwargs={"notification_id": admin_row.notification_id})
         assert admin_row.body == f"Veja em https://app.example.test{path}"
         opened = client.get(path)
-        assert opened.status_code == 302 and opened["Location"] == reverse(
-            "platform:notification-open", kwargs={"sysid": admin_row.pk}
+        assert (
+            opened.status_code == 302
+            and opened["Location"]
+            == reverse("platform:notification-open", kwargs={"sysid": admin_row.pk}) + "?view=notice"
         )
+        # From an email the notice is read first, with a button to what it points to (#1491).
+        notice = client.get(opened["Location"])
+        assert notice.status_code == 200 and "Abrir os jobs" in notice.content.decode()
+        assert f'href="{reverse("platform:jobs")}"' in notice.content.decode()
         operator_client = login(operator.email, PASSWORD)
         assert operator_client.get(path).status_code == 404  # The operator did not receive that notice.
         message = next(item for item in mail.outbox if admin.email in item.to and "jobs" in item.subject)

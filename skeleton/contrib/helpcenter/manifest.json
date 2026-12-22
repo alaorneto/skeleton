@@ -15,10 +15,15 @@
   "runtime": {
     "default_enabled": false,
     "activation": "default_on",
-    "configuration_fields": [],
+    "configuration_fields": [{"name": "show_administrators", "type": "bool", "default": false, "label": "Mostrar quem administra a organização", "help_text": "No fim da Ajuda, quem não pode abrir chamado vê com quem falar: o nome de quem administra. O email aparece só para quem já pode ver os membros.", "section_id": "contact"}],
     "navigation": [],
     "documentation_root": "docs",
     "help": {"root": "help"},
+    "administration": {
+      "configuration_sections": [{"id": "contact", "label": "Com quem falar", "order": 10}],
+      "sections": [{"id": "parameters", "label": "Parâmetros", "order": 10}],
+      "screens": [{"id": "configuration", "section_id": "parameters", "label": "Ajuda", "order": 10, "scope": "organization", "kind": "configuration", "organization_admin_only": true}]
+    },
     "service_api": {"module": "skeleton.contrib.helpcenter.service_api", "classes": ["HelpService"]}
   },
   "migrations": {"leaves": [], "from_versions": ">=0.0.0"},

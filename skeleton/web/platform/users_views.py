@@ -107,8 +107,13 @@ def user_create(request):
             "platform_section": "users",
             "form": form,
             "title": gettext("Nova identidade"),
-            "eyebrow": gettext("Usuários"),
-            "description": gettext("A identidade não recebe vínculo nem permissão em nenhuma organização."),
+            "breadcrumbs": [
+                {"label": gettext("Usuários"), "url": reverse("platform:users")},
+                {"label": gettext("Nova identidade")},
+            ],
+            "description": gettext(
+                "Cria a conta de uma pessoa nesta instância. Ela não entra em nenhuma organização por isso."
+            ),
             "submit_label": gettext("Criar identidade"),
             "cancel_url": reverse("platform:users"),
         },
@@ -192,7 +197,7 @@ def user_mfa_reset(request, sysid):
             else:
                 messages.success(
                     request,
-                    gettext("MFA de %(email)s redefinido. A pessoa cadastra o MFA de novo no próximo login.")
+                    gettext("Os dois fatores de %(email)s foram redefinidos. A pessoa os configura de novo ao entrar.")
                     % {"email": user.email},
                 )
                 return redirect("platform:user", sysid=user.pk)
@@ -202,17 +207,21 @@ def user_mfa_reset(request, sysid):
         "skeleton/web/platform/confirm.html",
         {
             "platform_section": "users",
-            "title": gettext("Redefinir MFA"),
-            "eyebrow": gettext("Usuários"),
-            "subject_label": user.email,
-            "message": gettext(
-                "Remove todos os métodos de MFA da pessoa (%(methods)s) e encerra todas as sessões dela. "
-                "Ela entra de novo só com a senha ou o SSO e cadastra o MFA outra vez; um email a avisa da "
-                "redefinição. Confira a identidade de quem pediu por outro canal antes de continuar."
-            )
-            % {"methods": ", ".join(methods) or gettext("nenhum")},
+            "title": gettext("Redefinir os dois fatores?"),
+            "breadcrumbs": [
+                {"label": gettext("Usuários"), "url": reverse("platform:users")},
+                {"label": user.email, "url": reverse("platform:user", args=(user.pk,))},
+                {"label": gettext("Redefinir os dois fatores")},
+            ],
+            "subject_label": f"{user.email} · {', '.join(methods) or gettext('sem dois fatores cadastrados')}",
+            "message": gettext("Confira por outro canal quem pediu antes de continuar. Um email avisa a pessoa."),
+            "consequences": (
+                gettext("O autenticador e os códigos de recuperação param de valer"),
+                gettext("A pessoa sai de todos os aparelhos"),
+                gettext("Ela configura de novo ao entrar, com a senha ou o login corporativo"),
+            ),
             "error": error,
-            "submit_label": gettext("Redefinir MFA"),
+            "submit_label": gettext("Redefinir os dois fatores"),
             "cancel_url": reverse("platform:user", kwargs={"sysid": user.pk}),
             "form": form,
         },

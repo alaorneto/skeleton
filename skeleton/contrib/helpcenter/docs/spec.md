@@ -16,6 +16,7 @@ Uma Ajuda por pessoa ([#1328](https://github.com/alaorneto/skeleton/issues/1328)
 - `member`: das apps efetivas em alguma organização de que a pessoa é membro ativo, onde a central também está efetiva.
 - `organization_admin`: das apps efetivas em alguma organização onde ela tem `apps.manage` ou `members.manage`.
 - `platform`: de todas as apps instaladas, só para quem tem um papel da plataforma.
+- Quem não está em nenhuma organização lê os artigos `member` da própria central: aceitar um convite, pedir para entrar e trocar a senha (#1491).
 - A organização da requisição é lida na hora; as outras, pela cópia `HelpScope` do núcleo, refeita a cada hora e logo depois de entrada ou saída de membro e de ativação ou desativação de app.
 - A página nunca diz de que organização veio um artigo. Fontes de outras apps e ações dos encaixes aparecem só dentro de uma organização.
 - Artigo fora do que a pessoa vê responde 404, igual a um artigo inexistente.
@@ -23,8 +24,9 @@ Uma Ajuda por pessoa ([#1328](https://github.com/alaorneto/skeleton/issues/1328)
 
 ### Páginas
 
-- **Início:** busca, "Sobre a página em que você estava" (artigos que declaram a rota de `?from=`; o parâmetro só vale quando algum artigo declara aquela rota, nunca é um endereço), artigos por categoria e os grupos das fontes de outras apps.
-- **Categoria:** os artigos dela na ordem declarada.
+- **Início:** busca, "Sobre a página em que você estava" (artigos que declaram a rota de `?from=`; o parâmetro só vale quando algum artigo declara aquela rota, nunca é um endereço), "Para começar" (até três artigos de audiência `member`; para quem não está em nenhuma organização, primeiro os de entrar em uma), artigos por categoria, os grupos das fontes de outras apps e, uma vez só no fim, "Não achou o que procurava?": as ações do encaixe `help_actions` ou, sem nenhuma, com quem falar (#1491).
+- **Com quem falar:** o nome de quem administra aparece só quando a organização liga "Mostrar quem administra a organização" na configuração da app (`show_administrators`, desligada por padrão), lido por `OrganizationService.administrators`; o email, só para quem tem `members.view`. Desligada, a página só diz para falar com quem administra.
+- **Categoria:** os artigos dela na ordem declarada; a descrição são os títulos dos primeiros.
 - **Artigo:** Markdown do dialeto do núcleo renderizado no servidor com âncoras nos títulos, quadro "Nesta página" com os títulos de nível 2 e 3, anterior e próximo da mesma categoria e até cinco artigos relacionados (palavras-chave e rotas em comum, depois a mesma app).
 - **Busca:** `POST` com CSRF; o termo nunca vai para a URL nem para um log. `GET` responde 405.
 
@@ -36,7 +38,7 @@ Uma Ajuda por pessoa ([#1328](https://github.com/alaorneto/skeleton/issues/1328)
 
 - `HelpService` (API de serviços) para outras apps lerem categorias, artigos, um artigo renderizado, a busca e a ajuda de uma rota.
 - `register_article_source(ArticleSource(...))`: artigos que outra app mantém nas próprias tabelas. A fonte roda no contexto da organização, com a pessoa como ator, num savepoint; a falha dela só tira o grupo dela; endereço que não é caminho do mesmo site é descartado.
-- Encaixes `skeleton_helpcenter.help_actions` (`action`, ações no cabeçalho da central, como abrir um chamado) e `skeleton_helpcenter.article_panels` (`panel`, abaixo de cada artigo), com o sujeito `organization_id`.
+- Encaixes `skeleton_helpcenter.help_actions` (`action`, ações no fim da página inicial e ao lado da busca, como abrir um chamado) e `skeleton_helpcenter.article_panels` (`panel`, abaixo de cada artigo), com o sujeito `organization_id`.
 
 ## Acceptance
 

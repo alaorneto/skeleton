@@ -3,12 +3,14 @@
 {% block content %}
 <div>
 <div class="page-header">
-  <div class="min-w-0">{% if eyebrow %}<p class="page-eyebrow">{{ eyebrow }}</p>{% endif %}<h1>{{ title }}</h1>{% if description %}<p class="page-description">{{ description }}</p>{% endif %}</div>
+  <div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}{% if eyebrow %}<p class="page-eyebrow">{{ eyebrow }}</p>{% endif %}<h1>{{ title }}</h1>{% if description %}<p class="page-description">{{ description }}</p>{% endif %}</div>
 </div>
 <form method="post" class="card" data-warn-unsaved>
   {% csrf_token %}
   {% include "skeleton/web/components/form-errors.html" %}
   {% include "skeleton/web/components/form-fields.html" %}
+  {% if note %}<p class="mt-4 text-sm text-body-subtle [overflow-wrap:anywhere]">{{ note }}{% if note_link %} <a href="{{ note_link.url }}">{{ note_link.label }}</a>{% endif %}</p>{% endif %}
+  {% if consequences %}<div class="consequences" role="note"><p class="consequences-title">{% include "skeleton/web/components/icon.html" with name="info" %}{% translate "O que muda" %}</p><ul>{% for item in consequences %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
   <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{{ submit_label|default:_("Salvar") }}</button>{% if cancel_url %}<a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a>{% endif %}</div>
 </form>
 </div>
