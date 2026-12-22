@@ -66,14 +66,11 @@ def failure_text(transfer: Any) -> str:
 
 def table_name(table_key: str) -> str:
     """The name of the table of a transfer; the audit log has its own."""
-    from skeleton.records.labels import table_label
-    from skeleton.system.registry import get_spec
+    from skeleton.records.labels import table_label_of
 
     from .audit_export import AUDIT_KEY
 
     if table_key == AUDIT_KEY:
         return gettext("Auditoria")
-    try:
-        return table_label(get_spec(table_key))
-    except (KeyError, LookupError):
-        return gettext("Cadastro indisponível")
+    name = table_label_of(table_key)
+    return gettext("Cadastro indisponível") if name == table_key else name  # The app of the table left.

@@ -1,13 +1,13 @@
-{% extends 'skeleton/web/base.html' %}{% load i18n %}
+{% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}
 {% block title %}{{ title }} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{{ title }}</h1><p class="page-description">{% translate "Primeiro você confere; nada é gravado antes disso." %}</p></div><nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{% url 'transfer:import-start' organization_id %}">{% include "skeleton/web/components/icon.html" with name="table" class="size-4" only %}{% translate "Escolher outro cadastro" %}</a></nav></div>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{{ title }}</h1><p class="page-description">{% translate "Primeiro você confere; nada é gravado antes disso." %}</p></div><nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{% url 'transfer:import-start' organization_id %}">{% include "skeleton/web/components/icon.html" with name="tables"|concept_icon class="size-4" only %}{% translate "Escolher outro cadastro" %}</a></nav></div>
 {% include "skeleton/web/components/flow-steps.html" %}
 {% include "skeleton/web/components/error-summary.html" with errors=errors title=_("Verifique o arquivo") %}
 <section class="card" aria-labelledby="prepare-heading">
   <h2 id="prepare-heading">{% translate "Prepare a planilha" %}</h2>
   <ul class="pending-list mt-3">
-    <li class="pending-item"><span class="pending-text"><span class="pending-title">{% translate "Planilha de exemplo" %}</span><span class="pending-detail">{% translate "Já vem com as colunas certas e duas linhas preenchidas." %}</span></span><a class="btn btn-soft btn-sm shrink-0" href="{% url 'transfer:import-example' organization_id table_key %}">{% include "skeleton/web/components/icon.html" with name="arrow-down-tray" class="size-4" only %}{% translate "Baixar exemplo" %}</a></li>
+    <li class="pending-item"><span class="pending-text"><span class="pending-title">{% translate "Planilha de exemplo" %}</span><span class="pending-detail">{% translate "Já vem com as colunas certas e duas linhas preenchidas." %}</span></span><a class="btn btn-soft btn-sm shrink-0" href="{% url 'transfer:import-example' organization_id table_key %}">{% include "skeleton/web/components/icon.html" with name="transfers"|concept_icon class="size-4" only %}{% translate "Baixar exemplo" %}</a></li>
     <li class="pending-item"><span class="pending-text"><span class="pending-title">{% translate "Colunas" %}</span><span class="pending-detail">{{ columns }}.</span></span></li>
     <li class="pending-item"><span class="pending-text"><span class="pending-title">{% translate "Para alterar o que já existe" %}</span><span class="pending-detail">{% blocktranslate %}Exporte a lista, mantenha as colunas {{ identifier }} e {{ revision }} e apague as colunas que não estão acima.{% endblocktranslate %}</span></span></li>
   </ul>
