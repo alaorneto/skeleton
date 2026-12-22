@@ -1610,10 +1610,11 @@ E a tela dona desenha o encaixe onde ele deve aparecer, passando o sujeito com o
 - **Sujeito:** só `UUID`s (`sysid`) com exatamente os nomes de `Slot.subject`; nunca código comercial, email ou outro dado pessoal. Sujeito que não confere é erro de programação da tela dona (`ValueError`), nunca escolha do cliente.
 - **Contrato público:** nome, tipo e `subject` de um encaixe são contrato da app dona, como um método da [API de serviços](service-api.md): renomear ou mudar o sujeito desliga em silêncio as contribuições existentes (só `skeleton.W056` no modo estrito as aponta), então exige versão *major*, precedida de depreciação. Documente os encaixes da app (nome, tipo, sujeito, onde aparecem) em `documentation_root`, ao lado da API de serviços.
 - **Registro:** nome fora do formato ou que não começa com `owner_app` e outro objeto com um nome já registrado levantam `ImproperlyConfigured` no `ready()`; o mesmo objeto de novo é aceito.
-- **Encaixes do núcleo:** o núcleo declara três encaixes de membro (`subject=("organization_id",)`, tirado sempre do contexto de tenant da requisição, nunca do cliente):
+- **Encaixes do núcleo:** o núcleo declara quatro encaixes de membro. Nos três primeiros, o sujeito é `("organization_id",)`, tirado sempre do contexto de tenant da requisição, nunca do cliente:
   - `skeleton.dashboard` (`panel`, limite 50): o painel inicial da organização, que recebe quadros só por `register_dashboard_widget` ([quadros do painel](#quadros-do-painel-da-organização));
   - `skeleton.header` (`action`, limite 3, desde 0.25.0, [#1289](https://github.com/alaorneto/skeleton/issues/1289)): atalhos só de ícone no cabeçalho da organização, à esquerda de Notificações e separados por um divisor; exige `icon` ou `icon_svg` e `method="get"`;
   - `skeleton.user_menu` (`action`, limite 5, desde 0.25.0, [#1289](https://github.com/alaorneto/skeleton/issues/1289)): atalhos com ícone e rótulo no menu da conta, logo depois de "Minha conta"; aceita `icon` ou `icon_svg` (padrão `apps`) e exige `method="get"`.
+  - `skeleton.member_leaving` (`notice`, limite 8, `subject=("membership_id", "user_id")`, desde 0.42.0, [#1485](https://github.com/alaorneto/skeleton/issues/1485)): o que fica pendente no aplicativo quando alguém sai da organização, na tela de remover a pessoa. Devolva um `Notice` só quando houver algo pendente ("3 reuniões marcadas com ela"), com a contagem lida pela própria API de serviços, que autoriza o ator. A contribuição só informa: nada é transferido por ela, e num núcleo anterior ela fica inerte.
 
   Contribuições a `skeleton.header` ou `skeleton.user_menu` exigem `compatibility.skeleton` a partir de `SHELL_SLOTS_CORE_MINIMUM` (0.25.0, em `skeleton.system.shell_slots`), não funcionam em bibliotecas (`skeleton.E056`) e não aparecem fora de uma organização (`/`, `/profile/`, `/platform/`) nem no portal. Como o `visible` desses atalhos roda em toda página da organização, mantenha-o barato (ou memoizado na requisição com `request_memo`). Exemplo:
 
@@ -1730,6 +1731,7 @@ Um `panel` que pode demorar (uma agregação, uma leitura grande) declara `SlotC
       100  example_notes.recent  (example_notes)
   skeleton.header  owner skeleton, action, member, subject organization_id, limit 3
     (no contributions)
+  skeleton.member_leaving  owner skeleton, notice, member, subject membership_id user_id, limit 8
   skeleton.user_menu  owner skeleton, action, member, subject organization_id, limit 5
     (no contributions)
   ```
