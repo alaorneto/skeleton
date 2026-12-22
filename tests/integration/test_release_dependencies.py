@@ -1,6 +1,5 @@
 """Platform updates: dependency problems, catalogue suggestions and the add-to-plan flow."""
 
-import re
 from types import SimpleNamespace
 
 import pytest
@@ -64,7 +63,7 @@ def test_preview_failure_explains_the_problem_and_offers_the_suggestion(monkeypa
     page = response.content.decode()
     assert "org.test.consumer exige org.test.base &gt;=1.0" in page
     assert 'name="suggestion" value="org.test.base|1.2.0|main|0" checked' in page
-    assert "Incluir selecionados no plano" in page
+    assert "Adicionar e conferir" in page
     assert f'name="artifacts" value="{CONSUMER_DIGEST}"' in page
     assert not DeploymentOperation.objects.exists()
 
@@ -126,22 +125,31 @@ def test_add_dependency_rejects_an_uninstall_plan(monkeypatch):
         ("django-skeleton", [], "core_update"),
     ],
 )
-def test_fetched_release_preselects_the_matching_action(monkeypatch, component, installed, expected):
+def test_fetched_release_asks_for_the_matching_action(monkeypatch, component, installed, expected):
+    from skeleton.system import releases
     from skeleton.web.platform import updates as release_admin
+
+    asked = []
+
+    def preview(action, artifacts=None, app_ids=None):
+        asked.append((action, artifacts))
+        return {"id": PLAN_ID, "state": "preparing"}
 
     agent = SimpleNamespace(
         fetch_release=lambda **values: {"digest": BASE_DIGEST, "manifest": {"name": component, "version": "1.0.0"}},
         inventory=lambda: {"apps": [{"manifest": {"app_id": app_id}, "state": "installed"} for app_id in installed]},
+        preview=preview,
     )
     monkeypatch.setattr(release_admin, "agent_client", lambda: agent)
+    monkeypatch.setattr(releases, "agent_client", lambda: agent)
     response = platform_client().post(
         "/platform/updates/fetch/", {"component_id": component, "version": "1.0.0", "source_id": "main"}
     )
-    assert response.status_code == 200
-    # The fetched release opens the plan summary (#1155) with the matching operation.
-    assert response.templates[0].name == "skeleton/web/platform/updates/plan.html"
-    [chosen] = re.findall(r'<input type="hidden" name="action" value="([^"]+)">', response.content.decode())
-    assert chosen == expected
+    # The agent checks the fetched release at once (#1492), with the operation that fits what is installed.
+    assert response.status_code == 302
+    assert response["Location"] == f"/platform/updates/plan/{PLAN_ID}/"
+    assert asked == [(expected, [BASE_DIGEST])]
+    assert not DeploymentOperation.objects.exists()  # Checking is not approving.
 
 
 OTHER_DIGEST = "d" * 64
@@ -201,7 +209,7 @@ def test_plan_problems_offer_every_suggestion_as_a_checkbox_in_one_form(monkeypa
     assert page.count('action="/platform/updates/plan/add-dependency/"') == 1
     assert 'name="suggestion" value="org.suite.one|2.0.0|main|1" checked' in page
     assert 'name="suggestion" value="org.suite.two|2.0.0|main|1" checked' in page
-    assert "Incluir selecionados no plano" in page
+    assert "Adicionar e conferir" in page
     assert 'name="action" value="core_update"' in page
 
 
