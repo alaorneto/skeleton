@@ -19,39 +19,44 @@ ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.posix
 
 
+def checkout_traces():
+    """What a build in the checkout leaves there, each with its last change."""
+    found = [*ROOT.glob("*.egg-info"), *ROOT.glob("skeleton_protocol/*.egg-info")]
+    found += [path for path in (ROOT / "build", ROOT / "skeleton_protocol" / "build") if path.exists()]
+    return {path: max(item.stat().st_mtime_ns for item in (path, *path.rglob("*"))) for path in found}
+
+
+def wheel_of(directory, project, package):
+    """Build the wheel of ``project`` from a copy of ``package`` in ``directory``, never in the checkout.
+
+    setuptools writes the egg-info beside the source. In the checkout, which is on ``sys.path``, the
+    other processes of the suite would read a core without its version while it is written (#1512).
+    """
+    source, output = directory / "source", directory / "wheel"
+    source.mkdir()
+    for path in (project / "pyproject.toml", *project.glob("LICENSE*")):
+        shutil.copy2(path, source)
+    ignore = shutil.ignore_patterns("__pycache__", "build", "*.egg-info")
+    # The protocol library is a package whose own directory is the project (``package-dir``).
+    shutil.copytree(package, source if package == project else source / package.name, ignore=ignore, dirs_exist_ok=True)
+    before = checkout_traces()
+    command = [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--wheel-dir", str(output)]
+    subprocess.run([*command, str(source)], cwd=directory, check=True, capture_output=True, text=True)
+    assert checkout_traces() == before, "the build wrote in the checkout"
+    (wheel,) = output.glob("*.whl")
+    return wheel
+
+
 @pytest.fixture(scope="module")
 def core_wheel(tmp_path_factory):
-    output = tmp_path_factory.mktemp("core-wheel")
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pip",
-            "wheel",
-            "--no-deps",
-            "--no-build-isolation",
-            "--wheel-dir",
-            str(output),
-            str(ROOT),
-        ],
-        cwd=output,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    wheels = list(output.glob("*.whl"))
-    assert len(wheels) == 1
-    return wheels[0]
+    return wheel_of(tmp_path_factory.mktemp("core-wheel"), ROOT, ROOT / "skeleton")
 
 
 @pytest.fixture(scope="module")
 def protocol_wheel(tmp_path_factory):
     """The skeleton-protocol wheel (#1152): the core package carries it beside the core wheel."""
-    output = tmp_path_factory.mktemp("protocol-wheel")
-    command = [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--wheel-dir", str(output)]
-    subprocess.run([*command, str(ROOT / "skeleton_protocol")], cwd=output, check=True, capture_output=True, text=True)
-    (wheel,) = output.glob("*.whl")
-    return wheel
+    project = ROOT / "skeleton_protocol"
+    return wheel_of(tmp_path_factory.mktemp("protocol-wheel"), project, project)
 
 
 @pytest.fixture
