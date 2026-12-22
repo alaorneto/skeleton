@@ -283,7 +283,7 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
                 gettext_lazy("Solicitações"),
                 "join_requests",
                 "admission.decide",
-                ("web:join-requests", "web:join-request-decide"),
+                ("web:join-requests", "web:join-request-decide", "web:join-request-approve"),
             ),
             SettingsItem(
                 "web:join-links",
@@ -519,6 +519,9 @@ SETTINGS_ROUTE_NAMES: frozenset[str] = frozenset(
         "web:access-edit",
         "web:access-delete",
         "web:invitation-resend",
+        "web:member-copy",
+        "web:member-tasks",
+        "web:group-people",
         *(item.url_name for _, _, items in SETTINGS_GROUPS for item in items),
         *(route for _, _, items in SETTINGS_GROUPS for item in items for route in item.routes),
     }
@@ -1251,9 +1254,9 @@ def _admission_links(organization_id: Any, capabilities: frozenset[str], path: s
     for capability, name, label in (
         ("admission.decide", "web:join-requests", gettext("Solicitações")),
         ("invitations.manage", "web:join-links", gettext("Links de ingresso")),
-        ("admission.configure", "web:admission", gettext("Entrada")),
+        ("admission.configure", "web:admission", gettext("Entrada de novas pessoas")),
         ("admission.configure", "web:verified-domains", gettext("Domínios de e-mail")),
-        ("identity.configure", "web:identity", gettext("Identidade")),
+        ("identity.configure", "web:identity", gettext("Provedores de login")),
         ("external.manage", "web:external", gettext("Pessoas externas")),
     ):
         if capability in capabilities:

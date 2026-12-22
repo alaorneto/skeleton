@@ -867,16 +867,13 @@ class MFAPolicyForm(forms.Form):
     """Who must enrol MFA in the organization (#740); only tightens the platform's rules."""
 
     mfa_policy = forms.ChoiceField(
-        label=gettext_lazy("Autenticação em dois fatores obrigatória para"),
+        label=gettext_lazy("Dois fatores obrigatórios para"),
         required=False,
-        help_text=gettext_lazy(
-            "Quem estiver obrigado e ainda não configurou só vê a página de configuração do MFA ao entrar "
-            "nesta organização. A regra da plataforma continua valendo por cima desta."
-        ),
+        help_text=gettext_lazy("Quem ainda não configurou faz isso na próxima entrada, antes de usar a organização."),
         widget=ChoiceCards(
             descriptions={
-                "": gettext_lazy("Só o que a plataforma já exige."),
-                "admins": gettext_lazy("Quem tem o papel de administrador desta organização."),
+                "": gettext_lazy("Cada pessoa decide."),
+                "admins": gettext_lazy("Quem administra pessoas, aplicativos ou a organização."),
                 "all": gettext_lazy("Todas as pessoas desta organização."),
             },
             icons={"": "globe", "admins": "shield", "all": "users"},
@@ -884,22 +881,39 @@ class MFAPolicyForm(forms.Form):
     )
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, counts=None, **kwargs):
         super().__init__(*args, **kwargs)
-        from skeleton.tenancy.models import MFA_POLICY_CHOICES
+        self.fields["mfa_policy"].choices = [
+            ("", gettext("Ninguém além do que a plataforma exige")),
+            ("admins", gettext("Quem administra")),
+            ("all", gettext("Todas as pessoas")),
+        ]
+        widget = self.fields["mfa_policy"].widget
+        widget.descriptions = {
+            **widget.descriptions,
+            **{code: _enrollment_text(count) for code, count in (counts or {}).items()},
+        }
 
-        self.fields["mfa_policy"].choices = MFA_POLICY_CHOICES
+
+def _enrollment_text(count):
+    """How many people the rule reaches and how many of them still have to set the code up (#1485)."""
+    people = gettext("1 pessoa") if count.people == 1 else gettext("%(count)s pessoas") % {"count": count.people}
+    if not count.missing:
+        return gettext("%(people)s; ninguém falta configurar") % {"people": people}
+    if count.missing == 1:
+        return gettext("%(people)s; 1 ainda não configurou") % {"people": people}
+    return gettext("%(people)s; %(missing)s ainda não configuraram") % {"people": people, "missing": count.missing}
 
 
 def _platform_mfa_rules() -> list[str]:
     """What the platform already demands, shown so the administrator knows the floor."""
     rules = []
     if getattr(settings, "SKELETON_REQUIRE_PLATFORM_ADMIN_MFA", False):
-        rules.append(gettext("O administrador da plataforma sempre configura o MFA."))
+        rules.append(gettext("Quem administra a plataforma sempre usa dois fatores."))
     if getattr(settings, "SKELETON_REQUIRE_MFA", False):
-        rules.append(gettext("A plataforma exige o MFA de todas as pessoas."))
+        rules.append(gettext("A plataforma exige dois fatores de todas as pessoas."))
     elif getattr(settings, "SKELETON_REQUIRE_ADMIN_MFA", False):
-        rules.append(gettext("A plataforma exige o MFA de quem administra uma organização."))
+        rules.append(gettext("A plataforma exige dois fatores de quem administra uma organização."))
     return rules
 
 
@@ -907,12 +921,14 @@ def _platform_mfa_rules() -> list[str]:
 @never_cache
 @require_http_methods(["GET", "POST"])
 def organization_security(request, organization_id):
-    from skeleton.accounts.mfa import has_totp
+    from skeleton.accounts.mfa import enrollment_counts, has_totp
     from skeleton.tenancy.organization_settings import update_mfa_policy
 
     record = current_settings()
     initial = {"mfa_policy": getattr(record, "mfa_policy", ""), "revision": revision_of(record)}
-    form = MFAPolicyForm(request.POST if request.method == "POST" else None, initial=initial)
+    form = MFAPolicyForm(
+        request.POST if request.method == "POST" else None, initial=initial, counts=enrollment_counts()
+    )
     status = 200
     if request.method == "POST":
         if set(request.POST) - {"mfa_policy", "revision", "csrfmiddlewaretoken"}:
@@ -933,7 +949,7 @@ def organization_security(request, organization_id):
                 _apply_error(form, exc)
                 status = 400
             else:
-                messages.success(request, gettext("Configurações salvas."))
+                messages.success(request, gettext("Regra de dois fatores salva."))
                 return redirect("web:organization-security", organization_id=organization_id)
         else:
             status = 400
@@ -947,7 +963,7 @@ def organization_security(request, organization_id):
             "platform_rules": _platform_mfa_rules(),
             "actor_has_totp": has_totp(request.user),
             "cancel_url": dashboard,
-            "breadcrumbs": [{"label": gettext("Início"), "url": dashboard}, {"label": gettext("Segurança")}],
+            "breadcrumbs": [{"label": gettext("Início"), "url": dashboard}, {"label": gettext("Dois fatores")}],
         },
         status=status,
     )

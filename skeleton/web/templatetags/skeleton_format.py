@@ -87,6 +87,13 @@ STATUS = {
     "applied": (_("Aplicado"), "success"),
     "suspended": (_("Suspensa"), "danger"),
     "active": (_("Ativo"), "success"),
+    # A member who sees nothing yet, and one who is no longer here (#1485).
+    "no_access": (_("Sem acesso ainda"), "warning"),
+    "left": (_("Já saiu"), "neutral"),
+    # What a change of roles and groups gives, takes and keeps, before it is saved (#1485).
+    "gain": (_("Passa a poder"), "success"),
+    "lose": (_("Deixa de poder"), "warning"),
+    "same": (_("Não muda"), "neutral"),
     "waiting": (_("Aguardando ramos"), "brand"),
     "open": (_("Aberta"), "brand"),
     "past_due": (_("Em atraso"), "warning"),

@@ -302,6 +302,8 @@ def compare_access(before: Iterable[AccessRow], after: Iterable[AccessRow]) -> l
 
 
 def _change_text(kind: str, actions: set[str]) -> str:
+    if actions >= set(ACTION_LABELS):
+        return gettext("Passa a poder tudo") if kind == "gain" else gettext("Perde todo o acesso")
     text = actions_text(actions)
     text = text[:1].lower() + text[1:]
     if kind == "gain":

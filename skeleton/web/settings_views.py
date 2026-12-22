@@ -179,13 +179,21 @@ def _overview_facts(request, organization_id):
 def membership(request, organization_id):
     """``/o/<org>/admin/me/``: the person's own membership here and the way out of it (#1029).
 
-    Reads only the active membership of ``request.user`` and the roles it holds (directly or by a
-    group); leaving stays on ``web:leave-organization``, with CSRF and the membership revision.
+    Reads only the active membership of ``request.user``, the roles it holds (directly or by a
+    group), its groups and, for who does not administer the organization, what those roles open
+    in each app (#1485: the policies decide, ``access.overview`` explains); leaving stays on ``web:leave-organization``, with CSRF and the membership revision.
     """
-    from skeleton.access.policies import active_membership, effective_roles
+    from skeleton.access import overview
+    from skeleton.access.policies import active_membership, is_organization_admin
 
     record = active_membership(request.user)
-    roles = sorted({role.name for role in effective_roles(request.user)}, key=str.casefold)
+    if record is None:
+        raise Http404
+    held = overview.holdings([record])[record.pk]
+    through_groups = [role for roles in held.group_roles.values() for role in roles]
+    roles = sorted({role.name for role in (*held.roles, *through_groups)}, key=str.casefold)
+    shows_access = not is_organization_admin(request.user)
+    access = [row for row in overview.member_access(record, held) if not row.blocked] if shows_access else []
     return render(
         request,
         "skeleton/web/settings/membership.html",
@@ -193,6 +201,9 @@ def membership(request, organization_id):
             "title": gettext("Seu vínculo"),
             "membership": record,
             "roles": roles,
+            "groups": [group.name for group in held.groups],
+            "shows_access": shows_access,
+            "access": access,
             "organization_id": organization_id,
         },
     )

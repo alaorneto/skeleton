@@ -1,0 +1,40 @@
+{% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format crud_forms %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block extrahead %}{{ block.super }}{{ form.media }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="min-w-0">
+    {% include 'skeleton/web/components/breadcrumbs.html' %}
+    <h1>{{ title }}</h1>
+    <p class="page-description">{{ email }} · {% translate "na organização desde" %} {{ membership.created_at|moment:"date" }}</p>
+  </div>
+  <div class="toolbar">{% if not membership.is_active %}{{ "left"|status_badge }}{% elif not manages or has_access %}{{ "active"|status_badge:_("Ativa") }}{% else %}{{ "no_access"|status_badge }}{% endif %}
+    {% if can_bring_back %}<a class="btn btn-primary" href="{% url 'web:access-create' organization_id 'invitations' %}?member={{ membership.pk }}">{% include "skeleton/web/components/icon.html" with name="restore" %}{% translate "Trazer de volta" %}</a>{% endif %}
+    {% if copy_url or can_remove %}<details class="more-menu"><summary class="btn btn-secondary btn-icon" aria-label="{% translate "Mais ações" %}" data-tooltip="{% translate "Mais ações" %}">{% include "skeleton/web/components/icon.html" with name="ellipsis" class="size-5" %}</summary><div class="more-menu-panel">
+      {% if copy_url %}<a class="nav-link" href="{{ copy_url }}">{% include "skeleton/web/components/icon.html" with name="copy" class="size-4" only %}{% translate "Copiar o acesso de outra pessoa" %}</a>{% endif %}
+      {% if can_remove %}{% if copy_url %}<div class="dropdown-separator" role="separator"></div>{% endif %}<a class="nav-link menu-item-danger" href="{{ delete_url }}">{% include "skeleton/web/components/icon.html" with name="logout" class="size-4" only %}{% translate "Remover da organização" %}</a>{% endif %}
+    </div></details>{% endif %}
+  </div>
+</div>
+{% if manages and membership.is_active and not has_access and not preview %}<div class="message warning mb-6" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% blocktranslate %}{{ person }} já entra na organização, mas não vê nenhum aplicativo. Escolha um papel ou um grupo.{% endblocktranslate %}</div></div>{% endif %}
+{% if copied_from %}<div class="message info mb-6" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% blocktranslate %}O formulário traz os papéis e grupos de {{ copied_from }}. Nada muda até você salvar.{% endblocktranslate %}</div></div>{% endif %}
+<div class="with-aside"><div class="min-w-0 space-y-6">
+{% if form %}<section class="card" aria-labelledby="access-form"><h2 id="access-form" class="card-heading">{% translate "Papel e grupos" %}</h2>
+<form method="post" action="{% url 'web:access-edit' organization_id 'memberships' membership.pk %}" data-record-form data-warn-unsaved>{% csrf_token %}
+  {% include 'skeleton/web/components/form-errors.html' %}
+  {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}{% crud_form_fields form %}
+  <p class="helptext mt-3">{% translate "A mudança vale na hora." %}</p>
+  {% if confirm %}<input type="hidden" name="confirm" value="{{ confirm }}">
+  <div class="mt-5" role="status"><h3 class="card-heading">{% blocktranslate %}O que muda para {{ person }}{% endblocktranslate %}</h3><ul class="pending-list">{% for row in preview %}<li class="pending-item"><span class="pending-text"><span class="pending-title">{{ row.title }}</span>{% if row.detail %}<span class="pending-detail">{{ row.detail }}</span>{% endif %}</span>{{ row.kind|status_badge:row.text }}</li>{% empty %}<li class="pending-item"><span class="pending-text"><span class="pending-title">{% translate "Nada muda no que a pessoa pode fazer." %}</span></span></li>{% endfor %}</ul></div>{% endif %}
+  <div class="form-actions">{% if confirm or copied_from %}<a class="btn btn-secondary" href="{% url 'web:access-edit' organization_id 'memberships' membership.pk %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a>{% endif %}<button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name=confirm|yesno:"check,arrow-right" class="size-4" only %}{% if confirm or not has_access %}{% translate "Salvar papel e grupos" %}{% else %}{% translate "Ver o que muda" %}{% endif %}</button></div>
+</form></section>
+<section aria-labelledby="member-access"><h2 id="member-access" class="card-heading">{% blocktranslate %}O que {{ person }} pode fazer{% endblocktranslate %}</h2>
+{% if not has_access %}<p class="mb-3 text-sm/6 text-body">{% translate "Depois de salvar, cada aplicativo liberado aparece aqui, com a origem do acesso." %}</p>{% elif not sees_all %}<p class="mb-3 text-sm/6 text-body">{% translate "Ver alcança os registros que a pessoa cadastrou e os que foram compartilhados com ela, com um grupo dela ou com toda a organização." %}</p>{% endif %}
+{% include "skeleton/web/people/access-table.html" with links=True empty_message=_("Nada para permitir ainda.") empty_hint=_("Ligue um aplicativo para dar acesso a ele.") %}</section>
+{% else %}<section class="card" aria-labelledby="member-roles"><h2 id="member-roles" class="card-heading">{% translate "Papel e grupos" %}</h2><dl class="meta-list"><div><dt>{% translate "Papéis" %}</dt><dd>{{ roles_text|default:_("Nenhum") }}</dd></div><div><dt>{% translate "Grupos" %}</dt><dd>{{ groups_text|default:_("Nenhum") }}</dd></div></dl>{% if membership.is_active %}<p class="helptext mt-3">{% translate "Só quem administra os acessos muda papéis e grupos." %}</p>{% endif %}</section>{% endif %}
+</div>
+<aside class="min-w-0 space-y-4" aria-label="{% translate "Sobre a pessoa" %}">
+{% if tasks %}<section class="card"><h2 class="card-heading">{% translate "Tarefas abertas" %}</h2><ul class="pending-list">{% for task in tasks|slice:":5" %}<li class="pending-item"><span class="pending-text"><a class="pending-title" href="{% url 'flows:task' organization_id task.sysid %}">{{ task.step_label }}</a><span class="pending-detail">{{ task.number }}{% if task.due_at %}{% if task.number %} · {% endif %}{% translate "até" %} {{ task.due_at|moment:"date" }}{% endif %}</span></span>{% if task.overdue %}{{ "overdue"|status_badge }}{% endif %}</li>{% endfor %}</ul><p class="mt-3"><a class="btn btn-ghost btn-sm" href="{{ tasks_url }}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Passar para outra pessoa" %}</a></p></section>{% endif %}
+<section class="card"><h2 class="card-heading">{% translate "Vínculo" %}</h2><dl class="meta-list"><div><dt>{% translate "E-mail" %}</dt><dd class="break-all">{{ email }}</dd></div><div><dt>{% translate "Na organização desde" %}</dt><dd>{{ membership.created_at|moment:"date" }}</dd></div>{% if origin %}<div><dt>{% translate "Entrou por" %}</dt><dd>{{ origin }}</dd></div>{% endif %}</dl></section>
+{% if history %}<section class="card"><details><summary>{% translate "Mudanças de acesso" %}</summary><ul class="pending-list mt-3">{% for item in history %}<li class="pending-item"><span class="pending-text"><span class="pending-title">{{ item.text }}</span><span class="pending-detail">{% if item.who %}{% translate "Por" %} {{ item.who }}, {% endif %}{{ item.at|moment:"date" }}</span></span></li>{% endfor %}</ul>{% if can_view_audit %}<p class="mt-3"><a class="btn btn-ghost btn-sm" href="{% url 'web:audit' organization_id %}">{% include "skeleton/web/components/icon.html" with name="audit"|concept_icon class="size-4" only %}{% translate "Ver na Auditoria" %}</a></p>{% endif %}</details></section>{% endif %}
+</aside></div>
+{% endblock %}

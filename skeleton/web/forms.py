@@ -137,35 +137,16 @@ DEDICATED_LABELS = {
     "record_sysid": gettext_lazy("Registro"),
 }
 DEDICATED_HELP = {
-    ("memberships", "user"): gettext_lazy(
-        "E-mail da conta de quem já fez parte da organização. Para trazer alguém novo, envie um convite."
-    ),
-    ("invitations", "email"): gettext_lazy("A pessoa recebe o convite neste endereço."),
-    ("invitations", "name"): gettext_lazy(
-        "Opcional. Aparece nas listas e vira o nome da conta que a pessoa criar pelo convite; ela pode mudar."
-    ),
-    ("invitations", "role"): gettext_lazy("Papel que a pessoa recebe ao aceitar o convite."),
-    ("record-grants", "record_sysid"): gettext_lazy(
-        "Digite parte do nome do registro, na tabela escolhida, ou cole o identificador (UUID) dele."
-    ),
-    ("record-grants", "membership"): gettext_lazy("Vale quando a concessão é para uma pessoa."),
-    ("record-grants", "group"): gettext_lazy("Vale quando a concessão é para um grupo."),
-    ("record-grants", "role"): gettext_lazy("Vale quando a concessão é para um papel."),
+    ("record-grants", "record_sysid"): gettext_lazy("Digite parte do nome do registro, na tabela escolhida."),
 }
-DEDICATED_PLACEHOLDERS = {
-    ("memberships", "user"): "nome@empresa.com.br",
-    ("invitations", "email"): "nome@empresa.com.br",
-    ("invitations", "name"): "Ana Souza",
-}
-# Relations offered as a list of the organization's items (#948). The person of a new
-# membership is not listed (there is no global identity list): it is typed by e-mail (#1076).
+# Relations offered as a list of the organization's items (#948).
 CHOICE_LIMIT = 500
 SEARCH_THRESHOLD = 15
 GRANTEES = ("membership", "group", "role")
 GRANTEE_LABELS = {
-    "membership": gettext_lazy("Pessoa"),
-    "group": gettext_lazy("Grupo"),
-    "role": gettext_lazy("Papel"),
+    "membership": gettext_lazy("Uma pessoa"),
+    "group": gettext_lazy("Um grupo"),
+    "role": gettext_lazy("Um papel"),
 }
 
 
@@ -224,13 +205,13 @@ def _choice_field(field, choices):
 
 
 class RecordGrantForm(forms.Form):
-    """A record grant goes to one person, group or role (#948): "Conceder a" and the field it asks for.
+    """A record grant goes to one person, group or role (#948): "Para quem" and the field it asks for.
 
     The three targets stay fields of the form (without JavaScript all are shown); only the chosen
     one is kept, and it is required. The record is typed by its display name or its UUID (#1075):
     a name that finds one readable row of the chosen table becomes its UUID; several rows turn the
     field into the list of those rows to choose one; the service checks the row again on creation.
-    ``include_read`` also grants "Ler" with "Atualizar" or "Excluir" (#1075).
+    ``include_read`` also grants "Ver" with "Editar" or "Excluir" (#1075).
     """
 
     user = None
@@ -304,14 +285,14 @@ def _offer_relations(form, model, fields, *, user):
 
 def _record_grant_fields(form):
     form.fields["grantee"] = forms.ChoiceField(
-        label=gettext_lazy("Conceder a"),
+        label=gettext_lazy("Para quem"),
         choices=[(name, GRANTEE_LABELS[name]) for name in GRANTEES],
         initial="membership",
         widget=form_widgets.ChoiceCards(
             descriptions={
-                "membership": gettext_lazy("Uma pessoa da organização."),
-                "group": gettext_lazy("Todos os membros de um grupo."),
-                "role": gettext_lazy("Quem tem o papel, agora ou depois."),
+                "membership": gettext_lazy("Só ela recebe."),
+                "group": gettext_lazy("Todos do grupo recebem."),
+                "role": gettext_lazy("Quem tem o papel recebe, agora ou depois."),
             },
             icons={"membership": "user", "group": "users", "role": "key"},
         ),
@@ -326,68 +307,50 @@ def _record_grant_fields(form):
         help_text=record.help_text,
         widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false"}),
     )
-    action = form.fields["action"]
-    # Each action grants only itself (docs/access-control.md): "Atualizar" and "Excluir" do not
-    # show the record, so the form offers "Ler" with them, checked (#1075).
+    # Each action grants only itself (docs/access-control.md): "Editar" and "Excluir" do not
+    # show the record, so the form offers "Ver" with them, checked (#1075).
     form.fields["action"] = forms.ChoiceField(
-        label=action.label,
-        choices=[(value, label) for value, label in action.choices if value != ""],
+        label=gettext_lazy("O que pode fazer"),
+        choices=[
+            ("read", gettext_lazy("Ver")),
+            ("update", gettext_lazy("Editar")),
+            ("delete", gettext_lazy("Excluir")),
+        ],
         initial="read",
-        widget=form_widgets.ChoiceCards(
-            descriptions={
-                "read": gettext_lazy("Ver o registro."),
-                "update": gettext_lazy("Alterar o registro. Para vê-lo, é preciso também Ler."),
-                "delete": gettext_lazy("Excluir o registro. Para vê-lo, é preciso também Ler."),
-            },
-            icons={"read": "eye", "update": "pencil", "delete": "trash"},
-        ),
+        widget=form_widgets.ChoiceCards(icons={"read": "eye", "update": "pencil", "delete": "trash"}),
     )
     form.fields["include_read"] = form_widgets.show_when(
         forms.BooleanField(
-            label=gettext_lazy("Conceder também Ler"),
+            label=gettext_lazy("Também deixar ver o registro"),
             required=False,
             initial=True,
-            help_text=gettext_lazy(
-                "Vale para Atualizar e Excluir: sem Ler, a pessoa não vê o registro nas telas para alterá-lo"
-                " ou excluí-lo."
-            ),
+            help_text=gettext_lazy("Sem ver o registro, a pessoa não o encontra nas telas."),
         ),
         "action",
         "update",
         "delete",
     )
     form.order_fields(["table", "record_sysid", "grantee", *GRANTEES, "action", "include_read"])
-
-
-def dedicated_form(resource, *, user, data=None, instance=None):
-    model, fields = dedicated_model(resource)
-    if resource == "memberships" and instance is not None:
-        fields = ("is_active",)
-    base = RecordGrantForm if resource == "record-grants" and instance is None else forms.Form
-    form = explicit_form(
-        model, fields, user=user, data=data, instance=instance, revision=instance is not None, base=base
+    form.sections = (
+        (gettext_lazy("Registro"), (("table", 5), ("record_sysid", 7))),
+        (gettext_lazy("Acesso"), ("grantee", *((name, 12) for name in GRANTEES), "action", "include_read")),
     )
-    if resource == "memberships" and instance is None:
-        # The account by e-mail (#1076); a UUID is still accepted. The view resolves it.
-        form.fields["user"] = forms.CharField(
-            max_length=254,
-            widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false", "autocapitalize": "none"}),
-        )
+
+
+def dedicated_form(resource, *, user, data=None):
+    """The form of one link of the access area; people, groups and roles have their own (#1485)."""
+    model, fields = dedicated_model(resource)
+    base = RecordGrantForm if resource == "record-grants" else forms.Form
+    form = explicit_form(model, fields, user=user, data=data, base=base)
     for name in fields:
         form.fields[name].label = dedicated_label(model, name)
         help_text = DEDICATED_HELP.get((resource, name))
         if help_text:
             form.fields[name].help_text = help_text
-        placeholder = DEDICATED_PLACEHOLDERS.get((resource, name))
-        if placeholder:
-            form.fields[name].widget.attrs["placeholder"] = placeholder
-    if instance is None:
-        if resource == "memberships":
-            form.fields["user"].label = gettext_lazy("E-mail da pessoa")
-        _offer_relations(form, model, fields, user=user)
-        if resource == "record-grants":
-            _record_grant_fields(form)
-            form.user = user
+    _offer_relations(form, model, fields, user=user)
+    if resource == "record-grants":
+        _record_grant_fields(form)
+        form.user = user
     return form
 
 

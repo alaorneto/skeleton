@@ -1,0 +1,12 @@
+{% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header mb-4! sm:mb-5!">
+  <div class="min-w-0">{% include "skeleton/web/components/settings-eyebrow.html" %}<h1>{{ title }}</h1><p class="page-description">{% translate "O que cada papel permite. Uma pessoa recebe papéis direto ou por grupo." %}</p></div>
+  <nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'web:access-create' organization_id 'roles' %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Novo papel" %}</a></nav>
+</div>
+{% include "skeleton/web/components/settings-tabs.html" %}
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Papel" %}</th><th scope="col" class="col-num">{% translate "Pessoas" %}</th><th scope="col" class="col-num">{% translate "Grupos" %}</th><th scope="col">{% translate "Origem" %}</th></tr></thead><tbody>
+{% for row in rows %}<tr><td data-label="{% translate "Papel" %}"><a class="cell-primary" href="{% url 'web:access-edit' organization_id 'roles' row.record.pk %}">{{ row.record.name }}</a><span class="cell-secondary">{{ row.line }}</span></td><td data-label="{% translate "Pessoas" %}" class="col-num">{{ row.record.people }}</td><td data-label="{% translate "Grupos" %}" class="col-num">{{ row.record.groups }}</td><td data-label="{% translate "Origem" %}">{{ row.origin }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum papel ainda.") hint=_("Crie um papel para dizer o que as pessoas podem fazer.") icon="roles"|concept_icon %}{% endfor %}</tbody></table></div>
+{% include 'skeleton/web/pagination.html' %}
+{% endblock %}

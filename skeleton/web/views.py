@@ -5,7 +5,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.http import Http404
+from django.http import Http404, HttpResponseNotAllowed
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.translation import gettext, gettext_lazy
@@ -14,12 +14,10 @@ from django.views.decorators.http import require_http_methods
 
 from skeleton.access import services as access_services
 from skeleton.access.capabilities import (
-    INVITATIONS_MANAGE,
-    capabilities_for,
     resource_capability,
 )
 from skeleton.access.policies import require_record_action
-from skeleton.access.resources import LINKS, create_resource, dedicated_model, delete_resource, update_resource
+from skeleton.access.resources import create_resource, dedicated_model, delete_resource
 from skeleton.common.exceptions import ConcurrentUpdate, LiveReferencesExist, ManagedRecord, RecordSealed
 from skeleton.records.dedicated import dedicated_input
 from skeleton.records.services import (
@@ -565,14 +563,12 @@ def member_limit_meter(organization_id):
 def _offered_by(resource, item):
     """ "Oferecido por <app>" for what an app's access profile manages (#1059); "" otherwise.
 
-    The marker of a managed role or group, of a managed role's table permission and of a managed
-    group's role: those rows change only by the reconciliation, so the list offers no action on them.
+    The marker of a managed role's table permission and of a managed group's role: those rows
+    change only by the reconciliation, so the list offers no action on them.
     """
     from skeleton.access.profiles import managed_label
 
     app_label = {
-        "roles": lambda: item.managed_by_app,
-        "groups": lambda: item.managed_by_app,
         "table-permissions": lambda: item.role.managed_by_app,
         "group-roles": lambda: item.group.managed_by_app,
     }.get(resource, lambda: None)()
@@ -581,61 +577,61 @@ def _offered_by(resource, item):
     return gettext("Oferecido por %(app)s") % {"app": managed_label(app_label)}
 
 
-def _access_value(item, name, record_labels):
-    """One column of an access list: the record by its name (#1075), a choice by its label and a
-    person by name and e-mail (#1076)."""
+def _access_value(item, name):
+    """One column of an access list: a choice by its label and a person by name and e-mail (#1076)."""
     from skeleton.web.people import person_label
 
-    if name == "record_sysid":
-        return record_labels.get((item.table_id, item.record_sysid), str(item.record_sysid))
     if item._meta.get_field(name).choices:
         return getattr(item, f"get_{name}_display")()
     value = getattr(item, name)
-    if name == "user" and value is not None:
-        return person_label(value)
     if name == "membership" and value is not None:
         return person_label(value.user)
-    if name == "email" and getattr(item, "name", ""):
-        return f"{item.name} ({value})"  # An invitation with the invited person's name.
     return value
 
 
+def _access_page(resource, operation):
+    """The page of a resource with its own screen (#1485); ``None`` for the lists of single links."""
+    from skeleton.web import people_views, role_views
+
+    return {
+        ("memberships", "list"): people_views.member_list,
+        ("invitations", "list"): people_views.invitation_list,
+        ("groups", "list"): role_views.group_list,
+        ("roles", "list"): role_views.role_list,
+        ("record-grants", "list"): role_views.grant_list,
+        ("memberships", "edit"): people_views.member_page,
+        ("groups", "edit"): role_views.group_page,
+        ("roles", "edit"): role_views.role_page,
+        ("invitations", "new"): people_views.invite,
+        ("groups", "new"): role_views.group_page,
+        ("roles", "new"): role_views.role_page,
+        ("memberships", "delete"): people_views.member_remove,
+        ("record-grants", "delete"): role_views.grant_revoke,
+    }.get((resource, operation))
+
+
 @tenant_page(capability=access_capability)
+@require_http_methods(["GET", "POST"])
 def access_list(request, organization_id, resource):
+    """A list of the access area; the single links (roles of members, people of groups...) share this one."""
     model, fields = dedicated_model(resource)
+    page = _access_page(resource, "list")
+    if request.method == "POST" and resource != "memberships":  # Only the member list searches by POST.
+        return HttpResponseNotAllowed(["GET"])
+    if page is not None:
+        return page(request, organization_id)
     queryset = model.objects.order_by("created_at", "sysid")
     relations = [name for name in fields if model._meta.get_field(name).is_relation]
     if "membership" in relations:
         relations.append("membership__user__profile")  # The person by name and e-mail (#302, #1076).
-    if "user" in relations:
-        relations.append("user__profile")
-    if relations:
-        queryset = queryset.select_related(*relations)
-    rows = pagination(request, queryset)
-    # The item's name comes first and its code goes on the second line (#767, rule 1 of the tables).
-    coded = "code" in fields and "name" in fields
+    rows = pagination(request, queryset.select_related(*relations))
     labels = {name: dedicated_label(model, name) for name in fields}
-    shown = ("name", *(name for name in fields if name not in ("code", "name"))) if coded else tuple(fields)
-    if resource == "invitations":
-        # The invited person by name and e-mail in one column (#1076).
-        shown = tuple(name for name in shown if name != "name")
-        labels["email"] = gettext("Pessoa")
-    grants = resource == "record-grants"
-    record_labels = {}
-    if grants:
-        # The record by its display name, then its table; the UUID goes on the second line (#1075).
-        from skeleton.access.record_targets import grant_record_labels
-
-        shown = ("record_sysid", *(name for name in fields if name != "record_sysid"))
-        record_labels = grant_record_labels(((item.table, item.record_sysid) for item in rows), user=request.user)
     rows.object_list = [
         {
             "sysid": item.sysid,
-            "secondary": item.code if coded else item.record_sysid if grants else item.sysid,
+            "secondary": item.sysid,
             "revision": item.revision,
-            "cells": [
-                {**_cell(_access_value(item, name, record_labels), name), "label": labels[name]} for name in shown
-            ],
+            "cells": [{**_cell(_access_value(item, name), name), "label": labels[name]} for name in fields],
             "offered_by": _offered_by(resource, item),
         }
         for item in rows
@@ -645,13 +641,11 @@ def access_list(request, organization_id, resource):
         "skeleton/web/access_list.html",
         {
             "title": get_spec(model._meta.label_lower).label,
-            "headings": [labels[name] for name in shown],
+            "headings": [labels[name] for name in fields],
             "rows": rows,
             "organization_id": organization_id,
             "resource": resource,
-            "is_link": resource in LINKS,
             "create_label": ACCESS_FORM_TEXTS[resource][0],
-            "meter": member_limit_meter(organization_id) if resource in ("memberships", "invitations") else None,
         },
     )
 
@@ -660,17 +654,16 @@ def access_list(request, organization_id, resource):
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def access_edit(request, organization_id, resource, sysid=None):
-    model, fields = dedicated_model(resource)
-    item = None
+    dedicated_model(resource)  # An unknown resource is 404 before anything else.
+    page = _access_page(resource, "edit" if sysid else "new")
+    if page is not None:
+        return page(request, organization_id, sysid) if sysid else page(request, organization_id)
     if sysid:
-        if resource in LINKS or resource == "invitations":
-            raise Http404
-        item = _form_record(request, model.objects.filter(pk=sysid))
-        if item is None:
-            raise Http404
-    form = dedicated_form(
-        resource, user=request.user, data=request.POST if request.method == "POST" else None, instance=item
-    )
+        raise Http404
+    if resource == "memberships":
+        # Who never belonged here comes in by an invitation, which also brings back who left (#1485).
+        return redirect("web:access-create", organization_id=organization_id, resource="invitations")
+    form = dedicated_form(resource, user=request.user, data=request.POST if request.method == "POST" else None)
     status = 200
     if request.method == "POST":
         allowed = set(form.fields) | {"csrfmiddlewaretoken"}
@@ -679,23 +672,16 @@ def access_edit(request, organization_id, resource, sysid=None):
             status = 400
         elif form.is_valid():
             try:
-                if item:
-                    check_html_revision(form, item)
                 cleaned = dict(form.cleaned_data)
                 include_read = cleaned.pop("include_read", False)
-                if resource == "memberships" and item is None:
-                    cleaned["user"] = _member_identity(cleaned["user"], user=request.user)
-                # A savepoint: a refusal after the first write (the "Ler" of a grant) leaves nothing.
+                # A savepoint: a refusal after the first write (the "Ver" of a grant) leaves nothing.
                 with transaction.atomic():
-                    values = dedicated_input(resource, wire_values(cleaned), user=request.user, creating=item is None)
-                    if item:
-                        saved = update_resource(resource, item, user=request.user, data=values)
-                    else:
-                        saved = create_resource(resource, user=request.user, data=values, request=request)
+                    values = dedicated_input(resource, wire_values(cleaned), user=request.user, creating=True)
+                    saved = create_resource(resource, user=request.user, data=values, request=request)
                     if resource == "record-grants":
                         _record_grant_done(request, saved, values, include_read=include_read)
                     else:
-                        messages.success(request, _access_done(resource, saved, editing=item is not None))
+                        messages.success(request, _access_done(resource, saved))
                 return redirect("web:access-list", organization_id=organization_id, resource=resource)
             except (
                 ValidationError,
@@ -708,70 +694,31 @@ def access_edit(request, organization_id, resource, sysid=None):
                 status = form_error(form, exc)
         else:
             status = 400
-    title, submit_label = _access_form_texts(resource, editing=item is not None)
-    description, actions = "", []
-    if resource == "memberships" and item is None:
-        # "Adicionar pessoa" takes someone who already belonged here; anyone else gets an invitation (#1076).
-        description = gettext(
-            "Adicione pelo e-mail quem já fez parte da organização. Para trazer alguém novo, envie um convite."
-        )
-        if INVITATIONS_MANAGE in capabilities_for(request.user):
-            actions = [
-                {
-                    "url": reverse(
-                        "web:access-create", kwargs={"organization_id": organization_id, "resource": "invitations"}
-                    ),
-                    "label": gettext("Convidar pessoa"),
-                    "kind": "secondary",
-                    "icon": "envelope",
-                }
-            ]
+    title, submit_label = ACCESS_FORM_TEXTS[resource]
+    list_url = reverse("web:access-list", kwargs={"organization_id": organization_id, "resource": resource})
+    grants = resource == "record-grants"
     return render(
         request,
         "skeleton/web/form.html",
         {
             "title": title,
-            "description": description,
-            "actions": actions,
+            "description": gettext("Vale só para o registro escolhido.") if grants else "",
             "submit_label": submit_label,
             "form": form,
             "organization_id": organization_id,
-            "cancel_url": reverse("web:access-list", kwargs={"organization_id": organization_id, "resource": resource}),
+            "cancel_url": list_url,
+            "breadcrumbs": [{"label": gettext("Acessos a um registro"), "url": list_url}, {"label": title}]
+            if grants
+            else [],
         },
         status=status,
     )
 
 
-def _member_identity(value, *, user):
-    """The account of "Adicionar pessoa": a UUID as before, or an e-mail resolved without telling
-    whether it has an account elsewhere (``member_by_email``, #1076)."""
-    from uuid import UUID
-
-    try:
-        return str(UUID(str(value).strip()))
-    except ValueError:
-        return str(access_services.member_by_email(str(value).strip(), user=user).pk)
-
-
-def _access_done(resource, item, *, editing):
-    """The success message of an access form, naming what was done (#1076)."""
+def _access_done(resource, item):
+    """The success message of the form of one link, naming what was done (#1076)."""
     from skeleton.web.people import person_label
 
-    if resource == "memberships":
-        person = person_label(item.user)
-        if editing:
-            return gettext("Vínculo de %(person)s salvo.") % {"person": person}
-        return gettext("%(person)s agora faz parte da organização.") % {"person": person}
-    if resource == "invitations":
-        return gettext("Convite enviado para %(email)s.") % {"email": item.email}
-    if resource in ("roles", "groups"):
-        texts = {
-            ("roles", False): gettext("Papel %(name)s criado."),
-            ("roles", True): gettext("Papel %(name)s salvo."),
-            ("groups", False): gettext("Grupo %(name)s criado."),
-            ("groups", True): gettext("Grupo %(name)s salvo."),
-        }
-        return texts[(resource, editing)] % {"name": item.name}
     if resource == "member-roles":
         return gettext("Papel %(role)s atribuído a %(person)s.") % {
             "role": item.role.name,
@@ -787,27 +734,26 @@ def _access_done(resource, item, *, editing):
             "role": item.role.name,
             "group": item.group.name,
         }
-    if resource == "table-permissions":
-        return gettext("Permissão %(action)s em %(table)s concedida ao papel %(role)s.") % {
-            "action": item.get_action_display(),
-            "table": item.table.label,
-            "role": item.role.name,
-        }
-    return gettext("Operação concluída.")
+    return gettext("Permissão %(action)s em %(table)s concedida ao papel %(role)s.") % {
+        "action": item.get_action_display(),
+        "table": item.table.label,
+        "role": item.role.name,
+    }
 
 
 def _record_grant_done(request, grant, values, *, include_read):
-    """After a record grant (#1075): "Ler" too when asked, a message naming what was granted, and
+    """After a record grant (#1075): "Ver" too when asked, a message naming what was granted, and
     a note when the record refers to rows of other tables, which the grant does not reach.
 
-    "Ler" goes through the same service and authorization as the grant itself, in the same
+    "Ver" goes through the same service and authorization as the grant itself, in the same
     transaction, and is skipped when the grantee already has it.
     """
     from skeleton.access.models import Action, RecordGrant
+    from skeleton.access.overview import actions_text
     from skeleton.access.record_targets import grant_record_labels, linked_tables
     from skeleton.web.people import person_label
 
-    actions = [grant.get_action_display()]
+    actions = {grant.action}
     if include_read and grant.action != Action.READ:
         if not RecordGrant.objects.filter(
             table_id=grant.table_id,
@@ -818,7 +764,7 @@ def _record_grant_done(request, grant, values, *, include_read):
             role_id=grant.role_id,
         ).exists():
             create_resource("record-grants", user=request.user, data={**values, "action": Action.READ})
-        actions.insert(0, str(Action.READ.label))
+        actions.add(Action.READ)
     if grant.membership_id:
         grantee = person_label(grant.membership.user)
     else:
@@ -826,15 +772,15 @@ def _record_grant_done(request, grant, values, *, include_read):
     record = grant_record_labels([(grant.table, grant.record_sysid)], user=request.user).get(
         (grant.table_id, grant.record_sysid), str(grant.record_sysid)
     )
-    texts = {"grantee": grantee, "actions": ", ".join(actions), "record": record, "table": grant.table.label}
-    messages.success(request, gettext("Acesso concedido a %(grantee)s: %(actions)s em %(record)s (%(table)s).") % texts)
+    texts = {"grantee": grantee, "actions": actions_text(actions), "record": record, "table": grant.table.label}
+    messages.success(request, gettext("%(grantee)s agora tem acesso a %(record)s (%(table)s): %(actions)s.") % texts)
     linked = linked_tables(grant.table, grant.record_sysid, user=request.user)
     if linked:
         messages.info(
             request,
             gettext(
-                "%(record)s se liga a registros de %(tables)s. A concessão vale só para este registro: se for"
-                " preciso acessar aqueles, conceda o acesso a eles também."
+                "%(record)s se liga a registros de %(tables)s. O acesso vale só para este registro: se for preciso"
+                " ver aqueles, dê o acesso a eles também."
             )
             % {"record": record, "tables": ", ".join(linked)},
         )
@@ -842,26 +788,12 @@ def _record_grant_done(request, grant, values, *, include_read):
 
 # Title and button of each access form (#957): the object is named, and the button says what it does.
 ACCESS_FORM_TEXTS = {
-    "memberships": (gettext_lazy("Adicionar pessoa"), gettext_lazy("Adicionar pessoa")),
-    "roles": (gettext_lazy("Novo papel"), gettext_lazy("Criar papel")),
-    "groups": (gettext_lazy("Novo grupo"), gettext_lazy("Criar grupo")),
-    "invitations": (gettext_lazy("Convidar pessoa"), gettext_lazy("Enviar convite")),
     "member-roles": (gettext_lazy("Atribuir papel a uma pessoa"), gettext_lazy("Atribuir papel")),
     "group-members": (gettext_lazy("Adicionar pessoa a um grupo"), gettext_lazy("Adicionar ao grupo")),
     "group-roles": (gettext_lazy("Atribuir papel a um grupo"), gettext_lazy("Atribuir papel")),
     "table-permissions": (gettext_lazy("Nova permissão de tabela"), gettext_lazy("Conceder permissão")),
-    "record-grants": (gettext_lazy("Nova concessão de registro"), gettext_lazy("Conceder acesso")),
+    "record-grants": (gettext_lazy("Dar acesso a um registro"), gettext_lazy("Dar acesso")),
 }
-ACCESS_EDIT_TEXTS = {
-    "memberships": (gettext_lazy("Editar vínculo"), gettext_lazy("Salvar vínculo")),
-    "roles": (gettext_lazy("Editar papel"), gettext_lazy("Salvar papel")),
-    "groups": (gettext_lazy("Editar grupo"), gettext_lazy("Salvar grupo")),
-}
-
-
-def _access_form_texts(resource, *, editing):
-    texts = ACCESS_EDIT_TEXTS if editing else ACCESS_FORM_TEXTS
-    return texts.get(resource, (gettext_lazy("Editar"), gettext_lazy("Salvar alterações")))
 
 
 @tenant_page(capability=access_capability)
@@ -869,6 +801,13 @@ def _access_form_texts(resource, *, editing):
 @transaction.atomic
 def access_delete(request, organization_id, resource, sysid):
     model, _ = dedicated_model(resource)
+    if resource in ("roles", "groups"):
+        from skeleton.web.role_views import set_remove
+
+        return set_remove(request, organization_id, resource, sysid)
+    page = _access_page(resource, "delete")
+    if page is not None:
+        return page(request, organization_id, sysid)
     item = _form_record(request, model.objects.filter(pk=sysid))
     if item is None:
         raise Http404
@@ -917,33 +856,14 @@ def access_delete(request, organization_id, resource, sysid):
     )
 
 
-def _access_delete_texts(resource, item=None):
-    """Title, button and consequence of removing one access resource (#771); the invitation names
-    its e-mail (#1076)."""
-    if resource == "memberships":
-        return (
-            gettext("Remover pessoa"),
-            gettext("Remover pessoa"),
-            gettext("A pessoa perde o acesso a esta organização e aos dados dela na hora."),
-        )
+def _access_delete_texts(resource, item):
+    """Title, button and consequence of taking back an invitation (named by its e-mail, #1076) or a link (#771)."""
     if resource == "invitations":
         return (
             gettext("Revogar convite"),
             gettext("Revogar convite"),
             gettext("O link do convite para %(email)s deixa de funcionar. Para convidar de novo, envie outro convite.")
-            % {"email": getattr(item, "email", "")},
-        )
-    if resource == "roles":
-        return (
-            gettext("Remover papel"),
-            gettext("Remover papel"),
-            gettext("Quem recebia acesso por este papel deixa de recebê-lo."),
-        )
-    if resource == "groups":
-        return (
-            gettext("Remover grupo"),
-            gettext("Remover grupo"),
-            gettext("Os membros do grupo deixam de receber o acesso concedido a ele."),
+            % {"email": item.email},
         )
     return (
         gettext("Revogar acesso"),
