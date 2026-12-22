@@ -118,10 +118,15 @@ svg[data-icon] {
   :is(input, select, textarea):hover:not(:disabled, :focus) {
     border-color: var(--color-default-strong);
   }
+  /* Em foco, a própria borda passa a 2 px (#1502): 1 px de sombra colado a ela, sem mudar o tamanho. */
   :is(input, select, textarea):focus-visible {
-    border-color: var(--color-brand);
-    box-shadow: 0 0 0 2px var(--color-neutral-primary-soft), 0 0 0 4px var(--color-focus);
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 1px var(--color-focus);
     outline: 2px solid transparent;
+  }
+  /* Sem borda própria para reforçar: o anel afastado, como nos botões. */
+  input:is([type="checkbox"], [type="radio"], [type="range"], [type="color"]):focus-visible {
+    box-shadow: 0 0 0 2px var(--color-neutral-primary-soft), 0 0 0 4px var(--color-focus);
   }
   :is(input, select, textarea):disabled {
     @apply cursor-not-allowed border-default bg-disabled text-fg-disabled shadow-none;
@@ -130,6 +135,10 @@ svg[data-icon] {
     border-color: var(--color-danger);
   }
   :is(input, select, textarea)[aria-invalid="true"]:focus-visible {
+    border-color: var(--color-danger);
+    box-shadow: 0 0 0 1px var(--color-danger);
+  }
+  input:is([type="checkbox"], [type="radio"])[aria-invalid="true"]:focus-visible {
     box-shadow: 0 0 0 2px var(--color-neutral-primary-soft), 0 0 0 4px var(--color-danger);
   }
   select:not([multiple], [size]) {
@@ -269,7 +278,8 @@ svg[data-icon] {
     @apply mt-1 font-mono text-xs/5 break-all text-body-subtle;
   }
 
-  /* Menu "…" de ações raras (#1261): <details class="more-menu">, sem script. */
+  /* Menu "…" de ações raras (#1261): <details class="more-menu">, sem script. O painel tem a largura
+     do maior item, cada um em uma linha (#1502), até o limite da janela. */
   .more-menu {
     @apply relative;
     & > summary {
@@ -277,12 +287,24 @@ svg[data-icon] {
     }
   }
   .more-menu-panel {
-    @apply absolute end-0 top-full z-40 mt-1.5 flex min-w-56 flex-col gap-1 rounded-card border border-default bg-neutral-primary-soft p-2 shadow-pop;
+    @apply absolute end-0 top-full z-40 mt-1.5 flex w-max max-w-[calc(100vw-2rem)] min-w-56 flex-col gap-1 rounded-card border border-default bg-neutral-primary-soft p-2 shadow-pop;
     & form {
       @apply contents;
     }
     & button.nav-link {
       @apply w-full cursor-pointer border-0 bg-transparent text-start;
+    }
+  }
+
+  /* No celular, o botão pode ficar em qualquer ponto da barra: o painel se prende à barra inteira e
+     nunca sai da tela (#1502). */
+  .toolbar:has(> .more-menu) {
+    @apply max-sm:relative;
+    & > .more-menu {
+      @apply max-sm:static;
+    }
+    & > .more-menu > .more-menu-panel {
+      @apply max-sm:start-0 max-sm:w-auto max-sm:max-w-none;
     }
   }
 
@@ -1726,11 +1748,14 @@ svg[data-icon] {
       border-color: var(--color-default-strong);
     }
     &:focus-within {
-      border-color: var(--color-brand);
-      box-shadow: 0 0 0 2px var(--color-neutral-primary-soft), 0 0 0 4px var(--color-focus);
+      border-color: var(--color-focus);
+      box-shadow: 0 0 0 1px var(--color-focus);
     }
     &:has(> .combobox-input[aria-invalid="true"]) {
       border-color: var(--color-danger);
+      &:focus-within {
+        box-shadow: 0 0 0 1px var(--color-danger);
+      }
     }
     &:has(> .combobox-input:disabled) {
       @apply cursor-not-allowed border-default bg-disabled shadow-none;

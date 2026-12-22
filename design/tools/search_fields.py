@@ -255,8 +255,6 @@ def live_search(s: Script, icons, parent, atoms) -> dict:
                 width=FIELD_W,
                 height=40,
             )
-            if focused:
-                focus_ring(s, control)
             icon(s, icons, control, "search", 16, "Secundário", layer="Lupa")
             if many and state in ("Escolhidos", "Escolhendo"):
                 for name in ("Ana Exemplo", "Bruno Demonstração"):
@@ -401,8 +399,6 @@ def markdown_editor(s: Script, icons, parent, atoms) -> dict:
                 clip=True,
                 sizing=("fill", "hug"),
             )
-            if state == "Foco":
-                focus_ring(s, control)
             bar = box(
                 s,
                 control,
