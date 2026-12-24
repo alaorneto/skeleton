@@ -1305,13 +1305,23 @@ enhancer(root => { for (const form of within(root, "form[data-warn-unsaved]")) {
 // screen readers, sent with the form) and lies over the drawing, transparent; only digits go in.
 // It takes no digit beyond its places. Where the server also accepts a recovery code (8 digits), it sends
 // data-otp-recovery/-app, the labels of a button that changes the field to two groups of four and back
-// (#1523). Without JavaScript, the tall field itself, with the maxlength of the longest code.
+// (#1523). A refused code is not sent back into the places: the field opens empty for another one, and the
+// error leaves with its first digit (or with the button), since it says nothing about the new code.
+// Without JavaScript, the tall field itself, with the maxlength of the longest code.
 enhancer(root => { for (const input of within(root, "input[data-otp]")) {
   const size = Number(input.dataset.otp) || 6;
   const longest = Number(input.getAttribute("maxlength")) || size;
   const {otpRecovery, otpApp} = input.dataset;
   // A recovery code sent back with an error keeps its own places.
   let recovery = Boolean(otpRecovery) && input.value.replace(/\D/g, "").length > size;
+  const note = input.parentElement.querySelector(":scope > .errorlist, :scope > .helptext");
+  if (input.getAttribute("aria-invalid") === "true") input.value = "";
+  // The message only turns invisible (site.css), so the page does not move under the person typing.
+  const forgive = () => {
+    if (input.getAttribute("aria-invalid") !== "true") return;
+    input.removeAttribute("aria-invalid");
+    input.removeAttribute("aria-describedby");
+  };
   // The limit is counted in digits below: a pasted "123 456" would lose its last one to maxlength.
   input.removeAttribute("maxlength");
   const box = document.createElement("div");
@@ -1349,6 +1359,7 @@ enhancer(root => { for (const input of within(root, "input[data-otp]")) {
     });
   };
   for (const name of ["input", "focus", "blur"]) input.addEventListener(name, draw);
+  input.addEventListener("input", () => { if (input.value) forgive(); });
   // The caret is not drawn: it always stays at the end, where the next digit goes.
   const toEnd = () => input.setSelectionRange(input.value.length, input.value.length);
   input.addEventListener("keyup", toEnd);
@@ -1362,12 +1373,13 @@ enhancer(root => { for (const input of within(root, "input[data-otp]")) {
     button.addEventListener("click", () => {
       recovery = !recovery;
       input.value = "";
+      forgive();
       name();
       draw();
       input.focus();
     });
     name();
-    box.after(button);
+    (note || box).after(button);
   }
   draw();
 } });

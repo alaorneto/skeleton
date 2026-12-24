@@ -1563,6 +1563,10 @@ svg[data-icon] {
   .error-summary:focus-visible {
     outline-color: var(--color-danger);
   }
+  /* O resumo e os campos são irmãos no formulário: sem este espaço, o rótulo encosta na caixa (#1523). */
+  .error-summary + .form-stack {
+    @apply mt-5;
+  }
   .confirmation {
     @apply rounded-base border border-warning-subtle border-s-4 border-s-warning bg-warning-soft px-4 py-3.5 text-sm/5 text-fg-warning;
   }
@@ -2778,12 +2782,20 @@ svg[data-icon] {
     & .errorlist {
       @apply mx-auto max-w-sm;
     }
+    & .errorlist > li {
+      @apply justify-center;
+    }
+    /* O erro é do código anterior: some quando o site.js tira o aria-invalid, sem mexer na altura. */
+    &:has(.otp-input:not([aria-invalid="true"])) .errorlist {
+      @apply invisible;
+    }
   }
   input.otp-input {
     @apply mx-auto h-16 max-w-72 text-center font-mono text-3xl tracking-[0.35em] sm:text-3xl;
   }
   .otp {
-    @apply relative mx-auto my-1 w-fit max-w-full rounded-base px-1 py-1 sm:px-3;
+    /* 6 px a menos que a coluna: é o que o anel de foco (3 px de cada lado) ocupa por fora. */
+    @apply relative mx-auto my-2 w-fit max-w-[calc(100%-0.375rem)] rounded-base px-1 py-1 sm:px-3;
     &:focus-within {
       box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-brand) 22%, transparent);
     }

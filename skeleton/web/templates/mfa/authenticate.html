@@ -1,10 +1,11 @@
 {% extends "mfa/base_entrance.html" %}
 {% load i18n %}{% comment %}O segundo fator da entrada (#1490), no lugar da página do allauth. "Perdi o celular" é texto fixo,
-igual para todos: não diz se a conta tem códigos de recuperação, quantos restam nem quem administra o sistema.{% endcomment %}
+igual para todos: não diz se a conta tem códigos de recuperação, quantos restam nem quem administra o sistema.
+Um só campo: o erro sai uma vez, sob ele (form-fields.html), sem o resumo do topo (#1523).{% endcomment %}
 {% block head_title %}{% translate "Autenticação em dois fatores" %}{% endblock %}
 {% block content %}
 <div class="mb-6"><h1>{% translate "Autenticação em dois fatores" %}</h1></div>
-<form method="post" action="{% url 'mfa_authenticate' %}">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" with hide_marks=True %}
+<form method="post" action="{% url 'mfa_authenticate' %}">{% csrf_token %}{% include "skeleton/web/components/form-fields.html" with hide_marks=True %}
 <button type="submit" class="btn btn-primary mt-6 w-full">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% translate "Entrar" %}</button></form>
 <form method="post" action="{% url 'account_logout' %}" class="mt-3">{% csrf_token %}<input type="hidden" name="next" value="{% url 'account_login' %}"><button type="submit" class="btn btn-secondary w-full">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</button></form>
 <details class="mt-6 rounded-base border border-default bg-neutral-secondary-soft px-4 py-3" data-lost-phone><summary>{% translate "Perdi o celular" %}</summary><p class="mt-3 text-sm/6">{% translate "Digite acima um dos códigos de recuperação que você guardou. Cada um vale uma vez. Se não tem nenhum, peça a quem administra o sistema para redefinir seus dois fatores." %}</p></details>

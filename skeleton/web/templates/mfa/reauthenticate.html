@@ -1,10 +1,11 @@
 {% extends "account/base_reauthenticate.html" %}
-{% load i18n %}{% comment %}Só com o fundo e o cartão, sem cabeçalho nem rodapé (#1136).{% endcomment %}
+{% load i18n %}{% comment %}Só com o fundo e o cartão, sem cabeçalho nem rodapé (#1136).
+Um só campo: o erro sai uma vez, sob ele (form-fields.html), sem o resumo do topo (#1523).{% endcomment %}
 {% block app_header %}{% endblock %}
 {% block app_footer %}{% endblock %}
 {% block entrance_height %}flex-1{% endblock %}
 {% block reauthenticate_reason %}{% translate "Digite um código para continuar. É uma proteção para mudanças de segurança." %}{% endblock %}
 {% block reauthenticate_content %}
-<form method="post" action="{% url 'mfa_reauthenticate' %}">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" with hide_marks=True %}{{ redirect_field }}
+<form method="post" action="{% url 'mfa_reauthenticate' %}">{% csrf_token %}{% include "skeleton/web/components/form-fields.html" with hide_marks=True %}{{ redirect_field }}
 <button type="submit" class="btn btn-primary mt-6 w-full">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Confirmar código" %}</button></form>
 {% endblock %}
