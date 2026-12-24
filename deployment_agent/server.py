@@ -552,9 +552,9 @@ class ControlHandler(QuietHandler):
         return node_entry.joined_exchange(self.server.service, body)
 
     def _cluster_restart(self, body: JSON) -> JSON:
-        if body:
+        if set(body) - {"revision"}:
             raise AgentError("unknown_fields")
-        return self.server.service.cluster_restart()
+        return self.server.service.cluster_restart(**body)
 
     POST_ROUTES: dict[str, Callable[["ControlHandler", JSON], JSON]] = {
         "/status-ticket": _status_ticket,
@@ -793,9 +793,15 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
         if seeded[0] != coordinator.epoch:
             instance_config.seed(service)
             seeded[0] = coordinator.epoch
+        if coordinator.transport_key() is None:
+            from .source_tokens import publish_transport_key
+
+            publish_transport_key(service)  # Without it no follower can prove a request (#1531).
         joins.settle(service)
         rotation.follow(service)
         rotation.advance(service)
+        if not instance_config.behind(service) and not follower.config_problem:
+            return  # The lock at every tick would refuse, by chance, what a person asks at that moment.
         try:
             with deployment_lock(service.store.root):  # Never in the middle of an operation or a restart.
                 instance_config.converge(service, follower)

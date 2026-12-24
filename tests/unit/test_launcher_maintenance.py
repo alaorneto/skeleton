@@ -237,6 +237,23 @@ def test_the_relay_passes_only_the_agents_closed_answer(served, agent, subtests)
 
 
 @pytest.mark.posix
+def test_only_a_browser_on_the_server_is_local_never_one_behind_a_proxy(monkeypatch):
+    """The entry screen of a new node takes plain HTTP from an SSH tunnel only (#1530, #1531)."""
+    seen = []
+
+    def exchange(body, **_):
+        seen.append(body["local"])
+        return 200, {"status": 200, "headers": {}, "html": "<p>x</p>"}
+
+    monkeypatch.setattr(rescue_proxy, "exchange", exchange)
+    proxied = [{"X-Forwarded-For": "203.0.113.9"}, {"X-Forwarded-Proto": "http"}, {"X-Real-IP": "203.0.113.9"}]
+    proxied += [{"Via": "1.1 proxy"}, {"Forwarded": "for=203.0.113.9"}, {"X-Forwarded-Host": "node.example.test"}]
+    for extra in ({}, *proxied, {"Host": "node.example.test"}):
+        headers = {"Host": "127.0.0.1:8000", **extra}
+        rescue_proxy.handle("GET", "/node-entry/", headers, lambda size: b"", socket_path="s", token_file="t")
+    assert seen == [True] + [False] * 7
+
+
 def test_the_console_reaches_the_agent_through_the_launcher(served, tmp_path, monkeypatch):
     """The whole way with the web stopped: browser, launcher, the agent's socket, the console, ``recover``."""
     pytest.importorskip("fcntl", reason="O agente de deployment exige fcntl (Linux ou macOS).")

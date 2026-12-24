@@ -143,6 +143,7 @@ def applied_everywhere(state):
         ),
         consequences=tuple(gettext("Muda: %(key)s") % {"key": key} for key in pending),
         reversible=True,
+        hidden={"expected_revision": state["revision"]} if state else {},
         submit_label=gettext("Aplicar nos nós") if pending else gettext("Reiniciar os nós"),
         cancel_url=reverse("platform:instance"),
         eyebrow=gettext("Configuração da instância"),
@@ -152,8 +153,10 @@ def applied_everywhere(state):
 
 
 def apply_changes(request):
+    revision = request.POST.get("expected_revision", "")
     try:
-        updates.agent_client().cluster_restart()
+        # Only the revision the confirmation showed: one saved since then asks for another look.
+        updates.agent_client().cluster_restart(revision=int(revision) if revision.isdecimal() else 0)
         security_event("instance.apply_requested", source=f"platform:{request.user.pk}")
         messages.success(request, gettext("Aplicação iniciada: os nós reiniciam um de cada vez."))
     except (ValueError, RuntimeError, OSError) as exc:

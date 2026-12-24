@@ -34,6 +34,8 @@ KEEP_REVISIONS = 20
 MAX_VALUE_CHARS = 8192
 MAX_CHANGES = 64
 RETRY_S = 60.0
+CA_TAKEN = "ca.taken"  # Beside the CA: the digest of the last ``SKELETON_CA_FILE`` this node took.
+LATEST: Any = object()  # ``cluster restart`` without a revision: whatever is the latest one.
 # Read by the agent before revision 1 exists: the address other nodes reach replaces the old one.
 INITIAL = {"SKELETON_RUNTIME_DATABASE_URL": "DATABASE_URL", "SKELETON_RUNTIME_CACHE_URL": "CACHE_URL"}
 
@@ -116,6 +118,18 @@ class LocalCopy:
         if text and text != self.ca():
             atomic_write(self.ca_path, text.encode("ascii"), mode=0o644)
 
+    def take_ca(self, text: str) -> None:
+        """The CA of the operator's file, only when that file changed: an old one never undoes a revision's."""
+        import hashlib
+
+        from skeleton_protocol.instance.crypto import atomic_write
+
+        taken, digest = self.database.parent / CA_TAKEN, hashlib.sha256(text.encode("ascii")).hexdigest()
+        if taken.is_file() and taken.read_text(encoding="ascii").strip() == digest:
+            return
+        self.write_ca(text)
+        atomic_write(taken, digest.encode("ascii"), mode=0o600)
+
     def write(self, values: Values, revision: int, ca: str = "") -> None:
         self.write_ca(ca)
         self.store.replace_all(values, revision=revision, source="agent:replicated")
@@ -159,7 +173,7 @@ def prepare_local(environ: Any) -> None:
         if "PRIVATE KEY" in text:
             raise AgentError("instance_ca_private_key")
         if "BEGIN CERTIFICATE" in text:
-            copy.write_ca(text)
+            copy.take_ca(text)
     if not copy.keys():
         # A new key would strand the secrets other nodes hold: the first node comes from the setup,
         # and another candidate gets the key file of the instance by hand.
@@ -280,15 +294,16 @@ def _next_revision(
 ) -> int:
     """A new latest revision; ``apply`` makes it the applied one at once (the values did not change)."""
     number = state["last_number"] + 1
-    _insert(coordinator, number, values, ca, key_id, author)
-    coordinator.fenced_update(
-        "UPDATE skeleton_deploy.instance_config SET last_number = %s, applied = %s, epoch = %s WHERE id = 1",
-        (number, number if apply else state["applied"], coordinator.epoch),
-    )
-    coordinator.primary_execute(
-        "DELETE FROM skeleton_deploy.instance_revision WHERE revision < %s AND revision < %s",
-        (number - KEEP_REVISIONS, state["applied"]),
-    )
+    with coordinator.primary_transaction():  # The revision and its number: one without the other blocks every write.
+        _insert(coordinator, number, values, ca, key_id, author)
+        coordinator.fenced_update(
+            "UPDATE skeleton_deploy.instance_config SET last_number = %s, applied = %s, epoch = %s WHERE id = 1",
+            (number, number if apply else state["applied"], coordinator.epoch),
+        )
+        coordinator.primary_execute(
+            "DELETE FROM skeleton_deploy.instance_revision WHERE revision < %s AND revision < %s",
+            (number - KEEP_REVISIONS, state["applied"]),
+        )
     return number
 
 
@@ -304,13 +319,16 @@ def seed(service: Any) -> None:
 
         values: Values = {key: row for key, row in copy.store.settings().items() if key in CATALOG}
         copy.plain(values)  # A secret this node cannot read must never become the instance's.
-        _insert(coordinator, 1, values, copy.ca(), copy.key_ids()[0], "first-node")
-        coordinator.fenced_update(
-            "INSERT INTO skeleton_deploy.instance_config (id, last_number, applied, epoch) VALUES (1, 1, 1, %s)",
-            (coordinator.epoch,),
-        )
+        with coordinator.primary_transaction():
+            _insert(coordinator, 1, values, copy.ca(), copy.key_ids()[0], "first-node")
+            coordinator.fenced_update(
+                "INSERT INTO skeleton_deploy.instance_config (id, last_number, applied, epoch) VALUES (1, 1, 1, %s)",
+                (coordinator.epoch,),
+            )
         copy.write(values, 1)  # Its services have not started yet: the launchers wait for the agent.
         return
+    if copy.store.replica_revision() != state["applied"]:
+        return  # A candidate that was away: its CA may be the old one, and it takes the applied revision first.
     latest, ca, key_id = _revision(coordinator, state["latest"])
     if copy.ca() and copy.ca() != ca and not state["rotation"]:
         _next_revision(coordinator, state, latest, copy.ca(), key_id, "ca-file")
@@ -395,13 +413,14 @@ def discard(service: Any, body: JSON) -> JSON:
         state = _writable(coordinator)
         if body["expected_revision"] != state["latest"]:
             raise AgentError("instance_conflict", 409)
-        coordinator.primary_execute(
-            "DELETE FROM skeleton_deploy.instance_revision WHERE revision > %s", (state["applied"],)
-        )
-        coordinator.primary_execute(
-            "UPDATE skeleton_deploy.instance_config SET failed_revision = NULL WHERE id = 1 AND epoch <= %s",
-            (coordinator.epoch,),
-        )
+        with coordinator.primary_transaction():
+            coordinator.primary_execute(
+                "DELETE FROM skeleton_deploy.instance_revision WHERE revision > %s", (state["applied"],)
+            )
+            coordinator.primary_execute(
+                "UPDATE skeleton_deploy.instance_config SET failed_revision = NULL WHERE id = 1 AND epoch <= %s",
+                (coordinator.epoch,),
+            )
     _event("agent.instance_discarded", service, revision=state["applied"], actor_id=str(body["actor_id"]))
     return {"revision": state["applied"], "applied": state["applied"]}
 
@@ -481,6 +500,12 @@ def _serving(service: Any) -> bool:
     return any(service["state"] == "running" for service in services.values())
 
 
+def behind(service: Any) -> bool:
+    """Whether this node's copy is not the applied revision."""
+    copy, state = local_copy(service.config), pointers(service.coordinator)
+    return copy is not None and state is not None and copy.store.replica_revision() != state["applied"]
+
+
 def converge(service: Any, follower: Any) -> bool:
     """Outside a rollout, make this node's copy the applied revision; True when it already is, or now is.
 
@@ -526,6 +551,28 @@ def converge(service: Any, follower: Any) -> bool:
 # --------------------------------------------------------------------------- the rollout (the primary)
 
 
+def revision_to_apply(service: Any, revision: Any = LATEST) -> JSON | None:
+    """What a restart of the nodes installs, or why it cannot start; None outside ``replicated``.
+
+    ``revision`` is the one the person saw: another one saved since then refuses it. ``None`` keeps the
+    applied configuration, for a restart asked where no change is shown.
+    """
+    if local_copy(service.config) is None:
+        if revision is not LATEST:
+            raise AgentError("instance_not_replicated", 409)
+        return None
+    state = pointers(service.coordinator)
+    if state is None:
+        raise AgentError("instance_not_ready", 503)
+    if state["rotation"]:
+        raise AgentError("instance_key_rotating", 409)
+    if revision is None:
+        return {**state, "target": state["applied"]}
+    if revision is not LATEST and (type(revision) is not int or revision != state["latest"]):
+        raise AgentError("instance_conflict", 409)
+    return {**state, "target": state["latest"]}
+
+
 class Apply:
     """The configuration's part of ``restart_cluster``: which revision, and how it ends."""
 
@@ -539,15 +586,11 @@ class Apply:
         self.done: list[str] = []
 
     @classmethod
-    def begin(cls, service: Any, operation_id: str) -> Apply | None:
-        if local_copy(service.config) is None:
-            return None
-        state = pointers(service.coordinator)
+    def begin(cls, service: Any, operation_id: str, revision: Any = LATEST) -> Apply | None:
+        state = revision_to_apply(service, revision)
         if state is None:
-            raise AgentError("instance_not_ready", 503)
-        if state["rotation"]:
-            raise AgentError("instance_key_rotating", 409)
-        apply = cls(service, operation_id, state["latest"], state["applied"])
+            return None
+        apply = cls(service, operation_id, state["target"], state["applied"])
         apply.target(apply.revision)
         return apply
 
@@ -559,6 +602,8 @@ class Apply:
         )
 
     def commit(self) -> None:
+        if self.revision == self.applied:
+            return  # Nothing new was installed: a saved change and its last failure stay as they are.
         self.coordinator.fenced_update(
             "UPDATE skeleton_deploy.instance_config SET applied = %s, failed_revision = NULL, epoch = %s WHERE id = 1",
             (self.revision, self.coordinator.epoch),
@@ -567,6 +612,8 @@ class Apply:
 
     def fail(self, node: str, code: str, back: Callable[[str], None]) -> None:
         """Record who failed and why; the nodes already on the new revision go back one at a time."""
+        if self.revision == self.applied:
+            return  # The configuration did not change: there is nothing to record or to undo.
         self.coordinator.fenced_update(
             "UPDATE skeleton_deploy.instance_config SET failed_revision = %s, failed_node = %s, failed_code = %s,"
             " failed_at = now(), epoch = %s WHERE id = 1",

@@ -56,7 +56,7 @@ def agent(monkeypatch, cluster=CLUSTER, restart=None):
         inventory=lambda: {"generation": 7, "apps": [], "core": {}, "agent": {"version": "0.4.0"}},
         cluster=lambda: sanitize_cluster(cluster),
         update_status=lambda: {},
-        cluster_restart=restart or (lambda: calls.append("restart") or {"state": "started"}),
+        cluster_restart=restart or (lambda **revision: calls.append(("restart", revision)) or {"state": "started"}),
     )
     monkeypatch.setattr(updates, "agent_client", lambda: double)
     return calls
@@ -88,9 +88,13 @@ def test_the_rolling_restart_needs_csrf_and_reaches_the_agent(admin, monkeypatch
     strict.cookies = admin.cookies
     assert strict.post(reverse("platform:updates-cluster-restart")).status_code == 403
     response = admin.post(reverse("platform:updates-cluster-restart"))
-    assert response.status_code == 302 and calls == ["restart"]
+    assert response.status_code == 302 and calls == [("restart", {})]
+    # With one configuration for every node, a saved change waits for its own page (#1528).
+    monkeypatch.setenv("SKELETON_INSTANCE_MODE", "replicated")
+    admin.post(reverse("platform:updates-cluster-restart"))
+    assert calls[1:] == [("restart", {"revision": None})]
 
-    def busy():
+    def busy(**_):
         raise AgentError("cluster_busy", 409)
 
     agent(monkeypatch, restart=busy)

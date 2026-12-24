@@ -38,6 +38,8 @@ SHOWN_S = 24 * 3600
 KEPT_DAYS = 30
 ACTIONS = ("request", "status", "confirm", "report")
 MAX_VERSION_CHARS = 32
+# What an inclusion that ends without the node says when somebody already has its package (#1531).
+TAKEN = "CASE WHEN fetched_at IS NULL THEN error ELSE 'node_join_taken' END"
 PACKAGE_VERSION = 1
 
 
@@ -58,6 +60,14 @@ def admission(coordinator: Any, node_id: str) -> str:
         "SELECT removed_at IS NULL FROM skeleton_deploy.node_admitted WHERE node_id = %s", (node_id,)
     )
     return "unknown" if row is None else "admitted" if row[0] else "removed"
+
+
+def admitted_key(coordinator: Any, node_id: str) -> str | None:
+    """The public key of an admitted node; None for a forgotten or unknown one."""
+    row = coordinator.query_one(
+        "SELECT public_key FROM skeleton_deploy.node_admitted WHERE node_id = %s AND removed_at IS NULL", (node_id,)
+    )
+    return str(row[0]) if row is not None else None
 
 
 def admit(coordinator: Any, node_id: str, public_key: str, author: str) -> None:
@@ -90,8 +100,8 @@ def remove(coordinator: Any, node_id: str) -> None:
         (node_id,),
     )
     coordinator._execute(
-        "UPDATE skeleton_deploy.node_join SET state = 'cancelled', sealed = '', changed_at = now()"
-        " WHERE node_id = %s AND state = ANY(%s)",
+        "UPDATE skeleton_deploy.node_join SET state = 'cancelled', sealed = '', changed_at = now(),"  # noqa: S608 - a constant
+        f" error = {TAKEN} WHERE node_id = %s AND state = ANY(%s)",
         (node_id, list(ACTIVE_STATES)),
     )
 
@@ -255,11 +265,11 @@ def issue(service: Any, body: JSON) -> JSON:
 
 COLUMNS = (
     "selector", "node_id", "digest", "state", "errors", "public_key", "agent_version", "sealed", "stage", "error",
-    "decided_by", "created_at", "expires_at", "changed_at", "expired",
+    "decided_by", "created_at", "expires_at", "changed_at", "expired", "fetched",
 )  # fmt: skip
 SELECT = (
     "SELECT selector, node_id, digest, state, errors, public_key, agent_version, sealed, stage, error, decided_by,"
-    " created_at, expires_at, changed_at, expires_at <= now() FROM skeleton_deploy.node_join"
+    " created_at, expires_at, changed_at, expires_at <= now(), fetched_at IS NOT NULL FROM skeleton_deploy.node_join"
 )
 
 
@@ -271,6 +281,15 @@ def _fingerprint(row: JSON) -> str | None:
     return joining.fingerprint(row["selector"], sealing.public_bytes(row["public_key"])) if row["public_key"] else None
 
 
+def _reported(coordinator: Any) -> set[str]:
+    return {node["node_id"] for node in coordinator.nodes()}
+
+
+def _cancellable(row: JSON, reported: set[str]) -> bool:
+    """Until the node speaks for itself: a delivery whose confirmation was lost has nobody else to end it."""
+    return row["state"] in OPEN_STATES or (row["state"] == "delivered" and row["node_id"] not in reported)
+
+
 def listing(service: Any) -> JSON:
     """``GET /nodes/joins``: the inclusions in progress and the ones of the last day, never a digest or a package."""
     _, coordinator = _primary(service)
@@ -280,6 +299,7 @@ def listing(service: Any) -> JSON:
         " LIMIT 20",
         (list(ACTIVE_STATES), SHOWN_S),
     )
+    reported = _reported(coordinator)
     return {
         "joins": [
             {
@@ -290,6 +310,7 @@ def listing(service: Any) -> JSON:
                 "agent_version": row["agent_version"],
                 "stage": row["stage"],
                 "error": row["error"],
+                "cancellable": _cancellable(row, reported),
                 "created_at": row["created_at"].isoformat(),
                 "expires_at": row["expires_at"].isoformat(),
                 "changed_at": row["changed_at"].isoformat(),
@@ -299,13 +320,15 @@ def listing(service: Any) -> JSON:
     }
 
 
-def _pending(coordinator: Any, selector: Any) -> JSON:
+def _pending(coordinator: Any, selector: Any, *, delivered: bool = False) -> JSON:
     values = (
         coordinator.query_one(SELECT + " WHERE selector = %s", (selector,))
         if isinstance(selector, str) and joining.SELECTOR.fullmatch(selector)
         else None
     )
     row = _row(values) if values is not None else None
+    if row is not None and delivered and row["state"] == "delivered" and _cancellable(row, _reported(coordinator)):
+        return row
     if row is None or row["state"] not in OPEN_STATES or row["expired"]:
         raise AgentError("node_join_ended", 409)
     return row
@@ -336,15 +359,17 @@ def approve(service: Any, body: JSON) -> JSON:
 
 
 def cancel(service: Any, body: JSON) -> JSON:
-    """``POST /nodes/join/cancel``: the code, the request or the approval, before the delivery."""
+    """``POST /nodes/join/cancel``: the code, the request, the approval, or a delivery nobody showed up for."""
     if set(body) != {"selector", "actor_id"}:
         raise AgentError("unknown_fields")
     _, coordinator = _primary(service)
     with coordinator._lock:
-        row = _pending(coordinator, body["selector"])
+        row = _pending(coordinator, body["selector"], delivered=True)
+        if row["state"] == "delivered":
+            remove(coordinator, row["node_id"])
         coordinator.fenced_update(
-            "UPDATE skeleton_deploy.node_join SET state = 'cancelled', sealed = '', decided_by = %s, changed_at = now()"
-            " WHERE selector = %s",
+            "UPDATE skeleton_deploy.node_join SET state = 'cancelled', sealed = '',"  # noqa: S608 - a constant
+            f" decided_by = %s, changed_at = now(), error = {TAKEN} WHERE selector = %s",
             (_actor(body), row["selector"]),
         )
     _event(service, "cancelled", row["node_id"], actor_id=_actor(body))
@@ -410,7 +435,8 @@ def _proven(service: Any, coordinator: Any, selector: Any, proof: Any) -> JSON:
                 "UPDATE skeleton_deploy.node_join SET errors = errors + 1,"
                 " state = CASE WHEN errors + 1 >= %s THEN 'cancelled' ELSE state END,"
                 " sealed = CASE WHEN errors + 1 >= %s THEN '' ELSE sealed END,"
-                " error = CASE WHEN errors + 1 >= %s THEN 'node_join_attempts' ELSE error END,"
+                " error = CASE WHEN errors + 1 < %s THEN error WHEN fetched_at IS NULL THEN 'node_join_attempts'"
+                " ELSE 'node_join_taken' END,"
                 " changed_at = now() WHERE selector = %s",
                 (joining.MAX_ERRORS,) * 3 + (selector,),
             )
@@ -459,7 +485,15 @@ def _request(service: Any, coordinator: Any, row: JSON, body: JSON) -> JSON:
 def _status(service: Any, coordinator: Any, row: JSON, body: JSON) -> JSON:
     if row["state"] == "open":
         raise _refused()
-    return {"state": row["state"], **({"sealed": row["sealed"]} if row["state"] == "approved" else {})}
+    if row["state"] != "approved":
+        return {"state": row["state"]}
+    if not row["fetched"]:
+        # Written before the package goes out: whoever asked has everything the node receives from here on.
+        coordinator.fenced_update(
+            "UPDATE skeleton_deploy.node_join SET fetched_at = now() WHERE selector = %s", (row["selector"],)
+        )
+        _event(service, "fetched", row["node_id"])
+    return {"state": "approved", "sealed": row["sealed"]}
 
 
 def _confirm(service: Any, coordinator: Any, row: JSON, body: JSON) -> JSON:
@@ -478,9 +512,16 @@ def _confirm(service: Any, coordinator: Any, row: JSON, body: JSON) -> JSON:
 
 
 def _report(service: Any, coordinator: Any, row: JSON, body: JSON) -> JSON:
-    """Before the delivery only: afterwards the node speaks for itself, by its own row in the database."""
+    """Before the delivery; afterwards the node speaks for itself, by its own row in the database.
+
+    A node that never heard that its confirmation arrived gives up and says so: the admission goes back.
+    """
     stage, error = body.get("stage"), body.get("error") or ""
-    if row["state"] != "approved" or stage not in joining.STAGES or (error and error not in joining.ERRORS):
+    if stage not in joining.STAGES or (error and error not in joining.ERRORS):
+        raise _refused()
+    if row["state"] == "delivered" and error and row["node_id"] not in _reported(coordinator):
+        remove(coordinator, row["node_id"])
+    elif row["state"] != "approved":
         raise _refused()
     coordinator.fenced_update(
         "UPDATE skeleton_deploy.node_join SET stage = %s, error = %s, changed_at = now(),"
@@ -500,7 +541,8 @@ def settle(service: Any) -> None:
     """The primary's tick: ends what passed its time, erases its package and notices who arrived."""
     coordinator = service.coordinator
     ended = coordinator.query_all(
-        "UPDATE skeleton_deploy.node_join SET state = 'expired', sealed = '', changed_at = now()"
+        "UPDATE skeleton_deploy.node_join SET state = 'expired', sealed = '',"  # noqa: S608 - a constant
+        f" changed_at = now(), error = {TAKEN}"
         " WHERE state = ANY(%s) AND expires_at <= now() RETURNING node_id",
         (list(OPEN_STATES),),
     )
@@ -549,16 +591,46 @@ def _credential_context(node_id: str) -> str:
 
 
 def share_credential(service: Any, url: str) -> None:
-    """A changed password of ``skeleton_agent``, sealed to each admitted follower: their sessions are still open."""
+    """A changed password of ``skeleton_agent``, sealed to every admitted node but the candidates.
+
+    The sessions of the followers are still open, so they read it; one that is down, or has not started for
+    the first time yet, needs it too.
+    """
     coordinator = service.coordinator
-    followers = {node["node_id"] for node in coordinator.nodes() if node["role"] == "follower"}
+    candidates = {node["node_id"] for node in coordinator.nodes() if node["role"] != "follower"}
     for node_id, public_key in admitted_nodes(coordinator).items():
-        if node_id in followers and public_key:
+        if node_id not in candidates and public_key:
             sealed = sealing.seal(sealing.public_bytes(public_key), url.encode("utf-8"), _credential_context(node_id))
             coordinator._execute(
                 "UPDATE skeleton_deploy.node_admitted SET sealed_credential = %s WHERE node_id = %s", (sealed, node_id)
             )
     coordinator.notice("rollout")
+
+
+def recover_credential(directory: Path, state: JSON, password: str) -> JSON:
+    """The joined node whose password no longer opens the database: the one typed on this server, if it does.
+
+    ``SKELETON_AGENT_DB_PASSWORD``, for a server that was down while the password changed (#1531). It is
+    only tried when the kept one is refused, so leaving the variable there later does no harm.
+    """
+    from urllib.parse import quote, urlsplit, urlunsplit
+
+    from .storage import atomic_json
+
+    try:
+        prepare.check_credential(state["coordination_url"])
+        return state
+    except AgentError:
+        parts = urlsplit(state["coordination_url"])
+        user, address = parts.netloc.rsplit("@", 1)[0].split(":", 1)[0], parts.netloc.rsplit("@", 1)[-1]
+        url = urlunsplit(parts._replace(netloc=f"{user}:{quote(password, safe='')}@{address}"))
+    try:
+        prepare.check_credential(url)
+    except AgentError:
+        return state  # The database is away, or this one is wrong as well: the agent keeps trying and says so.
+    state = {**state, "coordination_url": url}
+    atomic_json(Path(directory) / JOINED_FILE, state, 0o600)
+    return state
 
 
 def take_credential(service: Any) -> None:

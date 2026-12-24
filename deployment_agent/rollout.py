@@ -54,11 +54,13 @@ import sys
 import tarfile
 import time
 from collections.abc import Callable, Collection
+from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from .control import read_json as read_control_json
+from .instance_config import LATEST
 from .storage import AgentError, atomic_json, digest, load_json, log_internal_error
 from .types import JSON
 
@@ -71,6 +73,7 @@ DRAIN_TIMEOUT_S = 600.0
 CUTOVER_TIMEOUT_S = 900.0
 RESUME_TIMEOUT_S = 120.0
 ABORT_TIMEOUT_S = 300.0
+QUEUED_LOCK_WAIT_S = 120.0
 OUT_OF_POOL_RETRY_S = 60.0
 DRAIN_STAGE = "cluster_drain"  # The stage of a follower's own maintenance marker.
 SETTLED = ("done", "abort")
@@ -404,20 +407,39 @@ def roll_local(
             marker.unlink(missing_ok=True)
 
 
-def restart_cluster(service: Any, *, operation_id: str | None = None) -> JSON:
+def _begin_restart(service: Any, operation_id: str, record: JSON, revision: Any) -> tuple[Rollout, Any]:
+    """The row of the restart and its configuration, together: a key rotation never starts in between (#1531)."""
+    from . import instance_config
+
+    with getattr(service.coordinator, "_lock", None) or nullcontext():
+        instance_config.revision_to_apply(service, revision)
+        run = Rollout.begin(service, {"id": operation_id}, record, mode="rolling")
+        if run is None:
+            raise AgentError("cluster_not_configured")
+        try:
+            return run, instance_config.Apply.begin(service, operation_id, revision)
+        except Exception:
+            run.phase("done")  # Left open, it would keep every other operation waiting.
+            raise
+
+
+def restart_cluster(service: Any, *, operation_id: str | None = None, revision: Any = LATEST) -> JSON:
     """``cluster restart`` (#682, #918): the same release, node by node, serialized by ``deployment_lock``.
 
-    In ``replicated`` mode it also applies the latest revision of the configuration (#1528).
+    In ``replicated`` mode it also applies the configuration: ``instance_config.revision_to_apply`` (#1528).
     """
-    from contextlib import nullcontext
 
-    from . import instance_config
     from .storage import deployment_lock, now
 
     coordinator = _coordinator(service)
     coordinator.assert_primary()
     store = getattr(service, "store", None)
-    lock = deployment_lock(store.root) if store is not None else nullcontext()
+    # Already journaled as queued, it waits for whoever holds the lock for a moment instead of failing there.
+    lock: Any = nullcontext()
+    if store is not None and operation_id is not None:
+        lock = deployment_lock(store.root, timeout=QUEUED_LOCK_WAIT_S)
+    elif store is not None:
+        lock = deployment_lock(store.root)
     try:
         with lock:
             operation: JSON | None = None
@@ -474,10 +496,7 @@ def restart_cluster(service: Any, *, operation_id: str | None = None) -> JSON:
                 "inventory": state["inventory"],
             }
             try:
-                run = Rollout.begin(service, {"id": operation_id}, record, mode="rolling")
-                if run is None:
-                    raise AgentError("cluster_not_configured")
-                apply = instance_config.Apply.begin(service, operation_id)
+                run, apply = _begin_restart(service, operation_id, record, revision)
                 try:
                     _restart_nodes(service, run, operation_id, release, state["inventory"], apply)
                 except Exception as error:

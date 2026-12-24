@@ -75,6 +75,7 @@ class Service:
             storage_root=root / "shared",
         )
         self.coordinator.copy = self.copy
+        self.coordinator.private_root = self.root
         self.rollout = None
 
     def state(self):
@@ -148,6 +149,9 @@ def nodes(tmp_path, monkeypatch):
     finally:
         first.coordinator.close()
         second.coordinator.close()
+
+
+OPEN_ROLLOUTS = "SELECT count(*) FROM skeleton_deploy.rollout WHERE phase <> 'done'"
 
 
 def save(service, changes, revision=None):
@@ -229,6 +233,86 @@ def test_a_failure_on_the_second_node_takes_the_first_one_back(nodes, following)
     assert instance_config.overview(first)["failure"] is None
 
 
+def test_a_restart_takes_only_the_revision_the_person_saw(nodes, following):
+    """A change saved after the page opened never goes along; a restart asked elsewhere leaves it waiting."""
+    first, second, _ = nodes
+    instance_config.converge(second, rollout.Follower(second))
+    save(first, {"default_language": "en"})
+    for seen in (1, 3, True, "2"):
+        with pytest.raises(AgentError, match="instance_conflict"):
+            rollout.restart_cluster(first, revision=seen)
+    assert first.log == [] and first.coordinator.query_one(OPEN_ROLLOUTS) == (0,)
+    following(second)
+    rollout.restart_cluster(first, revision=None)
+    assert first.starts() == [1] and first.copy.store.settings()["default_language"][0] == "pt-br"
+    assert instance_config.overview(first)["pending"] == ["default_language"]
+    rollout.restart_cluster(first, revision=2)
+    assert instance_config.overview(first)["applied"] == 2
+
+
+def test_a_restart_that_changes_nothing_keeps_the_last_failure_and_records_none(nodes):
+    first, _, healthy = nodes
+    first.coordinator._execute("DELETE FROM skeleton_deploy.node WHERE node_id = 'node-b'")
+    healthy["node-a"] = False
+    save(first, {"default_from_email": "broken"})
+    with pytest.raises(AgentError):
+        rollout.restart_cluster(first)
+    failure = instance_config.overview(first)["failure"]
+    assert failure["revision"] == 2
+    rollout.restart_cluster(first, revision=None)
+    assert instance_config.overview(first)["failure"] == failure
+
+
+def test_a_restart_during_a_key_rotation_is_refused_and_leaves_nothing_open(nodes, monkeypatch):
+    """The refusal used to leave its row unsettled, and the instance refused every write from then on (#1531)."""
+    from deployment_agent import rotation
+
+    first, _, _ = nodes
+    rotation.start(first, {"actor_id": "platform:1"})
+    with pytest.raises(AgentError, match="instance_key_rotating"):
+        rollout.restart_cluster(first)
+    assert first.coordinator.query_one(OPEN_ROLLOUTS) == (0,)
+    first.coordinator._execute("UPDATE skeleton_deploy.instance_config SET rotation = '', rotation_key = ''")
+
+    def stopped(*args):
+        raise AgentError("not_primary", 409)
+
+    monkeypatch.setattr(instance_config.Apply, "target", stopped)
+    with pytest.raises(AgentError, match="not_primary"):
+        rollout.restart_cluster(first)
+    assert first.coordinator.query_one(OPEN_ROLLOUTS) == (0,)
+
+
+def test_a_revision_that_stops_halfway_leaves_nothing_behind(nodes, monkeypatch):
+    """Alone in the table, the number would be taken and every later write would fail."""
+    first, _, _ = nodes
+    insert = instance_config._insert
+
+    def lost(coordinator, *args):
+        insert(coordinator, *args)
+        coordinator.primary_execute("SELECT 1/0")
+
+    monkeypatch.setattr(instance_config, "_insert", lost)
+    with pytest.raises(AgentError, match="not_primary"):
+        save(first, {"default_language": "en"})
+    monkeypatch.undo()
+    assert not first.coordinator.is_primary and first.coordinator.try_acquire()
+    assert first.coordinator.query_all("SELECT revision FROM skeleton_deploy.instance_revision") == [(1,)]
+    assert save(first, {"default_language": "es"})["revision"] == 2
+
+
+def test_the_ca_of_a_candidate_that_was_away_never_becomes_the_instances(nodes):
+    first, _, _ = nodes
+    first.copy.write_ca("-----BEGIN CERTIFICATE-----\nnew\n")
+    instance_config.seed(first)
+    assert instance_config.overview(first)["revision"] == 2
+    first.coordinator._execute("UPDATE skeleton_deploy.instance_config SET applied = 2")
+    first.copy.write_ca("-----BEGIN CERTIFICATE-----\nold\n")  # Its copy is still revision 1.
+    instance_config.seed(first)
+    assert instance_config.overview(first)["revision"] == 2
+    assert instance_config.converge(first, rollout.Follower(first)) and "new" in first.copy.ca()
+
+
 def test_an_address_that_does_not_answer_stops_nothing(nodes):
     first, _, _ = nodes
     key = crypto.load_key(first.copy.key_path)
@@ -300,6 +384,23 @@ def test_only_ciphertext_is_in_the_database(nodes):
     first, _, _ = nodes
     row = first.coordinator.query_one("SELECT settings::text FROM skeleton_deploy.instance_revision")
     assert "database_url" in row[0] and runtime_url() not in row[0] and "ci-runtime" not in row[0]
+
+
+def test_the_ca_file_of_the_server_is_taken_once(tmp_path):
+    key, ca = tmp_path / "instance" / "master.key", tmp_path / "ca.crt"
+    key.parent.mkdir()
+    crypto.write_keys(key, [Fernet.generate_key()])
+    environ = {
+        "SKELETON_INSTANCE_DB": str(tmp_path / "instance" / "instance.sqlite3"),
+        "SKELETON_INSTANCE_KEY_FILE": str(key),
+        "SKELETON_CA_FILE": str(ca),
+    }
+    copy = instance_config.LocalCopy(Path(environ["SKELETON_INSTANCE_DB"]), key)
+    for text, kept in (("one", "one"), ("one", "from-a-revision"), ("two", "two")):
+        ca.write_text(f"-----BEGIN CERTIFICATE-----\n{text}\n")
+        instance_config.prepare_local(environ)
+        assert kept in copy.ca()
+        copy.write_ca("-----BEGIN CERTIFICATE-----\nfrom-a-revision\n")
 
 
 def test_the_first_node_takes_the_new_addresses_once(tmp_path):

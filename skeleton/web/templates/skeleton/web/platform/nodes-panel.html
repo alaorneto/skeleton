@@ -28,5 +28,5 @@
 </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=can_operate|yesno:"7,6" message=_("Nenhum nó registrado.") hint=_("Cada nó registra-se aqui quando o agente dele inicia.") icon="nodes"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% if preparation and not preparation.ready %}<section class="card mt-5" aria-labelledby="node-preparation"><h2 id="node-preparation">{% translate "Para receber outro nó" %}</h2>{% include "skeleton/web/components/action-list.html" with rows=preparation.rows %}</section>
-{% elif preparation %}<p class="mt-4"><a class="btn btn-ghost btn-sm" href="{% url 'platform:nodes-credential' %}">{% include "skeleton/web/components/icon.html" with name="lock" class="size-4" only %}{% translate "Trocar a senha dos nós seguidores" %}</a></p>{% endif %}
+{% elif preparation %}<p class="mt-4"><a class="btn btn-ghost btn-sm" href="{% url 'platform:nodes-credential' %}">{% include "skeleton/web/components/icon.html" with name="password"|concept_icon class="size-4" only %}{% translate "Trocar a senha dos nós seguidores" %}</a></p>{% endif %}
 {% endif %}

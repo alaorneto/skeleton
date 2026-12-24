@@ -19,8 +19,9 @@ from django.contrib import messages
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.http import urlencode
 from django.utils.translation import gettext, gettext_lazy
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_safe
 
 from skeleton.accounts.reauthentication import recent_authentication_required
 from skeleton.common.logging import security_event
@@ -28,6 +29,7 @@ from skeleton.instance.resolve import ORIGIN_ENV, is_cluster, is_replicated, res
 from skeleton.instance.schema import CATALOG, SETTING_GROUPS
 from skeleton.instance.writer import can_clear, clear_setting, write_setting
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
+from skeleton.web.fragments import deferred_region_html, render_fragment
 
 from .guards import platform_page
 from .instance_changes import agent_error, applied_everywhere, replicated_state
@@ -150,43 +152,53 @@ class IdentityForm(forms.Form):
     expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
 
 
-def _page(request, *, form=None, identity_form=None, status=200):
-    from skeleton.system.instance_identity import instance_identity
-
-    cluster, replicated = is_cluster(), is_replicated()
-    state = replicated_state() if replicated else None
-    identity = instance_identity()
-    identity_form = identity_form or IdentityForm(
-        initial={"name": identity.name, "purpose": identity.purpose, "expected_revision": identity.revision}
-    )
-    query = request.GET.get("q", "").strip()[:100]
+def _filters(request):
     origin = request.GET.get("origem", "")
-    origin = origin if origin in ORIGINS else ""
+    return request.GET.get("q", "").strip()[:100], origin if origin in ORIGINS else ""
+
+
+def _settings(request, state, *, form=None):
+    """The keys by section, as ``instance-settings.html`` draws them."""
+    cluster, replicated = is_cluster(), is_replicated()
+    query, origin = _filters(request)
     # Without the agent there is no revision to write from: the page only reads. So it does while the
     # nodes change or the master key rotates.
     busy = state is not None and bool(state["applying"] or state["rotation"])
     rows = _rows(cluster or (replicated and (state is None or busy)), form, state)
+    return {"sections": _sections(rows, query=query, origin=origin), "form": form, "state": state}
+
+
+def _render(request, context, *, identity_form=None, status=200):
+    from skeleton.system.instance_identity import instance_identity
+
+    identity = instance_identity()
+    identity_form = identity_form or IdentityForm(
+        initial={"name": identity.name, "purpose": identity.purpose, "expected_revision": identity.revision}
+    )
+    query, origin = _filters(request)
     return render(
         request,
         "skeleton/web/platform/instance.html",
         {
             "platform_section": "instance",
-            "rows": rows,
-            "sections": _sections(rows, query=query, origin=origin),
             "query": query,
             "origin": origin,
             "origins": ORIGINS,
             "filtered": bool(query or origin),
-            "form": form,
-            "mask": MASK,
-            "cluster": cluster,
-            "replicated": replicated,
-            "state": state,
+            "cluster": is_cluster(),
+            "replicated": is_replicated(),
             "identity": identity,
             "identity_form": identity_form,
+            **context,
         },
         status=status,
     )
+
+
+def _page(request, *, form=None, identity_form=None, status=200):
+    """The whole page again, as the answer of a refused POST: with the keys, and what was wrong in one of them."""
+    state = replicated_state() if is_replicated() else None
+    return _render(request, _settings(request, state, form=form), identity_form=identity_form, status=status)
 
 
 def _cluster_refusal() -> HttpResponse:
@@ -212,7 +224,30 @@ def _validate(key: str, value: str) -> None:
 @platform_page
 @require_http_methods(["GET", "HEAD"])
 def instance(request):
-    return _page(request)
+    """With several nodes the keys come from the agent (#1528), so they arrive after the page."""
+    if not is_replicated():
+        return _render(request, _settings(request, None))
+    query, origin = _filters(request)
+    url = reverse("platform:instance-settings") + (
+        "?" + urlencode({"q": query, "origem": origin}) if query or origin else ""
+    )
+    label, title = gettext("Consultando o agente de deployment…"), gettext("Ver as chaves")
+    return _render(request, {"settings_region": deferred_region_html(url, request=request, label=label, title=title)})
+
+
+@platform_page
+@require_safe
+def instance_settings(request):
+    """The keys of an instance with several nodes: the latest revision, as the agent of this node has it."""
+    state = replicated_state() if is_replicated() else None
+    return render_fragment(
+        request,
+        "skeleton/web/platform/instance-settings.html",
+        {"platform_section": "instance", **_settings(request, state)},
+        title=gettext("Chaves da instância"),
+        base_template="skeleton/web/platform/base.html",
+        back_url=reverse("platform:instance"),
+    )
 
 
 @platform_page

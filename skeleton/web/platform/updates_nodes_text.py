@@ -108,6 +108,10 @@ NODES_ERROR_TEXT = {
     "node_join_silent": gettext_lazy(
         "O nó recebeu a configuração e não deu sinal em uma hora. Veja o log do agente dele e gere outro código."
     ),
+    "node_join_taken": gettext_lazy(
+        "O servidor buscou a configuração da instância e não entrou. Se você não o reconhece, gire a chave mestra e "
+        "troque as senhas que ela guarda."
+    ),
     "node_join_package_invalid": gettext_lazy(
         "O nó novo não leu os dados recebidos. Confira se ele usa a imagem mais nova e gere outro código."
     ),

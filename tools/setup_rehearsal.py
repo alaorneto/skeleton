@@ -195,7 +195,7 @@ def settled(browser: Browser, *, timeout: float) -> None:
 
 
 def change_setting(browser: Browser, key: str, value: str, *, timeout: float) -> None:
-    browser.get("/platform/instance/")
+    browser.get("/platform/instance/settings/")  # What the page loads after it opens: the keys come from the agent.
     form = next((form for form in browser.forms() if form["fields"].get("key") == key), None)
     if form is None:
         raise SystemExit(f"{key} cannot be changed on the page: {said(browser.body)}")

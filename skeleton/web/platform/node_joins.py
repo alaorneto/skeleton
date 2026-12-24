@@ -23,7 +23,13 @@ from skeleton.accounts.reauthentication import (
     require_recent_authentication,
 )
 from skeleton.system import joining
-from skeleton.system.node_joins import approve_node_join, cancel_node_join, issue_node_join, set_node_credential
+from skeleton.system.node_joins import (
+    approve_node_join,
+    cancel_node_join,
+    current_joins,
+    issue_node_join,
+    set_node_credential,
+)
 from skeleton.system.releases import NODE_ID
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
 from skeleton.web.form_widgets import SecretInput
@@ -99,7 +105,7 @@ def _time(value):
 def join_cards():
     """``(requests waiting for the approval, the other inclusions)`` of the panel."""
     try:
-        joins = updates.agent_client().node_joins()
+        joins = current_joins()
     except FAILURES:
         return [], []
     requests, rows = [], []
@@ -131,7 +137,7 @@ def join_cards():
             )
             continue
         row = _join_row(join)
-        if join["state"] in ("open", "approved"):
+        if join["cancellable"]:
             label = gettext("Cancelar código") if join["state"] == "open" else gettext("Cancelar")
             row["action"] = {"label": label, **cancel}
         elif join["state"] in ("failed", "expired", "cancelled"):
@@ -162,7 +168,12 @@ def _join_row(join):
     elif state == "joined":
         badge, detail = "done", gettext("Entrou às %(time)s.") % {"time": _time(join["changed_at"])}
     elif state == "expired":
-        badge, detail = "expired", gettext("O código venceu sem que o servidor entrasse.")
+        badge = "expired"
+        detail = (
+            updates.problem_sentence(join["error"])
+            if join["error"]
+            else gettext("O código venceu sem que o servidor entrasse.")
+        )
     elif state in ("failed", "cancelled"):
         badge = state
         detail = updates.problem_sentence(join["error"]) if join["error"] else gettext("Cancelado por quem administra.")

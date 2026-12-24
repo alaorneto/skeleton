@@ -79,6 +79,8 @@ NODE_ENTRY = Relay(
     local=True,
 )
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
+# A proxy may ask with its own upstream address as the host: with any of these the browser is elsewhere.
+PROXIED = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP", "Forwarded", "Via")
 
 
 def relay_for(target: str) -> Relay | None:
@@ -241,7 +243,7 @@ def handle(
         "secure": secure,
     }
     if relay.local:
-        request["local"] = is_local(headers.get("Host"))
+        request["local"] = is_local(headers.get("Host")) and not any(headers.get(name) for name in PROXIED)
     options = {} if relay is RESCUE else {"route": relay.route}
     try:
         status, value = exchange(request, socket_path=socket_path, token_file=token_file, **options)

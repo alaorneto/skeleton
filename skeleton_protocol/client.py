@@ -209,6 +209,7 @@ def sanitize_joins(raw):
                 "agent_version": _bounded_text(item.get("agent_version"), 32) or "",
                 "stage": item.get("stage") if item.get("stage") in STAGES else "",
                 "error": _code(item.get("error")),
+                "cancellable": item.get("cancellable") is True,
                 **{name: _bounded_text(item.get(name), 40) for name in ("created_at", "expires_at", "changed_at")},
             }
         )
@@ -657,9 +658,15 @@ class AgentClient:
         """One step of a new server, relayed: the agent checks its proof and every field."""
         return self._request("POST", "/nodes/join/exchange", body, timeout=WEB_TIMEOUT)
 
-    def cluster_restart(self):
-        """Restart every node with the same release, one at a time (#682)."""
-        return self._request("POST", "/cluster/restart", {}, timeout=WEB_TIMEOUT)
+    def cluster_restart(self, **revision):
+        """Restart every node with the same release, one at a time (#682).
+
+        In ``replicated`` (#1528), ``revision`` is the configuration the person saw and applies; ``None``
+        keeps the one in use; without it the agent applies the latest.
+        """
+        if set(revision) - {"revision"}:
+            raise TypeError("cluster_restart() takes only revision.")
+        return self._request("POST", "/cluster/restart", revision, timeout=WEB_TIMEOUT)
 
     def fetch_release(self, component_id, version, source_id, *, accept_digest=None, actor_id=None):
         """Fetch one catalogue release; ``accept_digest`` only after the administrator accepted it (#1139)."""

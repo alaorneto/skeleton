@@ -59,7 +59,10 @@ def test_no_web_call_waits_more_than_30_seconds(opened):
     client.check_updates()
     client.fetch_release("component", "1.0.0", "source")
     client.cluster_restart()
-    assert deadlines == [30, 30, 30, 30, 30]
+    client.cluster_restart(revision=None)
+    assert deadlines == [30, 30, 30, 30, 30, 30]
+    with pytest.raises(TypeError):
+        client.cluster_restart(force=True)
     assert client.timeout == deployment_client.WEB_TIMEOUT == 30
 
 

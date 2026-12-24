@@ -113,20 +113,22 @@ def advance(service: Any) -> None:
         if waiting(coordinator, state):
             return
         if state["rotation"] == "distribute":
-            _reencrypt(copy, coordinator, state, key, key_id)
-            _set(coordinator, "reencrypt", key_id)
+            with coordinator.primary_transaction():
+                _reencrypt(copy, coordinator, state, key, key_id)
+                _set(coordinator, "reencrypt", key_id)
         elif state["rotation"] == "reencrypt":
             _set(coordinator, "retire", key_id)
         else:
-            coordinator.primary_execute(
-                "DELETE FROM skeleton_deploy.instance_revision WHERE revision < %s", (state["applied"],)
-            )
-            coordinator.primary_execute("UPDATE skeleton_deploy.node_admitted SET sealed_key = ''")
-            coordinator.fenced_update(
-                "UPDATE skeleton_deploy.instance_config SET rotation = '', rotation_key = '', rotated_at = now(),"
-                " epoch = %s WHERE id = 1",
-                (coordinator.epoch,),
-            )
+            with coordinator.primary_transaction():
+                coordinator.primary_execute(
+                    "DELETE FROM skeleton_deploy.instance_revision WHERE revision < %s", (state["applied"],)
+                )
+                coordinator.primary_execute("UPDATE skeleton_deploy.node_admitted SET sealed_key = ''")
+                coordinator.fenced_update(
+                    "UPDATE skeleton_deploy.instance_config SET rotation = '', rotation_key = '', rotated_at = now(),"
+                    " epoch = %s WHERE id = 1",
+                    (coordinator.epoch,),
+                )
             instance_config._event("agent.instance_key_rotated", service)
     coordinator.notice("rollout")
 

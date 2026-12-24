@@ -53,10 +53,10 @@ Cada nó executa o `compose.node.yaml` (ou o `compose.yaml`, num [cluster config
 Com o `compose.node.yaml` (`SKELETON_INSTANCE_MODE=replicated`), a instância tem **uma configuração para todos os nós**, mudada em `/platform/instance/` de qualquer um deles. Nenhum arquivo de ambiente é copiado entre servidores ([ADR 0002](adr/0002-configuracao-e-entrada-de-nos.md)).
 
 - **Onde fica.** Cada gravação cria uma revisão no schema `skeleton_deploy`, com os segredos cifrados pela chave mestra da instância. O agente de cada nó mantém uma cópia no SQLite do volume `instance`, e é dela que a aplicação lê. O banco guarda só segredos cifrados; a chave mestra nunca vai para ele em claro.
-- **Quando vale.** Gravar não reinicia nada. **Aplicar nos nós** leva a revisão a um nó por vez: ele sai do balanceador, reinicia, e o próximo só começa quando ele está pronto. Se um nó não fica pronto, todos voltam à revisão anterior e a página diz qual nó falhou e por quê. **Descartar mudança** desfaz o que ainda não foi aplicado.
+- **Quando vale.** Gravar não reinicia nada. **Aplicar nos nós** leva a revisão que a página mostrou a um nó por vez (se outra foi gravada depois, ela pede para conferir de novo): ele sai do balanceador, reinicia, e o próximo só começa quando ele está pronto. Se um nó não fica pronto, todos voltam à revisão anterior e a página diz qual nó falhou e por quê. **Descartar mudança** desfaz o que ainda não foi aplicado.
 - **Duas pessoas ao mesmo tempo.** A gravação leva a revisão que a pessoa viu; se outra gravou no meio, a segunda é recusada e pede para reler a página.
 - **Aplicativos e cobrança.** `SKELETON_BUNDLED_APPS`, `SKELETON_ENABLE_EXAMPLE_APP` e `SKELETON_BILLING_ENABLED` são do primeiro nó. O agente os passa aos serviços pelo arquivo `/control/node.env`, e um nó que entra recebe os da instância.
-- **CA privada.** O certificado da CA dos dados viaja com a configuração e fica em `/instance/ca.crt`, no mesmo caminho em todos os nós. Para trocá-lo, atualize o arquivo de `SKELETON_CA_FILE` no primeiro nó e reinicie o agente dele: nasce uma revisão nova, a aplicar.
+- **CA privada.** O certificado da CA dos dados viaja com a configuração e fica em `/instance/ca.crt`, no mesmo caminho em todos os nós. Para trocá-lo, atualize o arquivo de `SKELETON_CA_FILE` no primário e reinicie o agente dele: nasce uma revisão nova, a aplicar. O arquivo só é lido de novo quando o conteúdo muda, então um antigo em outro candidato não desfaz a troca.
 - **Chave mestra.** **Girar a chave mestra**, na mesma página (ou `manage.py instance rotate-key`), entrega a chave nova a cada nó, cifra os segredos com ela e só então retira a antiga, sem reiniciar nada. Enquanto algum nó da instância não confirma, a chave antiga continua valendo e a configuração não pode ser alterada; se ele não vai voltar, use **Esquecer nó**. Ao terminar, [guarde a chave nova](backup-recovery.md#configuração-da-instância).
 
 ### Cluster configurado por arquivo
@@ -180,7 +180,22 @@ O que o servidor recebe vai cifrado para a chave que ele criou: a chave mestra, 
 
 *Remover um nó:* retire-o do balanceador e pare o projeto; depois de 5 minutos sem sinal, use **Esquecer** na página **Nós** (#1239), ou `cluster forget <nó>` no primário. A tela recusa um nó que deu sinal há menos de 5 minutos (`node_recently_seen`) e o primário (`cannot_forget_primary`): transfira a liderança antes. As duas ações vão ao primário pelo barramento (`POST /cluster/forget` e `POST /cluster/handover`), são recusadas com operação pendente (`cluster_busy`) e exigem `updates.operate`, confirmação e autenticação recente.
 
-Com uma configuração para todos os nós, **Esquecer** também tira o nó da instância: se ele voltar, para de servir e só entra com um código novo. Mas ele já teve os segredos em mãos, e esquecer não os troca. Se o servidor foi perdido ou comprometido, troque as senhas das roles e do Redis, as credenciais que ele conhecia e gire a chave mestra. Num cluster configurado por arquivo, um nó esquecido que volta a dar sinal entra de novo sozinho.
+Com uma configuração para todos os nós, **Esquecer** também tira o nó da instância: se ele voltar, para de servir e só entra com um código novo. Mas ele já teve os segredos em mãos, e esquecer não os troca. Num cluster configurado por arquivo, um nó esquecido que volta a dar sinal entra de novo sozinho.
+
+**Servidor perdido ou comprometido.** Depois de **Esquecer**, o que ele conhecia ainda abre o banco e lê os segredos. Troque tudo, nesta ordem:
+
+1. A senha dos nós. No servidor de dados, `ALTER ROLE skeleton_agent PASSWORD '...'`, e logo em seguida **Trocar senha** em **Nós**: os nós que ficaram recebem a senha nova pela conexão que ainda têm aberta, e o esquecido não a recebe. Quando todos voltarem a dar sinal, encerre as sessões antigas, porque trocar a senha não fecha as que já estavam abertas:
+
+   ```sql
+   SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'skeleton_agent';
+   ```
+
+2. A chave mestra, com **Girar a chave mestra** em `/platform/instance/`.
+3. As senhas da role `skeleton_runtime` e do Redis e as outras credenciais da configuração (email, S3 e as demais). Troque cada uma no serviço, grave o valor novo em `/platform/instance/` e use **Aplicar nos nós**; encerre também as sessões de `skeleton_runtime`. Entre a troca no serviço e a aplicação, conexões novas falham: reserve uma janela.
+
+*Resultado esperado:* todos os nós com sinal em **Nós** e nenhuma chave por aplicar. *Se falhar:* um nó que estava parado durante o passo 1 não recebeu a senha e fica sem sinal, com `agent_role_refused` ou erro de conexão no log do agente. Defina `SKELETON_AGENT_DB_PASSWORD` com a senha nova no arquivo de variáveis dele e suba-o de novo; o agente a testa, guarda, e a variável pode ser apagada.
+
+O mesmo aviso vale para uma inclusão que termina com "O servidor buscou a configuração da instância e não entrou". Se você não reconhece esse servidor, trate-o como comprometido.
 
 **Desfechos de uma atualização no cluster (#1001).** O que fazer em cada um está no [roteiro de recuperação](deployment.md#roteiro-de-recuperação-1008).
 - *O primário falha antes de liberar o tráfego:* ele volta sozinho à versão anterior (restaurando o backup quando as migrations já tinham mudado o banco) e só então manda os seguidores voltarem a servir a versão que tinham. A operação termina `cancelled` ou `restored`, e a plataforma recebe o alerta "Uma operação de atualização não terminou".

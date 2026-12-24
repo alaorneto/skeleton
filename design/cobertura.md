@@ -51,7 +51,8 @@ Identificar o alcance global das alterações e distinguir o estado de agora da 
 | `skeleton/web/templates/skeleton/web/platform/insights.html` | herança, tabela | Lista |
 | `skeleton/web/templates/skeleton/web/platform/instance-changes.html` | estado anunciado | Composição |
 | `skeleton/web/templates/skeleton/web/platform/instance-setting-line.html` | — | Composição |
-| `skeleton/web/templates/skeleton/web/platform/instance.html` | herança, form, expansão, seletor, retorno¹, estado anunciado | Trilha |
+| `skeleton/web/templates/skeleton/web/platform/instance-settings.html` | form, expansão, seletor, retorno¹ | Composição |
+| `skeleton/web/templates/skeleton/web/platform/instance.html` | herança, form, seletor, estado anunciado | Trilha |
 | `skeleton/web/templates/skeleton/web/platform/jobs.html` | herança, form, tabela | Lista |
 | `skeleton/web/templates/skeleton/web/platform/nodes-credential.html` | herança, form, trilha | Cadastro · Escolha de armazenamento |
 | `skeleton/web/templates/skeleton/web/platform/nodes-join-code.html` | herança, trilha | Composição |

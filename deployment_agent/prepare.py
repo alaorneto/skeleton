@@ -109,6 +109,8 @@ def set_credential(service: Any, body: JSON) -> JSON:
     if problem is not None:
         raise AgentError(problem, 409)
     check_credential(url)
+    if coordinator.query_one("SELECT 1 FROM skeleton_deploy.node_join WHERE state = 'approved' LIMIT 1"):
+        raise AgentError("node_join_running", 409)  # Its package already has the old password.
     atomic_bytes(Path(service.store.root) / CREDENTIAL, url.encode("utf-8"), 0o600)
     from .joins import share_credential
 

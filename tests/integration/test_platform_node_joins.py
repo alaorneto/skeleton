@@ -23,7 +23,8 @@ AT = "2026-12-24T12:00:00+00:00"
 def join(state="requested", **values):
     return {
         "selector": "K7QD", "node_id": "no-2", "state": state, "fingerprint": "K7QD-2M9X-RT4B", "agent_version": "1",
-        "stage": "", "error": "", "created_at": AT, "expires_at": AT, "changed_at": AT, **values,
+        "stage": "", "error": "", "cancellable": state in ("open", "requested", "approved"), "created_at": AT,
+        "expires_at": AT, "changed_at": AT, **values,
     }  # fmt: skip
 
 
@@ -185,6 +186,27 @@ def test_the_inclusions_say_how_far_each_one_got_and_the_next_step(admin, agent)
     assert "instala a versão da instância" in html
     assert admin.post(reverse("platform:nodes-join-cancel", args=["BBBB"])).status_code == 302
     assert agent.calls[-1][0] == "cancel_node_join"
+
+
+def test_a_package_nobody_confirmed_is_said_and_a_lost_delivery_can_be_cancelled(admin, agent):
+    agent.joins = [
+        join("expired", node_id="no-3", selector="AAAA", error="node_join_taken"),
+        join("delivered", stage="configuration", cancellable=True),
+    ]
+    html = panel(admin)
+    assert "gire a chave mestra" in html and reverse("platform:nodes-join-cancel", args=["K7QD"]) in html
+    agent.joins[1]["cancellable"] = False
+    assert reverse("platform:nodes-join-cancel", args=["K7QD"]) not in panel(admin)
+
+
+def test_the_public_route_closes_with_the_last_inclusion(admin, agent):
+    cache.set(OPEN_KEY, 1)
+    agent.joins = [join("open"), join("cancelled", selector="AAAA")]
+    panel(admin)
+    assert cache.get(OPEN_KEY) == 1
+    agent.joins = [join("cancelled")]
+    assert admin.post(reverse("platform:nodes-join-cancel", args=["K7QD"])).status_code == 302
+    assert cache.get(OPEN_KEY) is None
 
 
 def test_every_step_needs_the_capability_and_a_recent_login(admin, reader, agent):

@@ -240,6 +240,7 @@ REMEDY_CODES = {
             "join_refused",
             "node_join_attempts",
             "node_join_silent",
+            "node_join_taken",
             "node_join_package_invalid",
             "node_join_database_unreachable",
             "node_join_cache_unreachable",

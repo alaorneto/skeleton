@@ -281,8 +281,13 @@ def node_environment(environ: Mapping[str, str]) -> Mapping[str, str]:
     """The variables this start uses: the container's own on a candidate, else what the instance said."""
     if environ.get("SKELETON_MIGRATION_DATABASE_URL"):
         return environ  # Configured on the server, even one that once joined by the screen.
-    state = joins.joined_state(Path(environ.get("SKELETON_AGENT_PRIVATE") or "/agent/private"))
-    return environ if state is None else joined_environment(environ, state)
+    private = Path(environ.get("SKELETON_AGENT_PRIVATE") or "/agent/private")
+    state = joins.joined_state(private)
+    if state is None:
+        return environ
+    if environ.get("SKELETON_AGENT_DB_PASSWORD"):
+        state = joins.recover_credential(private, state, environ["SKELETON_AGENT_DB_PASSWORD"])
+    return joined_environment(environ, state)
 
 
 def joined_environment(environ: Mapping[str, str], state: JSON) -> dict[str, str]:

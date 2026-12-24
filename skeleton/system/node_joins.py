@@ -6,6 +6,8 @@ selector and a digest. ``joining_open`` is what makes the public route of the ne
 
 from __future__ import annotations
 
+from contextlib import suppress
+
 from django.core.cache import cache
 
 from skeleton.common.logging import security_event
@@ -18,6 +20,7 @@ OPEN_KEY = "skeleton:node-join:open"
 # A code lasts 15 minutes, its approval 15 more, and the new server still confirms the delivery.
 OPEN_S = 3 * joining.CODE_TTL_S
 CODE_ATTEMPTS = 3
+UNDER_WAY = ("open", "requested", "approved", "delivered")
 
 
 def joining_open() -> bool:
@@ -30,6 +33,15 @@ def joining_open() -> bool:
 
 def _open() -> None:
     cache.set(OPEN_KEY, 1, timeout=OPEN_S)
+
+
+def current_joins() -> list[dict]:
+    """The inclusions as the agent has them; the public route closes with the last one under way."""
+    joins = agent_client().node_joins()
+    if not any(join["state"] in UNDER_WAY for join in joins):
+        with suppress(Exception):  # Without the shared cache the route is closed anyway.
+            cache.delete(OPEN_KEY)
+    return joins
 
 
 def set_node_credential(*, user, password):
@@ -74,4 +86,6 @@ def cancel_node_join(*, user, selector, node_id):
     require_release_operator(user)
     result = agent_client().cancel_node_join(selector=selector, actor_id=user.pk)
     security_event("deployment.node_join_cancelled", reason_code=node_id)
+    with suppress(ValueError, RuntimeError, OSError):  # It is cancelled; the next look at the page closes the route.
+        current_joins()
     return result

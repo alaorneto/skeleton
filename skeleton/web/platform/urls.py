@@ -77,6 +77,7 @@ urlpatterns = [
     path("api-clients/<uuid:sysid>/", api_clients_views.api_client, name="api-client"),
     path("api-clients/<uuid:sysid>/deactivate/", api_clients_views.api_client_deactivate, name="api-client-deactivate"),
     path("instance/setting/", instance_views.instance_setting, name="instance-setting"),
+    path("instance/settings/", instance_views.instance_settings, name="instance-settings"),
     path("instance/changes/", instance_changes.instance_changes, name="instance-changes"),
     path("instance/key/", instance_changes.instance_rotate_key, name="instance-key"),
     path("instance/discard/", instance_changes.instance_discard, name="instance-discard"),
