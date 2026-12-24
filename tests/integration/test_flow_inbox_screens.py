@@ -43,7 +43,8 @@ def test_own_tasks_come_late_first_with_who_asked_and_the_count_of_each_scope(sc
     rows = page.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
     assert rows.index(str(second.sysid)) < rows.index(str(first.sysid))
     assert "Atrasada" in rows and "Com você" in rows and "Sem prazo" in rows and "pedido por" in rows
-    assert "Minhas tarefas · 2" in page and "Disponíveis para mim · 0" in page
+    assert 'Minhas tarefas <span class="counter">2</span>' in page
+    assert 'Disponíveis para mim <span class="counter">0</span>' in page
     # A task to fill in has no decision on the row: the name opens it.
     assert "Aprovar" not in rows and "Assumir" not in rows
 
