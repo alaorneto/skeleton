@@ -1563,6 +1563,10 @@ svg[data-icon] {
   .error-summary:focus-visible {
     outline-color: var(--color-danger);
   }
+  /* O resumo e os campos são irmãos no formulário: sem este espaço, o rótulo encosta na caixa (#1523). */
+  .error-summary + .form-stack {
+    @apply mt-5;
+  }
   .confirmation {
     @apply rounded-base border border-warning-subtle border-s-4 border-s-warning bg-warning-soft px-4 py-3.5 text-sm/5 text-fg-warning;
   }
@@ -2769,7 +2773,8 @@ svg[data-icon] {
 /* Código de uso único do MFA (#1118): campo alto e centralizado. Sem JavaScript, o modelo
    "___ ___" no próprio campo; com JavaScript (site.js), seis posições sublinhadas em dois grupos de
    três sobre o campo real, que continua sendo o controle lido e enviado. Cada dígito vira um asterisco
-   grande; um código de recuperação (8 dígitos) mostra dois grupos de quatro. */
+   grande. O botão .otp-switch troca para um código de recuperação (8 dígitos, dois grupos de quatro,
+   #1523); as posições encolhem para caber na largura do cartão. */
 @layer components {
   .form-field:has(.otp-input) {
     @apply text-center;
@@ -2777,12 +2782,20 @@ svg[data-icon] {
     & .errorlist {
       @apply mx-auto max-w-sm;
     }
+    & .errorlist > li {
+      @apply justify-center;
+    }
+    /* O erro é do código anterior: some quando o site.js tira o aria-invalid, sem mexer na altura. */
+    &:has(.otp-input:not([aria-invalid="true"])) .errorlist {
+      @apply invisible;
+    }
   }
   input.otp-input {
     @apply mx-auto h-16 max-w-72 text-center font-mono text-3xl tracking-[0.35em] sm:text-3xl;
   }
   .otp {
-    @apply relative mx-auto my-1 w-fit max-w-full rounded-base px-1 py-1 sm:px-3;
+    /* 6 px a menos que a coluna: é o que o anel de foco (3 px de cada lado) ocupa por fora. */
+    @apply relative mx-auto my-2 w-fit max-w-[calc(100%-0.375rem)] rounded-base px-1 py-1 sm:px-3;
     &:focus-within {
       box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-brand) 22%, transparent);
     }
@@ -2800,13 +2813,13 @@ svg[data-icon] {
     }
   }
   .otp-slots {
-    @apply flex items-end gap-4 sm:gap-6;
+    @apply flex max-w-full items-end gap-4 sm:gap-6;
   }
   .otp-group {
-    @apply flex gap-1.5 sm:gap-2;
+    @apply flex min-w-0 gap-1.5 sm:gap-2;
   }
   .otp-slot {
-    @apply flex h-16 w-8 items-center justify-center border-b-2 border-default-strong text-[2.25rem] text-heading sm:w-10 sm:text-[2.75rem];
+    @apply flex h-16 w-8 min-w-0 shrink items-center justify-center border-b-2 border-default-strong text-[2.25rem] text-heading sm:w-10 sm:text-[2.75rem];
     line-height: 1;
     &.is-filled::before {
       content: "*";
@@ -2818,6 +2831,9 @@ svg[data-icon] {
   }
   .otp:has([aria-invalid="true"]) .otp-slot {
     border-color: var(--color-danger);
+  }
+  .otp-switch {
+    @apply btn btn-ghost btn-sm mx-auto my-1 flex w-fit;
   }
 }
 

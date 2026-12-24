@@ -1303,10 +1303,27 @@ enhancer(root => { for (const form of within(root, "form[data-warn-unsaved]")) {
 // One-time code of MFA (#1118): input[data-otp] is drawn as its places, two groups of three
 // underlines, each digit shown as a large asterisk. The input stays the real control (read by
 // screen readers, sent with the form) and lies over the drawing, transparent; only digits go in.
-// A recovery code (8 digits) shows two groups of four. Without JavaScript, the tall field itself.
+// It takes no digit beyond its places. Where the server also accepts a recovery code (8 digits), it sends
+// data-otp-recovery/-app, the labels of a button that changes the field to two groups of four and back
+// (#1523). A refused code is not sent back into the places: the field opens empty for another one, and the
+// error leaves with its first digit (or with the button), since it says nothing about the new code.
+// Without JavaScript, the tall field itself, with the maxlength of the longest code.
 enhancer(root => { for (const input of within(root, "input[data-otp]")) {
   const size = Number(input.dataset.otp) || 6;
   const longest = Number(input.getAttribute("maxlength")) || size;
+  const {otpRecovery, otpApp} = input.dataset;
+  // A recovery code sent back with an error keeps its own places.
+  let recovery = Boolean(otpRecovery) && input.value.replace(/\D/g, "").length > size;
+  const note = input.parentElement.querySelector(":scope > .errorlist, :scope > .helptext");
+  if (input.getAttribute("aria-invalid") === "true") input.value = "";
+  // The message only turns invisible (site.css), so the page does not move under the person typing.
+  const forgive = () => {
+    if (input.getAttribute("aria-invalid") !== "true") return;
+    input.removeAttribute("aria-invalid");
+    input.removeAttribute("aria-describedby");
+  };
+  // The limit is counted in digits below: a pasted "123 456" would lose its last one to maxlength.
+  input.removeAttribute("maxlength");
   const box = document.createElement("div");
   box.className = "otp";
   const slots = document.createElement("div");
@@ -1317,9 +1334,9 @@ enhancer(root => { for (const input of within(root, "input[data-otp]")) {
   input.placeholder = "";
   let drawn = 0;
   const draw = () => {
-    const digits = input.value.replace(/\D/g, "").slice(0, longest);
+    const count = recovery ? longest : size;
+    const digits = input.value.replace(/\D/g, "").slice(0, count);
     if (digits !== input.value) input.value = digits;
-    const count = digits.length > size ? longest : size;
     if (count !== drawn) {
       drawn = count;
       const half = Math.ceil(count / 2);
@@ -1342,10 +1359,28 @@ enhancer(root => { for (const input of within(root, "input[data-otp]")) {
     });
   };
   for (const name of ["input", "focus", "blur"]) input.addEventListener(name, draw);
+  input.addEventListener("input", () => { if (input.value) forgive(); });
   // The caret is not drawn: it always stays at the end, where the next digit goes.
   const toEnd = () => input.setSelectionRange(input.value.length, input.value.length);
   input.addEventListener("keyup", toEnd);
   input.addEventListener("click", toEnd);
+  if (otpRecovery) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "otp-switch";
+    if (input.id) button.setAttribute("aria-controls", input.id);
+    const name = () => { button.textContent = recovery ? otpApp : otpRecovery; };
+    button.addEventListener("click", () => {
+      recovery = !recovery;
+      input.value = "";
+      forgive();
+      name();
+      draw();
+      input.focus();
+    });
+    name();
+    (note || box).after(button);
+  }
   draw();
 } });
 
