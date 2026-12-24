@@ -302,6 +302,22 @@ def test_release_environment_and_command():
     assert command[0].endswith("gunicorn") and command[2] == str(Path("/r"))
 
 
+def test_the_agent_tells_the_services_of_the_node_only_four_plain_names(tmp_path):
+    """#1528: what Compose already gives wins; an unknown name or an odd value never reaches the process."""
+    path = tmp_path / "node.env"
+    path.write_text(
+        "SKELETON_BUNDLED_APPS=calendar,ledger\nSKELETON_NODE_ID=node-2\nSKELETON_ENABLE_EXAMPLE_APP=$(id)\n"
+        "DATABASE_URL=postgres://x\nPYTHONPATH=/tmp\n"
+    )
+    assert launcher.node_environment(path) == {
+        "SKELETON_BUNDLED_APPS": "calendar,ledger",
+        "SKELETON_NODE_ID": "node-2",
+    }
+    env = launcher.release_environment(Path("/releases/r1"), {"SKELETON_NODE_ID": "own"}, path)
+    assert env["SKELETON_NODE_ID"] == "own" and env["SKELETON_BUNDLED_APPS"] == "calendar,ledger"
+    assert launcher.node_environment(tmp_path / "missing") == {} == launcher.node_environment(None)
+
+
 def test_main_refuses_invalid_arguments(tmp_path):
     base = [
         "--control",

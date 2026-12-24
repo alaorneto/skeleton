@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -220,9 +221,25 @@ def resolve_active(active: Path, releases_root: Path) -> tuple[Path | None, str]
     return release, ""
 
 
-def release_environment(release: Path, base: dict[str, str] | None = None) -> dict[str, str]:
-    """The environment of the service: the container's own plus the release paths."""
-    environment = dict(os.environ if base is None else base)
+NODE_NAMES = ("SKELETON_BUNDLED_APPS", "SKELETON_BUNDLED_RETAINED", "SKELETON_ENABLE_EXAMPLE_APP", "SKELETON_NODE_ID")
+NODE_VALUE = re.compile(r"[A-Za-z0-9_.,:-]{0,2000}\Z")
+
+
+def node_environment(path: Path | None) -> dict[str, str]:
+    """What the agent says of this node (#1528): four known names with a plain value; anything else is dropped."""
+    try:
+        lines = path.read_text(encoding="ascii").splitlines() if path is not None else []
+    except (OSError, UnicodeError):
+        return {}
+    pairs = (line.partition("=") for line in lines)
+    return {name: value for name, _, value in pairs if name in NODE_NAMES and NODE_VALUE.match(value)}
+
+
+def release_environment(
+    release: Path, base: dict[str, str] | None = None, node_file: Path | None = None
+) -> dict[str, str]:
+    """The environment of the service: the container's own, what the agent says of the node, the release paths."""
+    environment = {**node_environment(node_file), **(os.environ if base is None else base)}
     environment.pop("MIGRATION_DATABASE_URL", None)  # Never the owner credential in a service.
     venv = release / ".venv"
     environment.update(
@@ -257,6 +274,7 @@ class Launcher:
     def __init__(self, options: argparse.Namespace):
         self.service = options.service
         self.requests = Path(options.control) / self.service / "request.json"
+        self.node_file = Path(options.control).parent / "node.env"  # Written by the agent (#1528).
         self.state_file = Path(options.state) / self.service / "state.json"
         self.active = Path(options.active)
         self.releases_root = Path(options.releases_root)
@@ -347,7 +365,7 @@ class Launcher:
         if self.maintenance is not None:
             self.maintenance.stop()  # The child takes the port back.
         command = command_for(self.template, release)
-        kwargs: dict[str, Any] = {"cwd": release, "env": release_environment(release)}
+        kwargs: dict[str, Any] = {"cwd": release, "env": release_environment(release, node_file=self.node_file)}
         if os.name == "posix":
             kwargs["start_new_session"] = True
         try:

@@ -89,9 +89,15 @@ def _quoted_line(name: str, value: str) -> str:
     return f"{name}={shlex.quote(value)}\n"
 
 
+def _instance_mode(environ: Mapping[str, str]) -> str:
+    return (environ.get("SKELETON_INSTANCE_MODE") or "").strip().lower()
+
+
 def _instance_lines(environ: Mapping[str, str]) -> str:
     """In cluster mode (#673) the instance configuration is the environment: the agent's profiles get it too."""
-    if (environ.get("SKELETON_INSTANCE_MODE") or "").strip().lower() != "cluster":
+    if _instance_mode(environ) == "replicated":
+        return _env_line("SKELETON_INSTANCE_MODE", "replicated")  # The values are in the node's copy (#1528).
+    if _instance_mode(environ) != "cluster":
         return ""
     from skeleton_protocol.instance.schema import BY_ENV
 
@@ -132,7 +138,9 @@ def container_config(environ: Mapping[str, str]) -> tuple[JSON, dict[str, str]]:
     (``/agent/private``), ``SKELETON_AGENT_STATE`` (``/agent/state``), ``SKELETON_RELEASES``
     (``/releases``), ``SKELETON_CONTROL`` (``/control``), ``SKELETON_CONTROL_STATE``
     (``/control-state``) and ``SKELETON_AGENT_PROJECT`` (``/opt/project``). Required:
-    ``SKELETON_RUNTIME_DATABASE_URL`` and ``SKELETON_MIGRATION_DATABASE_URL``. The publisher is the
+    ``SKELETON_RUNTIME_DATABASE_URL`` and ``SKELETON_MIGRATION_DATABASE_URL``; with
+    ``SKELETON_INSTANCE_MODE=replicated`` (#1528) the runtime URL is in the node's copy of the
+    configuration, and the node's name and the two instance paths are required. The publisher is the
     official one unless a fork sets it (#656): ``SKELETON_AGENT_PUBLISHER`` (``skeleton``),
     ``SKELETON_AGENT_PUBLISHER_KEY`` (the PEM versioned in ``deploy/release/publishers/``) and
     ``SKELETON_AGENT_SOURCE`` (``alaorneto/skeleton`` on GitHub, pinned to that publisher;
@@ -152,7 +160,14 @@ def container_config(environ: Mapping[str, str]) -> tuple[JSON, dict[str, str]]:
     for path in (private, state, releases, control, control_state, project):
         if not path.is_absolute():
             raise AgentError("invalid_bootstrap_path")
-    runtime_url = _required(environ, "SKELETON_RUNTIME_DATABASE_URL")
+    mode = _instance_mode(environ)
+    replicated = mode == "replicated"
+    if replicated:
+        for name in ("SKELETON_NODE_ID", "SKELETON_INSTANCE_DB", "SKELETON_INSTANCE_KEY_FILE"):
+            _required(environ, name)
+    # Several nodes with one configuration (#1528): the address is in the node's copy, never here, or a
+    # change made on the configuration page would leave the agent on the old one.
+    runtime_url = "" if replicated else _required(environ, "SKELETON_RUNTIME_DATABASE_URL")
     follower = bool(environ.get("SKELETON_NODE_ID")) and environ.get("SKELETON_AGENT_ROLE") == "follower"
     if follower and environ.get("SKELETON_MIGRATION_DATABASE_URL"):
         raise AgentError("follower_has_owner")  # A follower never migrates (#678).
@@ -173,18 +188,18 @@ def container_config(environ: Mapping[str, str]) -> tuple[JSON, dict[str, str]]:
     cluster_mode = _instance_lines(environ)
     files = {
         "runtime.env": _env_line("DJANGO_SETTINGS_MODULE", "config.settings.production")
-        + _env_line("DATABASE_URL", runtime_url)
+        + (_env_line("DATABASE_URL", runtime_url) if runtime_url else "")
         + instance
         + apps
-        + runtime_only
+        + ("" if replicated else runtime_only)
         + "".join(line for line in cluster_mode.splitlines(True) if not line.startswith("DATABASE_URL=")),
         "migration.env": _env_line("DJANGO_SETTINGS_MODULE", "config.settings.migrate")
         + (_env_line("MIGRATION_DATABASE_URL", owner_url) if owner_url else "")
         + apps
-        + (_env_line("SKELETON_INSTANCE_MODE", "cluster") if cluster_mode else ""),
+        + (_env_line("SKELETON_INSTANCE_MODE", mode) if cluster_mode else ""),
         "build.env": _env_line("DJANGO_SETTINGS_MODULE", "config.settings.build")
         + apps
-        + (_env_line("SKELETON_INSTANCE_MODE", "cluster") if cluster_mode else ""),
+        + (_env_line("SKELETON_INSTANCE_MODE", mode) if cluster_mode else ""),
     }
     project_paths = environ.get("SKELETON_AGENT_PROJECT_PATHS", "manage.py,config,applications,examples").split(",")
     health = environ.get("SKELETON_HEALTH_URL", "http://web:8000").rstrip("/")
@@ -317,6 +332,25 @@ def write_container_config(environ: Mapping[str, str]) -> Path:
     atomic_write(config_path, json.dumps(values, indent=2, sort_keys=True), 0o600)
     reconcile.written(config_path, values, files)
     return config_path
+
+
+# What the launcher of each service reads from the control volume (#1528): the switches that decide the
+# installed apps, and the node's name. The values are the agent's, so the Compose file of a node that
+# joined through the screen (#1530) says none of them, and the configuration page can change the rest.
+NODE_VARIABLES = (*APP_VARIABLES, "SKELETON_NODE_ID")
+NODE_ENV = "node.env"
+
+
+def write_node_env(environ: Mapping[str, str]) -> None:
+    """``/control/node.env`` in ``replicated`` mode; removed in the others, where Compose says it all."""
+    from .fs import atomic_write
+
+    path = Path(environ.get("SKELETON_CONTROL", "/control")) / NODE_ENV
+    if _instance_mode(environ) != "replicated":
+        path.unlink(missing_ok=True)
+        return
+    lines = "".join(_env_line(name, environ[name]) for name in NODE_VARIABLES if environ.get(name) is not None)
+    atomic_write(path, lines, 0o644)
 
 
 # --------------------------------------------------------------------------- the first installation
@@ -528,7 +562,12 @@ def _container_main(environ: Mapping[str, Any]) -> int:
 
     config: Any = None
     try:
+        if _instance_mode(environ) == "replicated":
+            from .instance_config import prepare_local
+
+            prepare_local(environ)  # Before the configuration loads: it reads the node's copy (#1528).
         config = Config.load(write_container_config(environ))
+        write_node_env(environ)
         hold_agent_lock(config)  # Before the first installation too: one agent process per node (#1002).
         service = DeploymentService(config)
         if not first_start_installs(service):

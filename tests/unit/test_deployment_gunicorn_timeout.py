@@ -8,7 +8,12 @@ DOCKERFILES = (ROOT / "Dockerfile", ROOT / "deploy" / "agent" / "Dockerfile")
 # The documentation may show a Gunicorn command line (the metrics example); only containers remain (#932).
 DOCUMENTED = (ROOT / "docs" / "deployment.md",)
 # The Compose files start Gunicorn through the launcher (#654), in exec form.
-COMPOSE = (ROOT / "compose.yaml", ROOT / "compose.sandbox.yaml", ROOT / "compose.standalone.yaml")
+COMPOSE = (
+    ROOT / "compose.yaml",
+    ROOT / "compose.node.yaml",
+    ROOT / "compose.sandbox.yaml",
+    ROOT / "compose.standalone.yaml",
+)
 
 
 def compose_commands():

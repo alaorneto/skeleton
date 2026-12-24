@@ -49,7 +49,8 @@ NOTICES = frozenset({"request", "rollout", "agent_target"})
 RESPONSE = re.compile(r"response:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # The rescue console (#1228) is answered by the node that received it: the candidates share the
 # codes and the journal in ``storage_root``, and its actions go to the primary as the routes they reuse.
-LOCAL_GETS = frozenset({"/inventory", "/cluster", "/rescue/codes", "/diagnostics"})
+# Every node may read the revisions of the configuration (#1528): the page works without a primary.
+LOCAL_GETS = frozenset({"/inventory", "/cluster", "/rescue/codes", "/diagnostics", "/instance/config"})
 # The agent code of this node, never the primary's (#1005, #1231).
 LOCAL_POSTS = frozenset(
     {

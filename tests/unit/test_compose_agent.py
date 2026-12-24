@@ -10,7 +10,7 @@ import pytest
 
 from tests.unit.test_deploy_hardening import ROOT, compose_blocks
 
-FILES = ("compose.yaml", "compose.sandbox.yaml", "compose.standalone.yaml")
+FILES = ("compose.yaml", "compose.node.yaml", "compose.sandbox.yaml", "compose.standalone.yaml")
 # One node with its own PostgreSQL and Redis, configured by the setup.
 SINGLE = ("compose.sandbox.yaml", "compose.standalone.yaml")
 APPLICATION = ("web", "worker", "scheduler")
@@ -86,14 +86,15 @@ def test_everything_is_on_in_every_file():
     assert '  SKELETON_ENABLE_EXAMPLE_APP: "true"\n' in sandbox["x-features"]
     assert '  SKELETON_BILLING_ENABLED: "true"\n' in sandbox["x-features"]
     # Production, on one node or on many: the same defaults, each turned off by its variable.
-    for name in ("compose.yaml", "compose.standalone.yaml"):
+    for name in ("compose.yaml", "compose.node.yaml", "compose.standalone.yaml"):
         features = compose_blocks(name)[0]["x-features"]
         assert "  SKELETON_BUNDLED_APPS: ${SKELETON_BUNDLED_APPS-calendar,ledger,helpcenter}\n" in features
         assert "  SKELETON_ENABLE_EXAMPLE_APP: ${SKELETON_ENABLE_EXAMPLE_APP:-true}\n" in features
         assert "  SKELETON_BILLING_ENABLED: ${SKELETON_BILLING_ENABLED:-true}\n" in features
     for name in FILES:
         top, services = compose_blocks(name)
-        assert "  <<: *features\n" in top["x-app-environment"]
+        # With one configuration for every node the agent tells the services (#1528, /control/node.env).
+        assert ("  <<: *features\n" in top["x-app-environment"]) is (name != "compose.node.yaml")
         assert "      <<: *features\n" in services["agent"]
 
 
@@ -125,6 +126,30 @@ def test_compose_yaml_is_an_application_node_of_a_cluster():
     assert "SKELETON_INSTANCE_MODE" not in sandbox["x-app-environment"]
 
 
+def test_the_node_file_asks_nothing_of_a_node_that_joins_and_shares_one_configuration():
+    """#1521: the same file for the first node and for the ones the screen includes, no secret in it."""
+    text = (ROOT / "compose.node.yaml").read_text(encoding="utf-8")
+    top, services = compose_blocks("compose.node.yaml")
+    assert set(services) == {"agent", *APPLICATION}
+    assert ":?" not in text and "env_file:" not in text  # A new node starts without any variable.
+    environment = top["x-app-environment"]
+    for line in (
+        "  SKELETON_INSTANCE_MODE: replicated\n",
+        "  SKELETON_INSTANCE_DB: /instance/instance.sqlite3\n",
+        "  SKELETON_DRAIN_MARKER: /control/drain\n",
+    ):
+        assert line in environment, line
+    # An environment value would hide the instance's and make the row of the page read-only.
+    assert "SKELETON_NODE_ID" not in environment and "DATABASE_URL" not in environment
+    assert "  - instance:/instance\n" in top["x-app-volumes"]
+    for service in APPLICATION:
+        assert '"--wait-for-agent", "--"' in services[service], service
+    assert ". /control/node.env" in services["worker"]
+    agent = services["agent"]
+    assert "      SKELETON_NODE_ID: ${SKELETON_NODE_ID:-}\n" in agent and "COORDINATION" not in agent
+    assert "      - instance:/instance\n" in agent and "      - ${SKELETON_FILES_SOURCE:-files}:/files\n" in agent
+
+
 def test_the_standalone_file_is_configured_by_the_setup_behind_a_proxy():
     """#1520: the default production installation, one node, no environment file made by hand."""
     text = (ROOT / "compose.standalone.yaml").read_text(encoding="utf-8")
@@ -154,8 +179,9 @@ def test_a_single_node_keeps_its_agent_when_it_joins_a_cluster():
     kept = {"files", "agent_private", "agent_code", "agent_state", "releases", "control", "control_state"}
     names = {
         name: set(re.findall(r"^  (\w+):", compose_blocks(name)[0]["volumes"], re.MULTILINE))
-        for name in ("compose.yaml", "compose.standalone.yaml")
+        for name in ("compose.yaml", "compose.node.yaml", "compose.standalone.yaml")
     }
+    assert names["compose.node.yaml"] == kept | {"instance"}
     assert names["compose.yaml"] == kept
     assert names["compose.standalone.yaml"] == kept | {"instance", "postgres_data"}
 

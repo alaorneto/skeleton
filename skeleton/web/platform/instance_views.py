@@ -6,7 +6,9 @@ Secrets are never rendered: the page shows only whether one is set. Every change
 recent authentication and is recorded in the store's change log and as a security event,
 always without the value. Changes take effect after a restart. In cluster mode (#673) the page
 is read-only: the configuration comes from the environment of every node, and both writes answer
-409 ``instance_cluster_mode``.
+409 ``instance_cluster_mode``. With several nodes in ``replicated`` (#1528) the values belong to the
+instance: a write is a new revision in the agent, from the one the page showed, and the card at the top
+applies it node by node or discards it.
 """
 
 from __future__ import annotations
@@ -22,12 +24,13 @@ from django.views.decorators.http import require_http_methods
 
 from skeleton.accounts.reauthentication import recent_authentication_required
 from skeleton.common.logging import security_event
-from skeleton.instance.resolve import ORIGIN_ENV, is_cluster, resolve_instance_settings
+from skeleton.instance.resolve import ORIGIN_ENV, is_cluster, is_replicated, resolve_instance_settings
 from skeleton.instance.schema import CATALOG, SETTING_GROUPS
 from skeleton.instance.writer import can_clear, clear_setting, write_setting
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
 
 from .guards import platform_page
+from .instance_changes import agent_error, applied_everywhere, replicated_state
 
 MASK = "••••••••"
 
@@ -36,6 +39,8 @@ class SettingForm(forms.Form):
     key = forms.ChoiceField(choices=[(key, key) for key in CATALOG])
     action = forms.ChoiceField(choices=(("set", gettext_lazy("Gravar")), ("clear", gettext_lazy("Voltar ao padrão"))))
     value = forms.CharField(required=False, max_length=2000, strip=False)
+    # The revision the page showed (#1528); only with several nodes.
+    expected_revision = forms.IntegerField(required=False, min_value=1)
 
 
 ORIGINS = ("env", "instance", "default")
@@ -72,18 +77,27 @@ def _control(spec, options):
     return "list" if spec.kind == "list" else "text"
 
 
-def _rows(cluster: bool, form=None):
-    """One row per catalog key; the key of a refused POST carries its error and stays open (#779)."""
+def _rows(locked: bool, form=None, state=None):
+    """One row per catalog key; the key of a refused POST carries its error and stays open (#779).
+
+    ``state`` is the instance's latest revision (#1528): a key it changed shows the saved value, marked,
+    while the nodes still run with the applied one.
+    """
+    pending = set(state["pending"]) if state else set()
     failed = form.data.get("key") if form is not None and form.errors else None
     rows = []
     for item in resolve_instance_settings(settings.BASE_DIR):
         spec = CATALOG[item.key]
-        if item.origin == "default":
+        origin, value = item.origin, item.value
+        if item.key in pending and origin != ORIGIN_ENV:
+            origin = "instance" if item.key in state["settings"] else "default"
+            value = state["settings"].get(item.key)
+        if origin == "default":
             shown = ""
         elif item.secret:
             shown = MASK
         else:
-            shown = item.value or ""
+            shown = value or ""
         options = _options(spec)
         rows.append(
             {
@@ -93,12 +107,13 @@ def _rows(cluster: bool, form=None):
                 "kind": spec.kind,
                 "control": _control(spec, options),
                 "options": options,
-                "checked": str(item.value or "").strip().lower() in TRUE_TEXT,
+                "checked": str(value or "").strip().lower() in TRUE_TEXT,
                 "secret": spec.secret,
-                "origin": item.origin,
+                "origin": origin,
                 "value": shown,
-                "editable": not cluster and item.origin != ORIGIN_ENV,
-                "clearable": not cluster and item.origin == "instance" and can_clear(spec),
+                "pending": item.key in pending,
+                "editable": not locked and origin != ORIGIN_ENV,
+                "clearable": not locked and origin == "instance" and can_clear(spec),
                 "group": spec.group,
                 "error": " ".join(str(e) for errors in form.errors.values() for e in errors)
                 if failed == item.key
@@ -138,7 +153,8 @@ class IdentityForm(forms.Form):
 def _page(request, *, form=None, identity_form=None, status=200):
     from skeleton.system.instance_identity import instance_identity
 
-    cluster = is_cluster()
+    cluster, replicated = is_cluster(), is_replicated()
+    state = replicated_state() if replicated else None
     identity = instance_identity()
     identity_form = identity_form or IdentityForm(
         initial={"name": identity.name, "purpose": identity.purpose, "expected_revision": identity.revision}
@@ -146,7 +162,10 @@ def _page(request, *, form=None, identity_form=None, status=200):
     query = request.GET.get("q", "").strip()[:100]
     origin = request.GET.get("origem", "")
     origin = origin if origin in ORIGINS else ""
-    rows = _rows(cluster, form)
+    # Without the agent there is no revision to write from: the page only reads. So it does while the
+    # nodes change or the master key rotates.
+    busy = state is not None and bool(state["applying"] or state["rotation"])
+    rows = _rows(cluster or (replicated and (state is None or busy)), form, state)
     return render(
         request,
         "skeleton/web/platform/instance.html",
@@ -161,6 +180,8 @@ def _page(request, *, form=None, identity_form=None, status=200):
             "form": form,
             "mask": MASK,
             "cluster": cluster,
+            "replicated": replicated,
+            "state": state,
             "identity": identity,
             "identity_form": identity_form,
         },
@@ -201,7 +222,11 @@ def instance_setting(request):
     if is_cluster():
         return _cluster_refusal()
     form = SettingForm(request.POST)
-    if set(request.POST) - {"key", "action", "value", "csrfmiddlewaretoken"} or not form.is_valid():
+    allowed = {"key", "action", "value", "csrfmiddlewaretoken"} | ({"expected_revision"} if is_replicated() else set())
+    if set(request.POST) - allowed or not form.is_valid():
+        return _page(request, form=form, status=400)
+    revision = form.cleaned_data["expected_revision"]
+    if is_replicated() and revision is None:
         return _page(request, form=form, status=400)
     key, action, value = form.cleaned_data["key"], form.cleaned_data["action"], form.cleaned_data["value"]
     origin = next(item.origin for item in resolve_instance_settings(settings.BASE_DIR) if item.key == key)
@@ -214,22 +239,26 @@ def instance_setting(request):
     source = f"platform:{request.user.pk}"
     try:
         if action == "clear":
-            changed = clear_setting(settings.BASE_DIR, key, source=source)
+            changed = clear_setting(settings.BASE_DIR, key, source=source, expected_revision=revision)
         else:
             if CATALOG[key].secret and value == "":
                 form.add_error("value", gettext("Informe o novo valor; o atual nunca é exibido."))
                 return _page(request, form=form, status=400)
             _validate(key, value)
-            write_setting(settings.BASE_DIR, key, value, source=source)
+            write_setting(settings.BASE_DIR, key, value, source=source, expected_revision=revision)
             changed = True
     except ValueError as error:
-        form.add_error("value", str(error))
-        return _page(request, form=form, status=400)
+        refused = agent_error(error)
+        form.add_error("value", refused or str(error))
+        return _page(request, form=form, status=409 if refused else 400)
     if changed:
         security_event("instance.setting_changed", reason_code=f"{action}:{key}", source=source)
-        messages.success(
-            request, gettext("%(key)s atualizada. A mudança vale depois do reinício da instância.") % {"key": key}
+        text = (
+            gettext("%(key)s gravada. A mudança vale depois de aplicada nos nós.")
+            if is_replicated()
+            else gettext("%(key)s atualizada. A mudança vale depois do reinício da instância.")
         )
+        messages.success(request, text % {"key": key})
     return redirect("platform:instance")
 
 
@@ -266,6 +295,8 @@ def instance_identity_update(request):
 
 
 def _describe_restart(request):
+    if is_replicated():
+        return applied_everywhere(replicated_state())
     return Confirmation(
         title=gettext("Reiniciar a instância"),
         message=gettext(
@@ -289,6 +320,10 @@ def instance_restart(request):
 
     if is_cluster():
         return _cluster_refusal()
+    if is_replicated():
+        from .instance_changes import apply_changes
+
+        return apply_changes(request)
     how = request_restart()
     security_event("instance.restart_requested", reason_code=how, source=f"platform:{request.user.pk}")
     if how == "manual":

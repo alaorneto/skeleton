@@ -77,6 +77,12 @@ REMEDY_CODES = {
             "stale_execution",
             "plan_not_ready",
             "command_output_too_large",
+            "instance_conflict",
+            "invalid_instance_change",
+            "unknown_instance_key",
+            "instance_not_ready",
+            "instance_key_rotating",
+            "instance_revision_missing",
         }
     ),
     "prepare_again": frozenset(
@@ -201,6 +207,12 @@ REMEDY_CODES = {
             "agent_update_followers_timeout",
             "follower_release_mismatch",
             "follower_base_mismatch",
+            "instance_key_mismatch",
+            "instance_key_missing",
+            "node_key_unreadable",
+            "invalid_node_key",
+            "sealed_value_unreadable",
+            "instance_not_applied",
         }
     ),
     "upload_package": frozenset(
@@ -254,6 +266,12 @@ REMEDY_CODES = {
     "none": frozenset(
         {
             "agent_already_current",
+            # The page of the configuration (#1528) already has the field and the button.
+            "instance_ca_private_key",
+            "instance_cache_unreachable",
+            "instance_database_unreachable",
+            "instance_key_required",
+            "instance_not_replicated",
             "agent_downgrade_forbidden",
             "managed_sources_valid",
             "managed_publishers_valid",

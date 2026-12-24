@@ -25,23 +25,30 @@ ORIGIN_ENV, ORIGIN_INSTANCE, ORIGIN_DEFAULT = "env", "instance", "default"
 
 # Bootstrap variable (#673): ``cluster`` reads the configuration from the environment only, the same
 # on every node, and refuses every write of configuration; ``standalone`` (default) layers the SQLite.
+# ``replicated`` (#1528) reads the SQLite too, a copy the agent of each node keeps equal to the applied
+# revision; a write goes to the agent, never straight to the file.
 INSTANCE_MODE_ENV = "SKELETON_INSTANCE_MODE"
-STANDALONE, CLUSTER = "standalone", "cluster"
+STANDALONE, CLUSTER, REPLICATED = "standalone", "cluster", "replicated"
+MODES = (STANDALONE, CLUSTER, REPLICATED)
 
 
 def instance_mode(environment: Mapping[str, str] | None = None) -> str:
-    """``standalone`` or ``cluster``; any other value stops the start."""
+    """``standalone``, ``cluster`` or ``replicated``; any other value stops the start."""
     environment = os.environ if environment is None else environment
     value = (environment.get(INSTANCE_MODE_ENV) or STANDALONE).strip().lower()
-    if value not in (STANDALONE, CLUSTER):
+    if value not in MODES:
         from django.core.exceptions import ImproperlyConfigured
 
-        raise ImproperlyConfigured(f"{INSTANCE_MODE_ENV} aceita só standalone ou cluster.")
+        raise ImproperlyConfigured(f"{INSTANCE_MODE_ENV} aceita só standalone, replicated ou cluster.")
     return value
 
 
 def is_cluster(environment: Mapping[str, str] | None = None) -> bool:
     return instance_mode(environment) == CLUSTER
+
+
+def is_replicated(environment: Mapping[str, str] | None = None) -> bool:
+    return instance_mode(environment) == REPLICATED
 
 
 def instance_paths(base_dir: Path, environment: Mapping[str, str] | None = None) -> tuple[Path, Path]:
@@ -161,6 +168,7 @@ __all__ = [
     "BY_ENV",
     "CLUSTER",
     "INSTANCE_MODE_ENV",
+    "REPLICATED",
     "STANDALONE",
     "InstanceEnv",
     "LayeredEnviron",
@@ -169,6 +177,7 @@ __all__ = [
     "instance_mode",
     "instance_paths",
     "is_cluster",
+    "is_replicated",
     "missing_for_setup",
     "resolve_instance_settings",
 ]

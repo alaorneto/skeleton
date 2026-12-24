@@ -20,6 +20,7 @@ def compose_blocks(name="compose.yaml"):
 # The single-node files (#369, #1520) run the same services; the agent migrates in all (#654).
 COMPOSE_FILES = [
     ("compose.yaml", APPLICATION_SERVICES),
+    ("compose.node.yaml", APPLICATION_SERVICES),
     ("compose.sandbox.yaml", APPLICATION_SERVICES),
     ("compose.standalone.yaml", APPLICATION_SERVICES),
 ]
@@ -37,7 +38,7 @@ def test_compose_application_services_are_hardened(name, application):
         assert services[service].startswith("    <<: *hardened\n"), (name, service)
         for key in ("read_only", "cap_drop", "security_opt", "tmpfs"):
             assert f"    {key}:" not in services[service], (name, service, key)  # No override of the anchor.
-    assert set(application) < set(services)
+    assert set(application) <= set(services)
     if "postgres" in services:  # Only the single-node files bring their own database (#685, #1520).
         assert "<<: *hardened" not in services["postgres"]
 

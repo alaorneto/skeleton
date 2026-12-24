@@ -55,10 +55,13 @@ _NODE_FIELDS = (
     "agent_version",
     "agent_protocol",  # The deployment protocol the node's agent runs (#1145).
     "alive",
+    "config_revision",  # The revision of the node's copy of the configuration (#1528).
 )
 # A closed code and the 64-hex digest of the agent target it refers to (#937); anything else is dropped.
 PROBLEM_CODE = re.compile(r"[a-z0-9_]{1,64}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
+# The steps of a rotation of the master key across the nodes (#1531).
+ROTATION_STEPS = ("distribute", "reencrypt", "retire")
 _PRIMARY_FIELDS = ("node_id", "epoch", "renewed_age_s")
 # The services of a node and their states (#933, #939): any other key or state is dropped.
 SERVICE_NAMES = ("web", "worker", "scheduler")
@@ -94,10 +97,63 @@ def sanitize_cluster(raw):
         "primary": _closed(primary, _PRIMARY_FIELDS) if isinstance(primary, dict) else None,
         "nodes": clean_nodes,
         "problem": raw.get("problem") if _bounded_text(raw.get("problem"), 100) else None,
+        # Each node has a copy of one configuration (#1528), changed on the page of any node.
+        "replicated": raw.get("configuration") == "replicated",
         "agent_target": _target(raw.get("agent_target")),
         # When the agent's coordination loop built this answer (#1164); None before its first tick.
         "checked_at": raw.get("checked_at") if _bounded_text(raw.get("checked_at"), 40) else None,
     }
+
+
+def _number(value):
+    return value if type(value) is int and 0 <= value < 2**53 else None
+
+
+def sanitize_instance_config(raw):
+    """The closed shape of ``GET /instance/config`` (#1528): catalog keys, numbers, node names and codes."""
+    from skeleton_protocol.instance.schema import CATALOG
+
+    raw = raw if isinstance(raw, dict) else {}
+    settings = raw.get("settings") if isinstance(raw.get("settings"), dict) else {}
+    pending = raw.get("pending") if isinstance(raw.get("pending"), list) else []
+    result = {
+        "revision": _number(raw.get("revision")),
+        "applied": _number(raw.get("applied")),
+        "pending": [key for key in pending if isinstance(key, str) and key in CATALOG],
+        "settings": {
+            key: None if CATALOG[key].secret else str(value)
+            for key, value in settings.items()
+            if key in CATALOG and (value is None or isinstance(value, str))
+        },
+        "failure": None,
+        "applying": None,
+        "rotation": raw.get("rotation") if raw.get("rotation") in ROTATION_STEPS else None,
+        "rotated_at": _bounded_text(raw.get("rotated_at"), 40),
+        "nodes": [
+            {
+                "node_id": node["node_id"],
+                "revision": _number(node.get("revision")),
+                "alive": node.get("alive") is True,
+            }
+            for node in (raw.get("nodes") if isinstance(raw.get("nodes"), list) else [])[:64]
+            if isinstance(node, dict) and _bounded_text(node.get("node_id"), 40)
+        ],
+    }
+    failure = raw.get("failure")
+    if isinstance(failure, dict) and isinstance(failure.get("code"), str) and PROBLEM_CODE.fullmatch(failure["code"]):
+        result["failure"] = {
+            "revision": _number(failure.get("revision")),
+            "node": _bounded_text(failure.get("node"), 40) or "",
+            "code": failure["code"],
+            "at": _bounded_text(failure.get("at"), 40),
+        }
+    applying = raw.get("applying")
+    if isinstance(applying, dict):
+        result["applying"] = {
+            "revision": _number(applying.get("revision")),
+            "node": _bounded_text(applying.get("node"), 40) or "",
+        }
+    return result
 
 
 def _node(raw):
@@ -494,6 +550,19 @@ class AgentClient:
     def revoke_rescue_sessions(self, *, actor_id):
         """End every session of the rescue console at once; the codes still unused keep working."""
         return self._request("POST", "/rescue/sessions/revoke", {"actor_id": str(actor_id)}, timeout=STATUS_TIMEOUT)
+
+    def instance_config(self, *, timeout=STATUS_TIMEOUT):
+        """The configuration of a ``replicated`` instance (#1528), sanitized: never a secret's token."""
+        return sanitize_instance_config(self._request("GET", "/instance/config", timeout=timeout))
+
+    def set_instance_config(self, changes, *, expected_revision, actor_id):
+        """A new revision; ``changes`` is ``{key: value or None}``, a secret already encrypted by this node."""
+        body = {"changes": changes, "expected_revision": expected_revision, "actor_id": str(actor_id)}
+        return self._request("POST", "/instance/config/set", body, timeout=STATUS_TIMEOUT)
+
+    def discard_instance_config(self, *, expected_revision, actor_id):
+        body = {"expected_revision": expected_revision, "actor_id": str(actor_id)}
+        return self._request("POST", "/instance/config/discard", body, timeout=STATUS_TIMEOUT)
 
     def cluster_restart(self):
         """Restart every node with the same release, one at a time (#682)."""

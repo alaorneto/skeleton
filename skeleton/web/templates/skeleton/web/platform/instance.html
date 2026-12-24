@@ -1,11 +1,12 @@
 {% extends "skeleton/web/platform/base.html" %}
-{% load i18n skeleton_format %}{% block page_title %}{% translate "Configuração da instância" %}{% endblock %}
+{% load i18n skeleton_format skeleton_deferred %}{% block page_title %}{% translate "Configuração da instância" %}{% endblock %}
 {% block content %}{% url 'platform:instance' as instance_url %}
 <div class="page-header"><div class="min-w-0">{% include "skeleton/web/platform/area-eyebrow.html" %}<h1>{% translate "Configuração da instância" %}</h1>
-<p class="page-description">{% translate "Ajuste as chaves desta instância. As mudanças valem depois do reinício." %}</p></div>
-{% if not cluster %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{% url 'platform:instance-restart' %}">{% include "skeleton/web/components/icon.html" with name="refresh" %}{% translate "Pedir reinício" %}</a></nav>{% endif %}</div>
+<p class="page-description">{% if replicated %}{% translate "Ajuste as chaves desta instância. As mudanças valem em todos os nós depois de aplicadas." %}{% else %}{% translate "Ajuste as chaves desta instância. As mudanças valem depois do reinício." %}{% endif %}</p></div>
+{% if not cluster %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{% url 'platform:instance-restart' %}">{% include "skeleton/web/components/icon.html" with name="refresh" %}{% if replicated %}{% translate "Reiniciar os nós" %}{% else %}{% translate "Pedir reinício" %}{% endif %}</a></nav>{% endif %}</div>
 {% include "skeleton/web/platform/area-tabs.html" %}
 {% if cluster %}<div class="message info mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% translate "Configuração gerida pelo ambiente (modo cluster): os mesmos valores valem em todos os nós. Mude o arquivo de ambiente ou o cofre de segredos e reinicie os nós." %}</div></div>{% endif %}
+{% if replicated %}<div class="mb-5">{% deferred_region "platform:instance-changes" refresh=10 label=_("Consultando o agente de deployment…") title=_("Ver a mudança gravada") %}</div>{% endif %}
 <section class="card mb-5" aria-labelledby="instance-identity">
   <h2 id="instance-identity">{% translate "Identidade" %}</h2>
   <p class="mt-1 text-sm/6 text-body-subtle">{% translate "Identificador estável desta base, usado pela API de gestão e pelas conexões de uma instância central. Ele nunca muda." %}</p>
@@ -27,7 +28,7 @@
   <div class="setting-list">{% for row in section.rows %}
   {% if row.editable %}<details class="setting-row" id="setting-{{ row.key }}"{% if row.error %} open{% endif %}>
     <summary class="setting-line">{% include "skeleton/web/platform/instance-setting-line.html" %}<span class="setting-toggle btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="pencil" class="size-4" only %}{% translate "Alterar" %}</span></summary>
-    <form method="post" action="{% url 'platform:instance-setting' %}#setting-{{ row.key }}" class="setting-form">{% csrf_token %}<input type="hidden" name="key" value="{{ row.key }}">
+    <form method="post" action="{% url 'platform:instance-setting' %}#setting-{{ row.key }}" class="setting-form">{% csrf_token %}<input type="hidden" name="key" value="{{ row.key }}">{% if state %}<input type="hidden" name="expected_revision" value="{{ state.revision }}">{% endif %}
       {% if row.control == "bool" or row.control == "radio" %}<fieldset class="form-field"{% if row.error %} aria-describedby="error-{{ row.key }}"{% endif %}><legend>{% translate "Valor" %}</legend><div class="flex flex-wrap gap-4">{% if row.control == "bool" %}<label class="flex items-center gap-2"><input type="radio" name="value" value="true"{% if row.checked %} checked{% endif %}>{% translate "Sim" %}</label><label class="flex items-center gap-2"><input type="radio" name="value" value="false"{% if not row.checked %} checked{% endif %}>{% translate "Não" %}</label>{% else %}{% for value, label in row.options %}<label class="flex items-center gap-2"><input type="radio" name="value" value="{{ value }}"{% if row.value == value %} checked{% endif %}>{{ label }}</label>{% endfor %}{% endif %}</div></fieldset>
       {% else %}<label for="value-{{ row.key }}">{% if row.secret %}{% translate "Novo valor" %}{% else %}{% translate "Valor" %}{% endif %}</label>
       {% if row.control == "select" %}<select id="value-{{ row.key }}" name="value"{% if row.error %} aria-invalid="true" aria-describedby="error-{{ row.key }}"{% endif %}>{% if not row.value %}<option value="">—</option>{% endif %}{% for value, label in row.options %}<option value="{{ value }}"{% if row.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>

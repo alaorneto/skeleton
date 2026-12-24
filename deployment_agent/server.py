@@ -230,6 +230,10 @@ class ControlHandler(QuietHandler):
             return self.server.service.publishers()
         if path == "/cluster":
             return self.server.service.cluster_status()
+        if path == "/instance/config":
+            from . import instance_config
+
+            return instance_config.overview(self.server.service)
         if path == "/journal":
             return self.server.service.journal()
         if path == "/rescue/codes":
@@ -493,6 +497,16 @@ class ControlHandler(QuietHandler):
             raise AgentError("unknown_fields")
         return self.server.service.cluster_handover(body.get("node_id"), actor_id=body.get("actor_id"))
 
+    def _instance_set(self, body: JSON) -> JSON:
+        from . import instance_config
+
+        return instance_config.change(self.server.service, body)
+
+    def _instance_discard(self, body: JSON) -> JSON:
+        from . import instance_config
+
+        return instance_config.discard(self.server.service, body)
+
     def _cluster_restart(self, body: JSON) -> JSON:
         if body:
             raise AgentError("unknown_fields")
@@ -516,6 +530,8 @@ class ControlHandler(QuietHandler):
         "/cluster/restart": _cluster_restart,
         "/cluster/forget": _cluster_forget,
         "/cluster/handover": _cluster_handover,
+        "/instance/config/set": _instance_set,
+        "/instance/config/discard": _instance_discard,
         "/recover": _recover,
         "/prune": _prune,
         "/agent/rollback": _agent_rollback,
@@ -714,6 +730,25 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
         publish_transport_key(service)  # The key a follower seals a source's token to (#1043).
         roll_back_interrupted()
 
+    seeded: list[int | None] = [None]
+
+    def replicated_primary() -> None:
+        """The primary's own part of the replicated configuration (#1528): the first revision, its copy."""
+        from . import instance_config
+        from .storage import deployment_lock
+
+        if instance_config.local_copy(service.config) is None:
+            return
+        if seeded[0] != coordinator.epoch:
+            instance_config.seed(service)
+            seeded[0] = coordinator.epoch
+        try:
+            with deployment_lock(service.store.root):  # Never in the middle of an operation or a restart.
+                instance_config.converge(service, follower)
+        except AgentError as error:
+            if error.code != "deployment_busy":
+                raise
+
     bus = getattr(service, "bus", None)
     while not stop.is_set():
         try:
@@ -726,6 +761,7 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
                 ):
                     roll_back_interrupted()
                 adopt(service, follower)  # A lost primary's update, settled by this one (#1001).
+                replicated_primary()
                 follower.ensure_started()
                 if bus is not None:
                     bus.cleanup()
