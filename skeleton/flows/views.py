@@ -370,7 +370,8 @@ def task_list(request, organization_id):
     # One selector for the scope: links with a single current option (#472).
     scope_options = [
         {
-            "label": f"{label} · {counts[key]}" if key in counts else label,
+            "label": label,
+            "count": counts.get(key),
             "url": "?scope=" + key + ("&approvals=1" if approvals else ""),
             "current": key == scope,
         }

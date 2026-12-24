@@ -150,3 +150,7 @@ def test_link_tabs_chips_and_segmented(subtests):
                 C + "segmented.html", {"options": [{"label": "Dia", "url": "?d", "current": True}], "label": "Vista"}
             )
             assert 'data-segmented><a href="?d" aria-current="true">Dia</a>' in html
+        with subtests.test("segmented draws a count as a pill, zero included"):
+            options = [{"label": "Dia", "url": "?d", "count": 0}, {"label": "Mês", "url": "?m", "count": None}]
+            html = render_to_string(C + "segmented.html", {"options": options, "label": "Vista"})
+            assert '<a href="?d">Dia <span class="counter">0</span></a><a href="?m">Mês</a>' in html
