@@ -775,8 +775,8 @@ jobs:
     name: Stack de um nó pelo setup
     # #1520: a instalação padrão de produção num servidor vazio. O compose.standalone.yaml sobe com o proxy
     # de TLS do compose.proxy.yaml, o setup é percorrido pelo endereço público (tools/setup_rehearsal.py,
-    # sem `manage.py` nem `docker exec`), a configuração sobrevive a recriar os containers e a mesma
-    # instância vira o primeiro nó de um cluster e recebe o segundo, com as contas, as chaves e os anexos,
+    # sem `manage.py` nem `docker exec`), a configuração sobrevive a recriar os containers e à perda do
+    # servidor (backup e restauração do guia) e a mesma instância vira o primeiro nó de um cluster e recebe o segundo, com as contas, as chaves e os anexos,
     # pelos comandos do roteiro "Crescer de um nó para vários" (docs/high-availability.md).
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -844,10 +844,7 @@ jobs:
           one up -d --build
           healthy agent one
           healthy web one
-          for _ in $(seq 1 30); do
-            one cp proxy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/proxy-ca.crt" 2>/dev/null && break
-            sleep 2
-          done
+          proxy_ca
           curl -fsS --cacert "$RUNNER_TEMP/proxy-ca.crt" "https://$HOST/setup/" | grep -q 'name="token"'
           # Só o proxy publica porta no host: o PostgreSQL, o Redis, o agente e o web não.
           [ "$(docker ps --format '{{.Names}} {{.Ports}}' | grep -- '->' | cut -d ' ' -f 1)" = one-proxy-1 ]
@@ -885,6 +882,41 @@ jobs:
           one down
           one up -d
           healthy web one
+          public login
+      - name: Backup, perda do servidor e restauração
+        run: |
+          set -eu
+          . tools/setup_rehearsal.sh
+          # Os comandos do guia (docs/backup-recovery.md, "Backup de um nó" e "Um nó: perda do servidor").
+          before=$(one exec -T web readlink /releases/current)
+          backup="$RUNNER_TEMP/backup" && mkdir -p "$backup"
+          one stop web worker scheduler agent
+          one exec -T postgres pg_dump -U postgres -d skeleton --schema=skeleton --schema=skeleton_deploy \
+            --format=custom > "$backup/skeleton.dump"
+          for volume in instance files agent_state agent_private releases; do
+            docker run --rm -v "one_$volume:/data:ro" -v "$backup:/backup" alpine tar -C /data -czf "/backup/$volume.tar.gz" .
+          done
+          # O servidor perdido: containers e volumes, inclusive o banco.
+          one down -v
+          one up -d
+          healthy agent one
+          one stop web worker scheduler agent
+          for volume in instance files agent_state agent_private releases; do
+            docker run --rm -v "one_$volume:/data" -v "$backup:/backup:ro" alpine \
+              sh -c "find /data -mindepth 1 -delete && tar -C /data -xzf /backup/$volume.tar.gz"
+          done
+          one exec -T postgres psql -U postgres -d skeleton -v ON_ERROR_STOP=1 \
+            -c 'DROP SCHEMA IF EXISTS skeleton CASCADE' -c 'DROP SCHEMA IF EXISTS skeleton_deploy CASCADE'
+          one exec -T postgres pg_restore -U postgres -d skeleton --exit-on-error < "$backup/skeleton.dump"
+          one start agent
+          one start web worker scheduler
+          healthy agent one
+          healthy web one
+          [ "$(one exec -T web readlink /releases/current)" = "$before" ]
+          [ "$(one exec -T web cat /files/ci-probe)" = kept ]
+          one exec -T web sh -c "$in_release" sh manage.py check_skeleton_schema
+          # Os volumes do proxy foram junto: ele cria outra autoridade.
+          proxy_ca
           public login
       - name: Autoridade privada e servidor de dados
         run: |

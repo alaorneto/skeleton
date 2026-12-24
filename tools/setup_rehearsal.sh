@@ -41,10 +41,25 @@ public() {
 # release <web command...>: a command of the active release, as docs/backup-recovery.md runs it.
 in_release='cd /releases/current && SKELETON_PROJECT_ROOT=$PWD SKELETON_DEPLOYMENT_INVENTORY=$PWD/inventory.json PYTHONPATH=$PWD exec .venv/bin/python "$@"'
 
-# no_owner <compose command...>: the owner credential never reaches the application services.
+# The root of the proxy's own authority, once it has made one.
+proxy_ca() {
+  for _ in $(seq 1 30); do
+    one cp proxy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/proxy-ca.crt" 2>/dev/null && return 0
+    sleep 2
+  done
+  return 1
+}
+
+# no_owner <compose command...>: the owner credential never reaches the application services. A known
+# variable has to show up in the same reading, or an unreadable /proc would pass as a clean one.
 no_owner() {
   for service in web worker scheduler; do
-    if "$@" exec -T "$service" sh -c 'cat /proc/[0-9]*/environ 2>/dev/null | tr "\0" "\n"' | grep -E 'skeleton_owner|OWNER_DB_PASSWORD|MIGRATION_DATABASE_URL=.'; then
+    environment=$("$@" exec -T "$service" sh -c 'cat /proc/[0-9]*/environ 2>/dev/null | tr "\0" "\n"')
+    if ! printf '%s\n' "$environment" | grep -q '^DJANGO_SETTINGS_MODULE='; then
+      echo "ambiente de $service ilegível" >&2
+      return 1
+    fi
+    if printf '%s\n' "$environment" | grep -E 'skeleton_owner|OWNER_DB_PASSWORD|MIGRATION_DATABASE_URL=.'; then
       echo "owner no ambiente de $service" >&2
       return 1
     fi
