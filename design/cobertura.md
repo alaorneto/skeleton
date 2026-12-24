@@ -2,7 +2,7 @@
 
 [Voltar à revisão](revisao-ui.md)
 
-Inventário de 366 arquivos HTML versionados em `skeleton/` na base `1ae2cf54`, agrupados por área. Os caminhos são relativos à raiz do projeto. A classificação combina finalidade do arquivo e marcas locais. Inclui fragmentos, emails e bases herdadas. O traço indica que nenhum dos marcadores pesquisados aparece diretamente no arquivo. Um controle pode vir de uma inclusão ou de um formulário gerado no servidor.
+Inventário de 370 arquivos HTML versionados em `skeleton/` na base `1ae2cf54`, agrupados por área. Os caminhos são relativos à raiz do projeto. A classificação combina finalidade do arquivo e marcas locais. Inclui fragmentos, emails e bases herdadas. O traço indica que nenhum dos marcadores pesquisados aparece diretamente no arquivo. Um controle pode vir de uma inclusão ou de um formulário gerado no servidor.
 
 As marcas registram tags de formulário, tabela, expansão, diálogo e seleção, além de confirmação por atributo, estado anunciado, herança, trilha e retorno. A coluna final indica o quadro ou a família de componentes mais útil para revisar cada arquivo. Em páginas compostas, confira também os padrões dos fragmentos incluídos.
 
@@ -28,7 +28,7 @@ Mostrar a organização e o alcance da entrada. Distinguir espera, expiração e
 | `skeleton/web/templates/skeleton/web/join/unverified.html` | herança | Composição |
 | `skeleton/web/templates/skeleton/web/leave.html` | herança, form, trilha, retorno¹ | Trilha |
 
-## Administração da plataforma (28)
+## Administração da plataforma (32)
 
 Identificar o alcance global das alterações e distinguir o estado de agora da atividade histórica.
 
@@ -49,9 +49,14 @@ Identificar o alcance global das alterações e distinguir o estado de agora da 
 | `skeleton/web/templates/skeleton/web/platform/confirm.html` | herança, trilha | Confirmação |
 | `skeleton/web/templates/skeleton/web/platform/form.html` | herança, form, trilha | Cadastro · Escolha de armazenamento |
 | `skeleton/web/templates/skeleton/web/platform/insights.html` | herança, tabela | Lista |
+| `skeleton/web/templates/skeleton/web/platform/instance-changes.html` | estado anunciado | Composição |
 | `skeleton/web/templates/skeleton/web/platform/instance-setting-line.html` | — | Composição |
-| `skeleton/web/templates/skeleton/web/platform/instance.html` | herança, form, expansão, seletor, retorno¹, estado anunciado | Trilha |
+| `skeleton/web/templates/skeleton/web/platform/instance-settings.html` | form, expansão, seletor, retorno¹ | Composição |
+| `skeleton/web/templates/skeleton/web/platform/instance.html` | herança, form, seletor, estado anunciado | Trilha |
 | `skeleton/web/templates/skeleton/web/platform/jobs.html` | herança, form, tabela | Lista |
+| `skeleton/web/templates/skeleton/web/platform/nodes-credential.html` | herança, form, trilha | Cadastro · Escolha de armazenamento |
+| `skeleton/web/templates/skeleton/web/platform/nodes-join-code.html` | herança, trilha | Composição |
+| `skeleton/web/templates/skeleton/web/platform/nodes-join.html` | herança, form, trilha | Cadastro · Escolha de armazenamento |
 | `skeleton/web/templates/skeleton/web/platform/nodes-panel.html` | tabela, estado anunciado | Lista |
 | `skeleton/web/templates/skeleton/web/platform/nodes.html` | herança | Composição |
 | `skeleton/web/templates/skeleton/web/platform/overview.html` | herança, tabela, trilha | Lista |

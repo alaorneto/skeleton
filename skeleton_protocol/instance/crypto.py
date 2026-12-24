@@ -7,6 +7,7 @@ secrets (#342). A file with a single line is the original format.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import secrets
 from pathlib import Path
@@ -89,6 +90,14 @@ def read_keys(path: Path) -> list[bytes]:
 def write_keys(path: Path, keys: list[bytes]) -> None:
     """Replace the key file atomically (0600): readers see the old or the new content, never a partial one."""
     atomic_write(path, b"\n".join(keys) + b"\n", mode=0o600)
+
+
+def key_id(key: bytes) -> str:
+    """A short name of a master key (#1528): nodes compare it to notice different keys.
+
+    64 bits of a digest of 256 random bits: it does not help anyone find the key.
+    """
+    return hashlib.sha256(b"skeleton-instance-key-id-v1\0" + key).hexdigest()[:16]
 
 
 def load_key(path: Path, *, create: bool = False) -> MultiFernet:

@@ -16,12 +16,27 @@ from django.core.management.base import BaseCommand, CommandError
 
 from skeleton.common.logging import security_event
 from skeleton.instance import crypto
-from skeleton.instance.resolve import instance_mode, instance_paths, missing_for_setup, resolve_instance_settings
+from skeleton.instance.resolve import (
+    instance_mode,
+    instance_paths,
+    is_replicated,
+    missing_for_setup,
+    resolve_instance_settings,
+)
 from skeleton.instance.schema import BOOTSTRAP_ENV, CATALOG, spec_for
 from skeleton.instance.store import InstanceStore
-from skeleton.instance.writer import InstanceClusterMode, export_environment, refuse_in_cluster, write_setting
+from skeleton.instance.writer import (
+    InstanceClusterMode,
+    InstanceReplicatedSetup,
+    export_environment,
+    refuse_in_cluster,
+    write_replicated,
+    write_setting,
+)
 
 MASK = "****** (definido)"
+# With a copy on every node (#1528), a change waits for the rolling restart that applies it.
+APPLY_HINT = "Aplique nos nós em Plataforma > Configuração, ou com o comando cluster restart do agente."
 # Write configuration: refused in cluster mode, where the environment is the only source (#673).
 WRITING = {"set", "unset", "import-env", "rotate-key", "setup-token"}
 
@@ -61,7 +76,7 @@ class Command(BaseCommand):
             if options["action"] in WRITING:
                 refuse_in_cluster()
             handler(store, key, options)
-        except InstanceClusterMode as exc:
+        except (InstanceClusterMode, InstanceReplicatedSetup) as exc:
             raise CommandError(str(exc)) from None
         except (crypto.InstanceKeyError, InvalidToken, KeyError, ValueError) as exc:
             raise CommandError(str(exc.args[0] if exc.args else exc)) from None
@@ -70,6 +85,8 @@ class Command(BaseCommand):
 
     def _status(self, store, key, options):
         self.stdout.write(f"Modo: {instance_mode()}")
+        if is_replicated():
+            self.stdout.write(f"Revisão da cópia deste nó: {store.replica_revision()}")
         self.stdout.write(f"SQLite da instância: {store.path} ({'existe' if store.exists() else 'ausente'})")
         self.stdout.write(f"Chave mestra: {key} ({'existe' if key.is_file() else 'ausente'})")
         self.stdout.write(f"Versão do schema: {store.schema_version() or '-'}")
@@ -93,20 +110,42 @@ class Command(BaseCommand):
             raise CommandError("Informe o valor como argumento ou com --stdin, não os dois.")
         raw = sys.stdin.readline().rstrip("\r\n") if options["stdin"] else options["value"]
         write_setting(settings.BASE_DIR, spec.key, raw, source="cli:set")
+        if is_replicated():
+            self.stdout.write(self.style.SUCCESS(f"{spec.key} gravada. {APPLY_HINT}"))
+            return
         overridden = " (o ambiente ainda vence: " + spec.env + ")" if spec.env in os.environ else ""
         self.stdout.write(self.style.SUCCESS(f"{spec.key} gravada{overridden}."))
 
     def _unset(self, store, key, options):
-        from skeleton.instance.writer import REQUIRED_KEY_MESSAGE, can_clear
+        from skeleton.instance.writer import REQUIRED_KEY_MESSAGE, can_clear, clear_setting
 
         spec = spec_for(options["key"])
         if not options["force"] and not can_clear(spec):
             raise CommandError(REQUIRED_KEY_MESSAGE + " Use --force para remover assim mesmo.")
+        if is_replicated():
+            clear_setting(settings.BASE_DIR, spec.key, source="cli:unset")
+            self.stdout.write(f"{spec.key} removida. {APPLY_HINT}")
+            return
         removed = store.delete(spec.key, source="cli:unset")
         self.stdout.write(f"{spec.key} {'removida' if removed else 'não estava gravada'}.")
 
     def _import_env(self, store, key, options):
         stored = store.settings()
+        if is_replicated():
+            # One revision with every key, so one ``cluster restart`` applies them together (#1528).
+            changes = {
+                spec.key: os.environ[spec.env]
+                for spec in CATALOG.values()
+                if spec.env in os.environ and not (options["keep_existing"] and spec.key in stored)
+            }
+            if changes:
+                write_replicated(settings.BASE_DIR, changes, source="cli:import-env")
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f"Importadas: {', '.join(changes)}. {APPLY_HINT}" if changes else "Importadas: nenhuma."
+                )
+            )
+            return
         imported = []
         for spec in CATALOG.values():
             if spec.env not in os.environ or (options["keep_existing"] and spec.key in stored):
@@ -119,7 +158,16 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS("Importadas: " + (", ".join(imported) if imported else "nenhuma") + "."))
 
     def _rotate_key(self, store, key, options):
-        """Two steps (#342): add a new first key and re-encrypt; later, ``--drop-old`` forgets the others."""
+        """Two steps (#342), which the agents take on every node by themselves with several nodes (#1531): add a new first key and re-encrypt; later, ``--drop-old`` forgets the others."""
+        if is_replicated():
+            from skeleton.instance.writer import agent_client
+
+            if options["drop_old"]:
+                raise CommandError("Com vários nós, a chave antiga sai sozinha quando todos usam a nova.")
+            agent_client().rotate_instance_key(actor_id="cli:rotate-key")
+            self.stdout.write(self.style.SUCCESS("A chave nova está sendo entregue aos nós."))
+            self.stdout.write("Acompanhe em Plataforma > Configuração e faça backup do arquivo de chave ao terminar.")
+            return
         if not key.is_file():
             raise CommandError("Não há chave mestra para rotacionar.")
         old = crypto.read_keys(key)
@@ -150,6 +198,8 @@ class Command(BaseCommand):
 
     def _setup_token(self, store, key, options):
         """A new first-access token when the session or the token was lost (#466); prints it once."""
+        if is_replicated():
+            raise InstanceReplicatedSetup
         from skeleton.setup.mode import setup_completed
         from skeleton.setup.tokens import issue_token
 

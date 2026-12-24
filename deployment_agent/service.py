@@ -135,12 +135,13 @@ class DeploymentService:
 
     def cluster_forget(self, node_id: Any, *, actor_id: Any = None) -> JSON:
         """Take a node that left off the list (#1239): only one without a heartbeat for FORGET_AFTER_S."""
+        from . import joins
         from .coordination import FORGET_AFTER_S
 
         coordinator, node, _nodes = self._cluster_nodes(node_id)
         if node["heartbeat_age_s"] < FORGET_AFTER_S:
             raise AgentError("node_recently_seen", 409)
-        coordinator.forget(node_id)
+        joins.forget(coordinator, node_id)
         _cluster_event("agent.cluster_node_forgotten", node_id, actor_id)
         return {"state": "forgotten", "node_id": node_id}
 
@@ -159,11 +160,14 @@ class DeploymentService:
         _cluster_event("agent.cluster_handover_requested", node_id, actor_id)
         return result
 
-    def cluster_restart(self) -> JSON:
-        """Restart every node with the same release, one at a time, in the background (#682, #918)."""
+    def cluster_restart(self, **revision: Any) -> JSON:
+        """Restart every node with the same release, one at a time, in the background (#682, #918).
+
+        ``revision``: the configuration to apply (``instance_config.revision_to_apply``).
+        """
         from contextlib import nullcontext
 
-        from . import rollout
+        from . import instance_config, rollout
         from .storage import deployment_lock
 
         coordinator = getattr(self, "coordinator", None)
@@ -180,6 +184,7 @@ class DeploymentService:
                     if error.code != "recovery_or_operation_pending":
                         raise
                     raise AgentError("cluster_busy", 409) from None  # An operation or a recovery is in flight.
+                instance_config.revision_to_apply(self, **revision)  # Said to the person now, not in the journal.
                 operation_id = str(uuid4())
                 if store is not None:
                     state = self.state()
@@ -214,7 +219,7 @@ class DeploymentService:
         self.worker = threading.Thread(
             target=rollout.restart_cluster,
             args=(self,),
-            kwargs={"operation_id": operation_id},
+            kwargs={"operation_id": operation_id, **revision},
             daemon=False,
             name=f"deployment-{operation_id}",
         )

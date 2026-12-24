@@ -53,12 +53,14 @@ import shutil
 import sys
 import tarfile
 import time
-from collections.abc import Collection
+from collections.abc import Callable, Collection
+from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from .control import read_json as read_control_json
+from .instance_config import LATEST
 from .storage import AgentError, atomic_json, digest, load_json, log_internal_error
 from .types import JSON
 
@@ -71,6 +73,7 @@ DRAIN_TIMEOUT_S = 600.0
 CUTOVER_TIMEOUT_S = 900.0
 RESUME_TIMEOUT_S = 120.0
 ABORT_TIMEOUT_S = 300.0
+QUEUED_LOCK_WAIT_S = 120.0
 OUT_OF_POOL_RETRY_S = 60.0
 DRAIN_STAGE = "cluster_drain"  # The stage of a follower's own maintenance marker.
 SETTLED = ("done", "abort")
@@ -358,10 +361,20 @@ def current(service: DeploymentService, operation: JSON) -> Rollout | None:
 # --------------------------------------------------------------------------- node by node
 
 
-def roll_local(service: Any, previous: Path, release: Path, operation_id: str, inventory: JSON | None = None) -> None:
+def roll_local(
+    service: Any,
+    previous: Path,
+    release: Path,
+    operation_id: str,
+    inventory: JSON | None = None,
+    *,
+    change: Callable[[], None] | None = None,
+    undo: Callable[[], None] | None = None,
+) -> None:
     """Take this node out of the balancer, stop, switch (when the release changes), start, check (#682).
 
-    On any failure the node goes back to ``previous`` and the error propagates.
+    ``change`` runs with the services stopped (the node's copy of the configuration, #1528). On any
+    failure ``undo`` takes it back, the node goes back to ``previous`` and the error propagates.
     """
     from .execution import health
 
@@ -375,6 +388,8 @@ def roll_local(service: Any, previous: Path, release: Path, operation_id: str, i
         backend.drain(previous, operation_id)
         if release != previous:
             backend.cutover(release)
+        if change is not None:
+            change()
         backend.start(release, operation_id)
         if marker is not None:
             marker.unlink(missing_ok=True)  # Back in the balancer: the readiness of the check is the real one.
@@ -382,6 +397,9 @@ def roll_local(service: Any, previous: Path, release: Path, operation_id: str, i
     except Exception:
         if release != previous:
             backend.cutover(previous)
+        if undo is not None:
+            backend.drain(previous, operation_id)  # Nothing reads the copy while it goes back.
+            undo()
         backend.start(previous, operation_id)
         raise
     finally:
@@ -389,16 +407,39 @@ def roll_local(service: Any, previous: Path, release: Path, operation_id: str, i
             marker.unlink(missing_ok=True)
 
 
-def restart_cluster(service: Any, *, operation_id: str | None = None) -> JSON:
-    """``cluster restart`` (#682, #918): the same release, node by node, serialized by ``deployment_lock``."""
-    from contextlib import nullcontext
+def _begin_restart(service: Any, operation_id: str, record: JSON, revision: Any) -> tuple[Rollout, Any]:
+    """The row of the restart and its configuration, together: a key rotation never starts in between (#1531)."""
+    from . import instance_config
+
+    with getattr(service.coordinator, "_lock", None) or nullcontext():
+        instance_config.revision_to_apply(service, revision)
+        run = Rollout.begin(service, {"id": operation_id}, record, mode="rolling")
+        if run is None:
+            raise AgentError("cluster_not_configured")
+        try:
+            return run, instance_config.Apply.begin(service, operation_id, revision)
+        except Exception:
+            run.phase("done")  # Left open, it would keep every other operation waiting.
+            raise
+
+
+def restart_cluster(service: Any, *, operation_id: str | None = None, revision: Any = LATEST) -> JSON:
+    """``cluster restart`` (#682, #918): the same release, node by node, serialized by ``deployment_lock``.
+
+    In ``replicated`` mode it also applies the configuration: ``instance_config.revision_to_apply`` (#1528).
+    """
 
     from .storage import deployment_lock, now
 
     coordinator = _coordinator(service)
     coordinator.assert_primary()
     store = getattr(service, "store", None)
-    lock = deployment_lock(store.root) if store is not None else nullcontext()
+    # Already journaled as queued, it waits for whoever holds the lock for a moment instead of failing there.
+    lock: Any = nullcontext()
+    if store is not None and operation_id is not None:
+        lock = deployment_lock(store.root, timeout=QUEUED_LOCK_WAIT_S)
+    elif store is not None:
+        lock = deployment_lock(store.root)
     try:
         with lock:
             operation: JSON | None = None
@@ -455,12 +496,16 @@ def restart_cluster(service: Any, *, operation_id: str | None = None) -> JSON:
                 "inventory": state["inventory"],
             }
             try:
-                run = Rollout.begin(service, {"id": operation_id}, record, mode="rolling")
-                if run is None:
-                    raise AgentError("cluster_not_configured")
-                roll_local(service, release, release, operation_id, state["inventory"])
-                for node in run.nodes:
-                    run.wait_node("restart", node, timeout=CUTOVER_TIMEOUT_S, code="rolling_node_failed")
+                run, apply = _begin_restart(service, operation_id, record, revision)
+                try:
+                    _restart_nodes(service, run, operation_id, release, state["inventory"], apply)
+                except Exception as error:
+                    if apply is None:
+                        raise
+                    _restart_back(service, run, operation_id, release, state["inventory"], apply, error)
+                    raise
+                if apply is not None:
+                    apply.commit()
                 run.phase("done")
             except Exception as error:
                 if operation is not None:
@@ -478,6 +523,49 @@ def restart_cluster(service: Any, *, operation_id: str | None = None) -> JSON:
         if error.code == "deployment_busy":
             raise AgentError("cluster_busy", 409) from None
         raise
+
+
+def _restart_here(service: Any, release: Path, operation_id: str, inventory: JSON, apply: Any) -> None:
+    from .instance_config import switch_for
+
+    switch = None if apply is None else switch_for(service, apply.current)
+    if switch is None:
+        roll_local(service, release, release, operation_id, inventory)
+    else:
+        roll_local(service, release, release, operation_id, inventory, change=switch.apply, undo=switch.undo)
+
+
+def _restart_nodes(service: Any, run: Rollout, operation_id: str, release: Path, inventory: JSON, apply: Any) -> None:
+    """The primary first: a configuration that stops the start never leaves this node."""
+    _restart_here(service, release, operation_id, inventory, apply)
+    if apply is not None:
+        apply.done.append(run.coordinator.settings.node_id)
+    for node in run.nodes:
+        run.wait_node("restart", node, timeout=CUTOVER_TIMEOUT_S, code="rolling_node_failed")
+        if apply is not None:
+            apply.done.append(node)
+
+
+def _restart_back(
+    service: Any, run: Rollout, operation_id: str, release: Path, inventory: JSON, apply: Any, error: Exception
+) -> None:
+    """The configuration was refused by one node (#1528): the ones already on it go back, one by one."""
+    own = run.coordinator.settings.node_id
+    node, code = own, error.code if isinstance(error, AgentError) else type(error).__name__
+    if isinstance(error, AgentError) and isinstance(error.details, list) and error.details:
+        detail = error.details[0]
+        node, code = str(detail.get("component") or own), str(detail.get("code") or code)
+
+    def back(name: str) -> None:
+        if name == own:
+            _restart_here(service, release, operation_id, inventory, apply)
+        else:
+            run.wait_node("restart", name, timeout=CUTOVER_TIMEOUT_S, code="rolling_node_failed")
+
+    try:
+        apply.fail(node, code, back)
+    finally:
+        run.phase("done")  # A node that did not go back converges to the applied revision on its own.
 
 
 # --------------------------------------------------------------------------- release transfer
@@ -686,6 +774,8 @@ class Follower:
         self.started_services = False
         self.agent_attempted: str | None = None  # The agent target already tried, once per target (#689).
         self.retry_at = 0.0  # When a node out of the pool tries to converge again (#1001).
+        self.config_retry_at = 0.0  # The same for its copy of the configuration (#1528).
+        self.config_problem: str | None = None
 
     def _active(self) -> tuple[Path | None, JSON]:
         try:
@@ -776,7 +866,15 @@ class Follower:
             if active is None:
                 raise AgentError("active_release_missing", 409)
             target = Path(self.service.config["releases_root"]) / name if phase == "rolling" else active
-            roll_local(self.service, active, target, operation_id)
+            switch = None
+            if phase == "restart":
+                from .instance_config import switch_for
+
+                switch = switch_for(self.service, row[7] if len(row) > 7 else None)
+            if switch is None:
+                roll_local(self.service, active, target, operation_id)
+            else:
+                roll_local(self.service, active, target, operation_id, change=switch.apply, undo=switch.undo)
             if target != active:
                 self.service._write_active(
                     target, load_json(target / "inventory.json"), load_json(target / "owned-files.json")
@@ -826,17 +924,30 @@ class Follower:
         if self.drained():
             self.converge()  # Out of the pool since an update: back on the cluster's release (#1001).
             return
+        from .instance_config import converge as converge_config
+
+        if not converge_config(self.service, self):
+            return  # Without any copy of the configuration (#1528) no release can start.
         cluster = self.coordinator.cluster_release()
         active, _ = self._active()
         if cluster is not None and (active is None or active.name != cluster["release"]):
             from .assembly import joined_release
 
-            release = joined_release(self.service, cluster["release"], cluster["release_digest"])
-            self._switch(release, "cluster-join")
+            try:
+                release = joined_release(self.service, cluster["release"], cluster["release_digest"])
+                self._switch(release, "cluster-join")
+            except Exception as error:
+                # On the node's row (#1530): the Nós page is where whoever included the node looks.
+                code = error.code if isinstance(error, AgentError) else "release_not_installed"
+                self.coordinator.agent_problem = (code, cluster["release"])
+                raise
+            self.coordinator.agent_problem = None
             self.started_services = True
             return
         self.ensure_started()  # The launcher waits for the agent (--wait-for-agent).
         self.follow_agent()
+        if self.config_problem and self.coordinator.agent_problem is None:
+            self.coordinator.agent_problem = (self.config_problem, "")
 
     def follow_agent(self) -> None:
         """Outside an operation, follow the agent version the primary set (#689), once per target."""
@@ -897,8 +1008,9 @@ class Follower:
         if primary is None or self.coordinator.is_primary:
             return
         row = self.coordinator.query_one(
-            "SELECT operation_id, epoch, phase, release, release_digest, current_node, phase_started_at"
-            " FROM skeleton_deploy.rollout"
+            # to_jsonb: the column of version 9 (#1528), read as NULL before a candidate added it.
+            "SELECT operation_id, epoch, phase, release, release_digest, current_node, phase_started_at,"
+            " (to_jsonb(r) ->> 'config_revision')::bigint FROM skeleton_deploy.rollout r"
             " WHERE epoch = %s ORDER BY started_at DESC LIMIT 1",
             (primary["epoch"],),
         )

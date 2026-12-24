@@ -68,12 +68,18 @@ def production_settings(base):
     DEBUG = base["DEBUG"]
     from django.core.exceptions import ImproperlyConfigured
 
-    if base["SKELETON_INSTANCE_MODE"] == "cluster":
-        # Cluster mode never enters the setup (#673): say what the environment lacks, without values.
+    if base["SKELETON_INSTANCE_MODE"] in ("cluster", "replicated"):
+        # These modes never enter the setup (#673, #1528): say what is missing, without values.
         from skeleton.instance.resolve import missing_for_setup
 
         missing = missing_for_setup(BASE_DIR)
         if missing:
+            if base["SKELETON_INSTANCE_MODE"] == "replicated":
+                raise ImproperlyConfigured(
+                    "Modo replicated: este nó ainda não tem a configuração da instância (faltam "
+                    + ", ".join(missing)
+                    + "); o agente de deployment a grava quando o nó entra."
+                )
             raise ImproperlyConfigured(
                 "Modo cluster: faltam no ambiente as chaves " + ", ".join(missing) + " (o setup não roda em cluster)."
             )

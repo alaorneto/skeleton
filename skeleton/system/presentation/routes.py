@@ -2,11 +2,11 @@
 
 import re
 
-RESERVED_ROOTS = ("admin", "platform", "notifications", "portal", "brand")
+RESERVED_ROOTS = ("admin", "platform", "notifications", "portal", "brand", "node-join", "node-entry")
 
 
 def _validate_reserved_routes(patterns, prefix=""):
-    """Apps cannot capture core-owned roots: platform/ (administration), portal/ (#533), brand/ (#597) and the retired admin/."""
+    """Apps cannot capture core-owned roots: platform/ (administration), portal/ (#533), brand/ (#597), the inclusion of a node (#1530) and the retired admin/."""
     from django.core.exceptions import ValidationError
     from django.urls import URLResolver
     from django.urls.resolvers import RoutePattern

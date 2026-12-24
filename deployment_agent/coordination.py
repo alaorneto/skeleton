@@ -34,7 +34,8 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,7 +47,7 @@ from .types import JSON
 SCHEMA = "skeleton_deploy"
 # A fixed 64-bit key of the cluster's advisory lock: hashtext-independent, the same in every release.
 LOCK_KEY = 0x736B5F6465706C79  # "sk_deply"
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 # Held by ``manage.py migrate_atomic`` for its whole transaction (#1000): a new primary never decides
 # about a lost primary's update while its migrations may still run (#1001). The same value is in
 # ``skeleton/system/management/commands/migrate_atomic.py``.
@@ -136,7 +137,42 @@ DDL = (
     " id integer PRIMARY KEY CHECK (id = 1), public_key text NOT NULL, epoch bigint NOT NULL)",
     # Version 8 (#1145): the deployment protocol each node's agent runs; a rollout needs it on every node.
     "ALTER TABLE skeleton_deploy.node ADD COLUMN IF NOT EXISTS agent_protocol text NOT NULL DEFAULT ''",
+    # Version 9 (#1528-#1531): the instance configuration by revision, the nodes that may take part and
+    # the inclusions in progress. Secrets are ciphertext of the master key, which never gets here.
+    "CREATE TABLE IF NOT EXISTS skeleton_deploy.instance_revision ("
+    " revision bigint PRIMARY KEY, settings jsonb NOT NULL, ca text NOT NULL DEFAULT '', key_id text NOT NULL,"
+    " author text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now(), epoch bigint NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS skeleton_deploy.instance_config ("
+    " id integer PRIMARY KEY CHECK (id = 1), last_number bigint NOT NULL, applied bigint NOT NULL,"
+    " failed_revision bigint, failed_node text NOT NULL DEFAULT '', failed_code text NOT NULL DEFAULT '',"
+    " failed_at timestamptz, rotation text NOT NULL DEFAULT ''"
+    " CHECK (rotation IN ('', 'distribute', 'reencrypt', 'retire')),"
+    " rotation_key text NOT NULL DEFAULT '', rotated_at timestamptz, epoch bigint NOT NULL)",
+    "ALTER TABLE skeleton_deploy.rollout ADD COLUMN IF NOT EXISTS config_revision bigint",
+    # The proofs of ``bus_proof.py``: who asked, when, and that the primary answered. Empty outside ``replicated``.
+    "ALTER TABLE skeleton_deploy.request ADD COLUMN IF NOT EXISTS proof text NOT NULL DEFAULT ''",
+    "ALTER TABLE skeleton_deploy.request ADD COLUMN IF NOT EXISTS stamp bigint NOT NULL DEFAULT 0",
+    "ALTER TABLE skeleton_deploy.request ADD COLUMN IF NOT EXISTS answer_proof text NOT NULL DEFAULT ''",
+    "ALTER TABLE skeleton_deploy.node ADD COLUMN IF NOT EXISTS config_revision bigint",
+    "ALTER TABLE skeleton_deploy.node ADD COLUMN IF NOT EXISTS key_ids text NOT NULL DEFAULT ''",
+    "CREATE TABLE IF NOT EXISTS skeleton_deploy.node_admitted ("
+    " node_id text PRIMARY KEY, public_key text NOT NULL, admitted_at timestamptz NOT NULL DEFAULT now(),"
+    " admitted_by text NOT NULL DEFAULT '', removed_at timestamptz, sealed_key text NOT NULL DEFAULT '',"
+    " sealed_credential text NOT NULL DEFAULT '')",
+    # Never readable by a follower: a digest, a sealed package and who approved what.
+    "CREATE TABLE IF NOT EXISTS skeleton_deploy.node_join ("
+    " selector text PRIMARY KEY, node_id text NOT NULL, digest text NOT NULL,"
+    " state text NOT NULL CHECK (state IN ('open', 'requested', 'approved', 'delivered', 'joined', 'failed',"
+    " 'cancelled', 'expired')), errors integer NOT NULL DEFAULT 0, public_key text NOT NULL DEFAULT '',"
+    " agent_version text NOT NULL DEFAULT '', sealed text NOT NULL DEFAULT '', stage text NOT NULL DEFAULT '',"
+    " error text NOT NULL DEFAULT '', created_by text NOT NULL DEFAULT '', decided_by text NOT NULL DEFAULT '',"
+    " created_at timestamptz NOT NULL DEFAULT now(), expires_at timestamptz NOT NULL, fetched_at timestamptz,"
+    " changed_at timestamptz NOT NULL DEFAULT now(), epoch bigint NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS node_join_active ON skeleton_deploy.node_join (node_id)"
+    " WHERE state IN ('open', 'requested', 'approved', 'delivered')",
     "REVOKE ALL ON ALL TABLES IN SCHEMA skeleton_deploy FROM PUBLIC",
+    "GRANT SELECT ON skeleton_deploy.instance_revision, skeleton_deploy.instance_config,"
+    " skeleton_deploy.node_admitted TO skeleton_agent",
     'GRANT SELECT ON skeleton_deploy."primary", skeleton_deploy.schema_version, skeleton_deploy.rollout,'
     " skeleton_deploy.agent_target, skeleton_deploy.artifact, skeleton_deploy.release_inputs,"
     " skeleton_deploy.source, skeleton_deploy.publisher, skeleton_deploy.transport_key TO skeleton_agent",
@@ -272,6 +308,10 @@ class Coordinator:
         self.problem: str | None = None
         # The code with which this node failed to follow an agent target, and that target (#937).
         self.agent_problem: tuple[str, str] | None = None
+        # This node's copy of the configuration (``instance_config.LocalCopy``) in ``replicated`` mode (#1528).
+        self.copy: Any = None
+        # Where this node keeps its own key (``sealing.node_private``), set with ``copy`` (#1531).
+        self.private_root: Path | None = None
 
     # ------------------------------------------------------------------ connections
 
@@ -317,6 +357,21 @@ class Coordinator:
     def fenced_update(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         """Primary write that must affect exactly one row (fenced by epoch), else ``not_primary``."""
         self.primary_execute(sql, params, expect_row=True)
+
+    @contextmanager
+    def primary_transaction(self) -> Iterator[None]:
+        """The primary's writes inside become one: all of them, or none when anything stops in between."""
+        with self._lock:
+            if not self.is_primary or self._lock_conn is None:
+                raise AgentError("not_primary", 409)
+            try:
+                with self._lock_conn.transaction():
+                    yield
+            except AgentError:
+                raise
+            except Exception:  # noqa: BLE001 - the session was lost at the BEGIN or at the COMMIT
+                self.release()
+                raise AgentError("not_primary", 409) from None
 
     def notice(self, payload: str) -> None:
         """Wake the other agents (#933); never data, best effort: they also poll."""
@@ -406,6 +461,21 @@ class Coordinator:
                 ),
             )
             self._record_protocol()
+            self._record_copy()
+
+    def _record_copy(self) -> None:
+        """The revision and the master keys of this node's copy (#1528); nothing outside ``replicated``."""
+        copy = self.copy
+        if copy is None:
+            return
+        try:
+            self._execute(
+                "UPDATE skeleton_deploy.node SET config_revision = %s, key_ids = %s WHERE node_id = %s",
+                (copy.store.replica_revision(), ",".join(copy.key_ids()), self.settings.node_id),
+            )
+        except Exception as error:
+            if getattr(error, "sqlstate", None) != UNDEFINED_COLUMN:
+                raise
 
     def _record_protocol(self) -> None:
         """The deployment protocol of this agent on its row (#1145); skipped before schema version 8.
@@ -810,7 +880,8 @@ class Coordinator:
             "SELECT node_id, role, release, generation, phase, phase_epoch, agent_version,"
             " extract(epoch FROM now() - heartbeat_at), extract(epoch FROM now() - registered_at), services,"
             # to_jsonb: the column of version 8 (#1145), read as '' before a candidate added it.
-            " problem, problem_target, COALESCE(to_jsonb(n) ->> 'agent_protocol', '')"
+            " problem, problem_target, COALESCE(to_jsonb(n) ->> 'agent_protocol', ''),"
+            " (to_jsonb(n) ->> 'config_revision')::bigint, COALESCE(to_jsonb(n) ->> 'key_ids', '')"
             " FROM skeleton_deploy.node n ORDER BY node_id"
         )
         return [
@@ -829,6 +900,8 @@ class Coordinator:
                 "services": clean_services(services),
                 "problem": problem if PROBLEM.fullmatch(problem or "") else "",
                 "problem_target": problem_target if problem and PROBLEM.fullmatch(problem) else "",
+                "config_revision": config_revision,
+                "key_ids": [item for item in key_ids.split(",") if item],
             }
             for (
                 node_id,
@@ -844,6 +917,8 @@ class Coordinator:
                 problem,
                 problem_target,
                 protocol,
+                config_revision,
+                key_ids,
             ) in rows
         ]
 
@@ -863,6 +938,7 @@ class Coordinator:
             return json.loads(json.dumps(cached))
         return {
             "mode": "cluster",
+            **self._configuration(),
             "node_id": self.settings.node_id,
             "role": self.settings.role,
             "is_primary": False,
@@ -873,10 +949,15 @@ class Coordinator:
             "checked_at": None,
         }
 
+    def _configuration(self) -> JSON:
+        """Where the nodes read their configuration (#1528); said only in ``replicated`` mode."""
+        return {} if self.copy is None else {"configuration": "replicated"}
+
     def status(self) -> JSON:
         with self._lock:
             return {
                 "mode": "cluster",
+                **self._configuration(),
                 "node_id": self.settings.node_id,
                 "role": self.settings.role,
                 "is_primary": self.is_primary,
@@ -949,6 +1030,14 @@ def coordinator_for(config: Any, *, agent_version: str = "", agent_protocol: str
     settings = settings_for(config)
     if settings is None:
         return None
-    return Coordinator(
+    coordinator = Coordinator(
         settings, storage_root=Path(config["storage_root"]), agent_version=agent_version, agent_protocol=agent_protocol
     )
+    from .instance_config import local_copy
+
+    coordinator.copy = local_copy(config)
+    if coordinator.copy is not None:
+        from .joins import private_dir
+
+        coordinator.private_root = private_dir(config)
+    return coordinator

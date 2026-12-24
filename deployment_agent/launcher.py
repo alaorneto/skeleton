@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -42,6 +43,7 @@ else:
 POLL_SECONDS = 0.5
 STATUS_FILE = "status.json"  # Written by the agent in the control directory (#1006).
 RESCUE_PATH = "/deployment-rescue/"  # The agent's rescue console, relayed by rescue_proxy (#1229).
+REPLICATED = "replicated"
 PHASES = {
     "rollback": "A atualização não deu certo e o sistema está voltando sozinho para a versão anterior.",
     "running": "A atualização está em andamento.",
@@ -104,8 +106,8 @@ class MaintenanceServer:
 
     ``/deployment-status/`` is the public status as JSON (stage, state, rollback and when), never an
     error code, a path or a secret. ``/deployment-rescue/`` is handed to the agent's rescue console
-    (#1229): the only place a ``POST`` goes anywhere; every other request gets the page. No request
-    is logged.
+    (#1229) and ``/node-entry/`` to its entry of a new server (#1530): the only places a ``POST`` goes
+    anywhere; every other request gets the page. No request is logged.
     """
 
     def __init__(self, bind: str, status_path: Path):
@@ -128,9 +130,9 @@ class MaintenanceServer:
                 return  # Never a path, a query or an address in the logs.
 
             def _rescue(self, body: bool) -> bool:
-                """Answer a request of the rescue console through the agent; False for any other path."""
+                """Answer a request of the agent's own pages through it; False for any other path."""
                 relay = rescue_relay()
-                if relay is None or not relay.is_rescue(self.path):
+                if relay is None or relay.relay_for(self.path) is None:
                     return False
                 method = "GET" if self.command == "HEAD" else self.command
                 code, headers, payload = relay.handle(method, self.path, self.headers, self.rfile.read)
@@ -220,9 +222,25 @@ def resolve_active(active: Path, releases_root: Path) -> tuple[Path | None, str]
     return release, ""
 
 
-def release_environment(release: Path, base: dict[str, str] | None = None) -> dict[str, str]:
-    """The environment of the service: the container's own plus the release paths."""
-    environment = dict(os.environ if base is None else base)
+NODE_NAMES = ("SKELETON_BUNDLED_APPS", "SKELETON_BUNDLED_RETAINED", "SKELETON_ENABLE_EXAMPLE_APP", "SKELETON_NODE_ID")
+NODE_VALUE = re.compile(r"[A-Za-z0-9_.,:-]{0,2000}\Z")
+
+
+def node_environment(path: Path | None) -> dict[str, str]:
+    """What the agent says of this node (#1528): four known names with a plain value; anything else is dropped."""
+    try:
+        lines = path.read_text(encoding="ascii").splitlines() if path is not None else []
+    except (OSError, UnicodeError):
+        return {}
+    pairs = (line.partition("=") for line in lines)
+    return {name: value for name, _, value in pairs if name in NODE_NAMES and NODE_VALUE.match(value)}
+
+
+def release_environment(
+    release: Path, base: dict[str, str] | None = None, node_file: Path | None = None
+) -> dict[str, str]:
+    """The environment of the service: the container's own, what the agent says of the node, the release paths."""
+    environment = {**node_environment(node_file), **(os.environ if base is None else base)}
     environment.pop("MIGRATION_DATABASE_URL", None)  # Never the owner credential in a service.
     venv = release / ".venv"
     environment.update(
@@ -257,6 +275,7 @@ class Launcher:
     def __init__(self, options: argparse.Namespace):
         self.service = options.service
         self.requests = Path(options.control) / self.service / "request.json"
+        self.node_file = Path(options.control).parent / "node.env"  # Written by the agent (#1528).
         self.state_file = Path(options.state) / self.service / "state.json"
         self.active = Path(options.active)
         self.releases_root = Path(options.releases_root)
@@ -266,6 +285,7 @@ class Launcher:
         self.release: Path | None = None
         previous = read_json(self.state_file) or {}
         self.applied = previous.get("id") if isinstance(previous.get("id"), str) else ""
+        self.replicated = os.environ.get("SKELETON_INSTANCE_MODE", "").strip().lower() == REPLICATED
         previous_wanted = previous.get("wanted") if isinstance(previous.get("wanted"), str) else ""
         if previous.get("state") == "stopped" or previous_wanted == "stopped":
             self.wanted = "stopped"
@@ -273,6 +293,8 @@ class Launcher:
             # In a cluster (#681) the agent first checks that this node runs the cluster's release,
             # then sends a restart: never start the pointer's release on our own. After a container
             # crash/restart (#916), resume running if the current restart request was already applied.
+            # A node that grew from one (#1528) keeps the request of its former mode: resuming would
+            # run with the configuration of before, until the agent writes this mode's copy.
             current_request = read_json(self.requests)
             if (
                 self.applied
@@ -281,6 +303,7 @@ class Launcher:
                 and current_request["id"] == self.applied
                 and current_request["action"] == "restart"
                 and previous_wanted in ("running", "")
+                and (not self.replicated or previous.get("mode") == REPLICATED)
             ):
                 self.wanted = "running"
             else:
@@ -311,6 +334,8 @@ class Launcher:
         }
         if self.wanted in ("running", "stopped"):
             value["wanted"] = self.wanted
+        if self.replicated and self.wanted != "held":
+            value["mode"] = REPLICATED
         if reason:
             value["reason"] = reason
         with self._state_lock:
@@ -347,7 +372,7 @@ class Launcher:
         if self.maintenance is not None:
             self.maintenance.stop()  # The child takes the port back.
         command = command_for(self.template, release)
-        kwargs: dict[str, Any] = {"cwd": release, "env": release_environment(release)}
+        kwargs: dict[str, Any] = {"cwd": release, "env": release_environment(release, node_file=self.node_file)}
         if os.name == "posix":
             kwargs["start_new_session"] = True
         try:

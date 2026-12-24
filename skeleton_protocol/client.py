@@ -55,10 +55,13 @@ _NODE_FIELDS = (
     "agent_version",
     "agent_protocol",  # The deployment protocol the node's agent runs (#1145).
     "alive",
+    "config_revision",  # The revision of the node's copy of the configuration (#1528).
 )
 # A closed code and the 64-hex digest of the agent target it refers to (#937); anything else is dropped.
 PROBLEM_CODE = re.compile(r"[a-z0-9_]{1,64}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
+# The steps of a rotation of the master key across the nodes (#1531).
+ROTATION_STEPS = ("distribute", "reencrypt", "retire")
 _PRIMARY_FIELDS = ("node_id", "epoch", "renewed_age_s")
 # The services of a node and their states (#933, #939): any other key or state is dropped.
 SERVICE_NAMES = ("web", "worker", "scheduler")
@@ -94,10 +97,123 @@ def sanitize_cluster(raw):
         "primary": _closed(primary, _PRIMARY_FIELDS) if isinstance(primary, dict) else None,
         "nodes": clean_nodes,
         "problem": raw.get("problem") if _bounded_text(raw.get("problem"), 100) else None,
+        # Each node has a copy of one configuration (#1528), changed on the page of any node.
+        "replicated": raw.get("configuration") == "replicated",
         "agent_target": _target(raw.get("agent_target")),
         # When the agent's coordination loop built this answer (#1164); None before its first tick.
         "checked_at": raw.get("checked_at") if _bounded_text(raw.get("checked_at"), 40) else None,
     }
+
+
+def _number(value):
+    return value if type(value) is int and 0 <= value < 2**53 else None
+
+
+def sanitize_instance_config(raw):
+    """The closed shape of ``GET /instance/config`` (#1528): catalog keys, numbers, node names and codes."""
+    from skeleton_protocol.instance.schema import CATALOG
+
+    raw = raw if isinstance(raw, dict) else {}
+    settings = raw.get("settings") if isinstance(raw.get("settings"), dict) else {}
+    pending = raw.get("pending") if isinstance(raw.get("pending"), list) else []
+    result = {
+        "revision": _number(raw.get("revision")),
+        "applied": _number(raw.get("applied")),
+        "pending": [key for key in pending if isinstance(key, str) and key in CATALOG],
+        "settings": {
+            key: None if CATALOG[key].secret else str(value)
+            for key, value in settings.items()
+            if key in CATALOG and (value is None or isinstance(value, str))
+        },
+        "failure": None,
+        "applying": None,
+        "rotation": raw.get("rotation") if raw.get("rotation") in ROTATION_STEPS else None,
+        "rotation_waiting": [
+            node
+            for node in (raw.get("rotation_waiting") if isinstance(raw.get("rotation_waiting"), list) else [])[:64]
+            if _bounded_text(node, 40)
+        ],
+        "rotated_at": _bounded_text(raw.get("rotated_at"), 40),
+        "nodes": [
+            {
+                "node_id": node["node_id"],
+                "revision": _number(node.get("revision")),
+                "alive": node.get("alive") is True,
+            }
+            for node in (raw.get("nodes") if isinstance(raw.get("nodes"), list) else [])[:64]
+            if isinstance(node, dict) and _bounded_text(node.get("node_id"), 40)
+        ],
+    }
+    failure = raw.get("failure")
+    if isinstance(failure, dict) and isinstance(failure.get("code"), str) and PROBLEM_CODE.fullmatch(failure["code"]):
+        result["failure"] = {
+            "revision": _number(failure.get("revision")),
+            "node": _bounded_text(failure.get("node"), 40) or "",
+            "code": failure["code"],
+            "at": _bounded_text(failure.get("at"), 40),
+        }
+    applying = raw.get("applying")
+    if isinstance(applying, dict):
+        result["applying"] = {
+            "revision": _number(applying.get("revision")),
+            "node": _bounded_text(applying.get("node"), 40) or "",
+        }
+    return result
+
+
+PREPARATION_ITEMS = ("mode", "database", "cache", "files", "agents", "key", "credential")
+JOIN_STATES = ("open", "requested", "approved", "delivered", "joined", "failed", "cancelled", "expired")
+_FINGERPRINT = re.compile(r"[0-9A-Z]{4}(-[0-9A-Z]{4}){2}")
+
+
+def _code(value):
+    return value if isinstance(value, str) and PROBLEM_CODE.fullmatch(value) else None
+
+
+def sanitize_preparation(raw):
+    """The closed shape of ``GET /nodes/preparation`` (#1529): known items and a code each, or None in order."""
+    raw = raw if isinstance(raw, dict) else {}
+    checks = [
+        {"name": item["name"], "code": None if item.get("code") is None else _code(item["code"]) or "invalid_state"}
+        for item in (raw.get("checks") if isinstance(raw.get("checks"), list) else [])
+        if isinstance(item, dict) and item.get("name") in PREPARATION_ITEMS
+    ]
+    ready = raw.get("ready") is True and bool(checks) and all(item["code"] is None for item in checks)
+    return {"ready": ready, "checks": checks}
+
+
+def sanitize_joins(raw):
+    """The closed shape of ``GET /nodes/joins`` (#1530): never a proof, a digest or a sealed package."""
+    from skeleton_protocol.joining import SELECTOR, STAGES
+
+    raw = raw if isinstance(raw, dict) else {}
+    result = []
+    for item in (raw.get("joins") if isinstance(raw.get("joins"), list) else [])[:20]:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("selector"), str)
+            or not SELECTOR.fullmatch(item["selector"])
+            or not _bounded_text(item.get("node_id"), 40)
+            or item.get("state") not in JOIN_STATES
+        ):
+            continue
+        fingerprint = item.get("fingerprint")
+        result.append(
+            {
+                "selector": item["selector"],
+                "node_id": item["node_id"],
+                "state": item["state"],
+                "fingerprint": fingerprint
+                if isinstance(fingerprint, str) and _FINGERPRINT.fullmatch(fingerprint)
+                else None,
+                "agent_version": _bounded_text(item.get("agent_version"), 32) or "",
+                "stage": item.get("stage") if item.get("stage") in STAGES else "",
+                "error": _code(item.get("error")),
+                "cancellable": item.get("cancellable") is True,
+                **{name: _bounded_text(item.get(name), 40) for name in ("created_at", "expires_at", "changed_at")},
+            }
+        )
+    return result
 
 
 def _node(raw):
@@ -495,9 +611,62 @@ class AgentClient:
         """End every session of the rescue console at once; the codes still unused keep working."""
         return self._request("POST", "/rescue/sessions/revoke", {"actor_id": str(actor_id)}, timeout=STATUS_TIMEOUT)
 
-    def cluster_restart(self):
-        """Restart every node with the same release, one at a time (#682)."""
-        return self._request("POST", "/cluster/restart", {}, timeout=WEB_TIMEOUT)
+    def instance_config(self, *, timeout=STATUS_TIMEOUT):
+        """The configuration of a ``replicated`` instance (#1528), sanitized: never a secret's token."""
+        return sanitize_instance_config(self._request("GET", "/instance/config", timeout=timeout))
+
+    def set_instance_config(self, changes, *, expected_revision, actor_id):
+        """A new revision; ``changes`` is ``{key: value or None}``, a secret already encrypted by this node."""
+        body = {"changes": changes, "expected_revision": expected_revision, "actor_id": str(actor_id)}
+        return self._request("POST", "/instance/config/set", body, timeout=STATUS_TIMEOUT)
+
+    def discard_instance_config(self, *, expected_revision, actor_id):
+        body = {"expected_revision": expected_revision, "actor_id": str(actor_id)}
+        return self._request("POST", "/instance/config/discard", body, timeout=STATUS_TIMEOUT)
+
+    def rotate_instance_key(self, *, actor_id):
+        """Start the rotation of the master key on every node (#1531); ``instance_config`` says how it goes."""
+        return self._request("POST", "/instance/key/rotate", {"actor_id": str(actor_id)}, timeout=STATUS_TIMEOUT)
+
+    def node_preparation(self):
+        """What the instance still needs to take another node (#1529): ``{ready, checks: [{name, code}]}``."""
+        return sanitize_preparation(self._request("GET", "/nodes/preparation", timeout=STATUS_TIMEOUT))
+
+    def set_node_credential(self, password, *, actor_id):
+        """The password of ``skeleton_agent`` (#1529): goes once, write-only, and never comes back."""
+        body = {"password": password, "actor_id": str(actor_id)}
+        return self._request("POST", "/nodes/credential", body, timeout=WEB_TIMEOUT)
+
+    def node_joins(self):
+        """The inclusions in progress and of the last day (#1530), newest first."""
+        return sanitize_joins(self._request("GET", "/nodes/joins", timeout=STATUS_TIMEOUT))
+
+    def issue_node_join(self, *, node_id, selector, digest, actor_id):
+        """Open an inclusion for a code this process made: the agent never sees the code."""
+        body = {"node_id": node_id, "selector": selector, "digest": digest, "actor_id": str(actor_id)}
+        return self._request("POST", "/nodes/join/issue", body, timeout=WEB_TIMEOUT)
+
+    def approve_node_join(self, *, selector, fingerprint, actor_id):
+        body = {"selector": selector, "fingerprint": fingerprint, "actor_id": str(actor_id)}
+        return self._request("POST", "/nodes/join/approve", body, timeout=WEB_TIMEOUT)
+
+    def cancel_node_join(self, *, selector, actor_id):
+        body = {"selector": selector, "actor_id": str(actor_id)}
+        return self._request("POST", "/nodes/join/cancel", body, timeout=STATUS_TIMEOUT)
+
+    def node_join_exchange(self, body):
+        """One step of a new server, relayed: the agent checks its proof and every field."""
+        return self._request("POST", "/nodes/join/exchange", body, timeout=WEB_TIMEOUT)
+
+    def cluster_restart(self, **revision):
+        """Restart every node with the same release, one at a time (#682).
+
+        In ``replicated`` (#1528), ``revision`` is the configuration the person saw and applies; ``None``
+        keeps the one in use; without it the agent applies the latest.
+        """
+        if set(revision) - {"revision"}:
+            raise TypeError("cluster_restart() takes only revision.")
+        return self._request("POST", "/cluster/restart", revision, timeout=WEB_TIMEOUT)
 
     def fetch_release(self, component_id, version, source_id, *, accept_digest=None, actor_id=None):
         """Fetch one catalogue release; ``accept_digest`` only after the administrator accepted it (#1139)."""

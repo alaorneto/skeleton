@@ -10,9 +10,10 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from . import crypto
-from .resolve import instance_paths, is_cluster
+from .resolve import instance_paths, is_cluster, is_replicated
 from .schema import SettingSpec, spec_for
 from .store import InstanceStore
 
@@ -39,10 +40,55 @@ def open_store(base_dir: Path, environment: Mapping[str, str] | None = None) -> 
     return InstanceStore(database), key
 
 
-def write_setting(base_dir: Path, key: str, raw: str, *, source: str) -> SettingSpec:
+class InstanceReplicatedSetup(RuntimeError):
+    """In ``replicated`` (#1528) the setup already ran on the first node: no token opens it again."""
+
+    code = "instance_replicated"
+
+    def __init__(self) -> None:
+        super().__init__("instance_replicated: com vários nós o setup já foi feito no primeiro; inclua o nó pela tela.")
+
+
+def write_replicated(
+    base_dir: Path, raw: Mapping[str, str | None], *, source: str, expected_revision: int | None = None
+) -> dict[str, int]:
+    """Save changes of a ``replicated`` instance (#1528) as one new revision; None clears a key.
+
+    Validated and encrypted here, with this node's master key, and handed to the agent, which gives it to
+    the primary. Nothing changes in this node's file until ``cluster restart`` applies the revision.
+    """
+    _, key_path = open_store(base_dir)
+    changes: dict[str, str | None] = {}
+    for name, value in raw.items():
+        spec = spec_for(name)
+        if value is None:
+            changes[spec.key] = None
+            continue
+        cleaned = spec.clean(value)
+        changes[spec.key] = crypto.encrypt(crypto.load_key(key_path), cleaned) if spec.secret else cleaned
+    client = agent_client()
+    if expected_revision is None:
+        expected_revision = client.instance_config()["revision"]
+    result: dict[str, int] = client.set_instance_config(changes, expected_revision=expected_revision, actor_id=source)
+    return result
+
+
+def agent_client() -> Any:
+    """The agent of this node, from the variables of the container: the settings may not be the runtime's."""
+    from skeleton_protocol.client import AgentClient
+
+    return AgentClient(os.environ.get("SKELETON_AGENT_SOCKET", ""), os.environ.get("SKELETON_AGENT_TOKEN_FILE", ""))
+
+
+def write_setting(
+    base_dir: Path, key: str, raw: str, *, source: str, expected_revision: int | None = None
+) -> SettingSpec:
     """Validate ``raw`` with the catalog and store it; a secret is encrypted with the master key."""
     refuse_in_cluster()
     spec = spec_for(key)
+    if is_replicated():
+        write_replicated(base_dir, {spec.key: raw}, source=source, expected_revision=expected_revision)
+        return spec
     value = spec.clean(raw)
     store, key_path = open_store(base_dir)
     if spec.secret:
@@ -106,9 +152,17 @@ def can_clear(spec: SettingSpec, environment: Mapping[str, str] | None = None) -
     return not spec.required_for_setup or spec.env in environment
 
 
-def clear_setting(base_dir: Path, key: str, *, source: str, allow_required: bool = False) -> bool:
+def clear_setting(
+    base_dir: Path, key: str, *, source: str, allow_required: bool = False, expected_revision: int | None = None
+) -> bool:
     refuse_in_cluster()
     spec = spec_for(key)
+    if is_replicated():
+        # A required key never leaves the configuration of every node: the agent refuses it too.
+        if spec.required_for_setup:
+            raise ValueError(REQUIRED_KEY_MESSAGE)
+        write_replicated(base_dir, {spec.key: None}, source=source, expected_revision=expected_revision)
+        return True
     if not allow_required and not can_clear(spec):
         raise ValueError(REQUIRED_KEY_MESSAGE)
     store, _ = open_store(base_dir)

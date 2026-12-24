@@ -69,6 +69,8 @@ class Confirmation:
     reason_help: Any = ""
     # What changes and cannot be undone, one item per line, in the amber box (#1279).
     consequences: tuple[Any, ...] = ()
+    # Another title of that box, when it lists something else than changes (since 0.44.0).
+    consequences_title: Any = ""
     # The same box without "e não se desfaz", for an action the person may do again or put back.
     reversible: bool = False
     # Level 4 (#1279): the word the person types to confirm; checked on the server on every POST.
@@ -116,6 +118,7 @@ def page_context(
         "reason_value": reason,
         "reason_error": reason_error,
         "consequences": confirmation.consequences,
+        "consequences_title": confirmation.consequences_title,
         "reversible": confirmation.reversible,
         "confirm_word": confirmation.confirm_word,
         "checks": confirmation.checks,

@@ -24,7 +24,7 @@ Este guia orienta quem opera uma instância distribuída em vários nós de apli
 | Dados (usuários, negócio, auditoria, sessões, jobs) | PostgreSQL da instância | Fonte de verdade; o worker usa `SKIP LOCKED` e `worker_id` com sufixo aleatório por processo (evitando colisões em containers reiniciados com PID 1, com limpeza de heartbeats abandonados pela retenção), e o agendador cria apenas um job por janela, permitindo que vários nós executem ambos simultaneamente ([jobs](jobs.md)) |
 | Rate limit, antirreuso de códigos TOTP e códigos de autorização OIDC | Redis da instância, com `SKELETON_CACHE_KEY_PREFIX` | Precisam ser compartilhados de forma consistente entre todos os nós |
 | Anexos, pacotes de tema e exportações CSV | S3 privado ou volume compartilhado declarado com `SKELETON_FILES_SHARED=true` | Qualquer nó precisa ler arquivos gravados por outro (`skeleton.E048`) |
-| Configuração da instância | Ambiente de cada nó, a partir do mesmo arquivo (modo cluster) | Um SQLite local por nó causaria divergência ([modo cluster](deployment.md#configuração-da-instância-143)) |
+| Configuração da instância | Schema `skeleton_deploy`, por revisão, com uma cópia no SQLite de cada nó ([configuração](#configuração)); num cluster configurado por arquivo, o ambiente de cada nó | Uma tela muda todos os nós, e um nó continua no ar com a cópia dele se o agente ou o banco parar |
 | Releases (código e virtualenv) | Local em cada nó, no mesmo caminho absoluto | Cada nó executa seu próprio processo e o agente instala o mesmo release em todos |
 | Journal, planos, uploads e backups do agente | `storage_root`, compartilhado entre os candidatos | Permite que o candidato que assume leia o journal deixado pelo primário perdido |
 | Estado do cluster de agentes | Schema `skeleton_deploy` no PostgreSQL da instância | Registra o primário atual, os nós conhecidos (com o estado dos serviços de cada um) e as fases de cada atualização |
@@ -42,7 +42,7 @@ O arquivo `deploy/data-server/compose.yaml` sobe, para cada instância, um Postg
 
 ## Nós de app
 
-Cada nó executa o `compose.yaml` como projeto independente ([nó de app](deployment.md#settings-e-serviços)). O balanceador à frente deles deve:
+Cada nó executa o `compose.node.yaml` (ou o `compose.yaml`, num [cluster configurado por arquivo](#cluster-configurado-por-arquivo)) como projeto independente ([nó de app](deployment.md#settings-e-serviços)). O balanceador à frente deles deve:
 
 - repassar o cabeçalho `Host` original e substituir `X-Forwarded-Proto` (com `DJANGO_TRUST_PROXY=true` e `DJANGO_TRUSTED_PROXY_COUNT` compatível; veja [proxy](deployment.md#settings-e-serviços));
 - sondar `/health/ready/` em intervalo menor que o `drain_grace` do agente (padrão 20 s): a sonda responde `503` com `draining` antes de uma troca nó a nó e `503` se o banco cair; se o Redis cair, responde `200` com `{"degraded": ["cache"]}`, mantendo o nó em rotação para não derrubar todos os nós simultaneamente;
@@ -50,9 +50,20 @@ Cada nó executa o `compose.yaml` como projeto independente ([nó de app](deploy
 
 ## Configuração
 
-Em modo cluster (`SKELETON_INSTANCE_MODE=cluster`), toda configuração vem exclusivamente do ambiente, idêntica em todos os nós: o setup não é exibido, `/platform/instance/` fica somente leitura e a CLI recusa alterações. O healthcheck do container (`python -m skeleton.api.healthcheck`) também respeita o modo cluster — nunca abre o SQLite local — e escolhe o primeiro host concreto de `DJANGO_ALLOWED_HOSTS`, recorrendo a `localhost` apenas se houver `*`.
+Com o `compose.node.yaml` (`SKELETON_INSTANCE_MODE=replicated`), a instância tem **uma configuração para todos os nós**, mudada em `/platform/instance/` de qualquer um deles. Nenhum arquivo de ambiente é copiado entre servidores ([ADR 0002](adr/0002-configuracao-e-entrada-de-nos.md)).
 
-Essa configuração sai da instância que o setup instalou em um nó: `manage.py instance export-env --output instancia.env` gera um arquivo `0600` com os segredos decifrados, que deve ser guardado no cofre de segredos ([crescer de um nó para vários](#roteiros)). Para alterar qualquer configuração posteriormente, edite o arquivo distribuído aos nós e execute um reinício em rolagem.
+- **Onde fica.** Cada gravação cria uma revisão no schema `skeleton_deploy`, com os segredos cifrados pela chave mestra da instância. O agente de cada nó mantém uma cópia no SQLite do volume `instance`, e é dela que a aplicação lê. O banco guarda só segredos cifrados; a chave mestra nunca vai para ele em claro.
+- **Quando vale.** Gravar não reinicia nada. **Aplicar nos nós** leva a revisão que a página mostrou a um nó por vez (se outra foi gravada depois, ela pede para conferir de novo): ele sai do balanceador, reinicia, e o próximo só começa quando ele está pronto. Se um nó não fica pronto, todos voltam à revisão anterior e a página diz qual nó falhou e por quê. **Descartar mudança** desfaz o que ainda não foi aplicado.
+- **Duas pessoas ao mesmo tempo.** A gravação leva a revisão que a pessoa viu; se outra gravou no meio, a segunda é recusada e pede para reler a página.
+- **Aplicativos e cobrança.** `SKELETON_BUNDLED_APPS`, `SKELETON_ENABLE_EXAMPLE_APP` e `SKELETON_BILLING_ENABLED` são do primeiro nó. O agente os passa aos serviços pelo arquivo `/control/node.env`, e um nó que entra recebe os da instância.
+- **CA privada.** O certificado da CA dos dados viaja com a configuração e fica em `/instance/ca.crt`, no mesmo caminho em todos os nós. Para trocá-lo, atualize o arquivo de `SKELETON_CA_FILE` no primário e reinicie o agente dele: nasce uma revisão nova, a aplicar. O arquivo só é lido de novo quando o conteúdo muda, então um antigo em outro candidato não desfaz a troca.
+- **Chave mestra.** **Girar a chave mestra**, na mesma página (ou `manage.py instance rotate-key`), entrega a chave nova a cada nó, cifra os segredos com ela e só então retira a antiga, sem reiniciar nada. Enquanto algum nó da instância não confirma, a chave antiga continua valendo e a configuração não pode ser alterada; se ele não vai voltar, use **Esquecer nó**. Ao terminar, [guarde a chave nova](backup-recovery.md#configuração-da-instância).
+
+### Cluster configurado por arquivo
+
+O modo anterior continua igual, para quem já o usa ou prefere guardar a configuração num cofre de segredos. Com o `compose.yaml` (`SKELETON_INSTANCE_MODE=cluster`), toda configuração vem do ambiente, idêntica em todos os nós: o setup não é exibido, `/platform/instance/` fica somente leitura e a CLI recusa alterações. O healthcheck do container (`python -m skeleton.api.healthcheck`) também respeita esse modo, nunca abre o SQLite local e escolhe o primeiro host concreto de `DJANGO_ALLOWED_HOSTS`, recorrendo a `localhost` apenas se houver `*`.
+
+O arquivo sai da instância instalada pelo setup: `manage.py instance export-env --output instancia.env` grava, em `0600`, todas as chaves com os segredos decifrados; guarde-o no cofre. Para mudar algo depois, edite o arquivo distribuído aos nós e faça um reinício em rolagem. Os dois modos não se misturam na mesma instância, e a inclusão de nós pela tela só existe no primeiro.
 
 ## Manutenção
 
@@ -75,26 +86,18 @@ Cada nó executa seu próprio agente, e exatamente um deles assume como **primá
 
 **Instalação nova.** Comece por [um nó, pelo setup](deployment.md#instalar-em-produção-1520). Não há instalação que nasça com vários nós: eles entram depois, pelo roteiro seguinte, quando houver necessidade.
 
-**Crescer de um nó para vários.** A instância instalada pelo setup vira o primeiro nó do cluster. O banco e o cache saem para o servidor de dados, os anexos vão para um lugar que todos os nós enxergam, e o nó continua com o mesmo release, as mesmas apps, contas e chaves. O setup não é refeito. Reserve uma janela: o site fica fora do ar do passo 4 ao 7.
+**Crescer de um nó para vários.** A instância instalada pelo setup passa a receber outros nós. O banco e o cache saem para o servidor de dados, os anexos vão para um lugar que todos os nós enxergam, e o nó continua com o mesmo release, as mesmas apps, contas, configuração e chaves. O setup não é refeito, e nada é exportado para um arquivo. Reserve uma janela: o site fica fora do ar do passo 3 ao 6.
 
-O nome do projeto Compose tem de ser **o mesmo** antes e depois, porque é ele que liga o nó aos volumes do agente (`agent_state`, `releases` e os demais). Com outro nome, o nó nasceria vazio, sem as apps instaladas pela tela. No Coolify, isso significa manter o mesmo recurso e trocar só o *Docker Compose Location* para `/compose.yaml`.
+O nome do projeto Compose tem de ser **o mesmo** antes e depois, porque é ele que liga o nó aos volumes (`instance`, `agent_state`, `releases` e os demais). Com outro nome, o nó nasceria vazio. No Coolify, isso significa manter o mesmo recurso e trocar só o *Docker Compose Location* para `/compose.node.yaml`.
 
 1. Faça um [backup do nó](backup-recovery.md#backup-de-um-nó) e confirme em `/platform/updates/` que não há operação em andamento.
-2. Emita o [certificado do servidor de dados](deployment.md#certificado-do-servidor-de-dados) e suba-o ([servidor de dados](deployment.md#provisionamento-postgresql)), com as mesmas senhas de `skeleton_owner` e `skeleton_runtime` da instância e uma senha nova em `SKELETON_AGENT_DB_PASSWORD`, usada pelos seguidores:
+2. Emita o [certificado do servidor de dados](deployment.md#certificado-do-servidor-de-dados), com o nome que **todos** os nós resolvem, e suba-o ([servidor de dados](deployment.md#provisionamento-postgresql)) com as mesmas senhas de `skeleton_owner` e `skeleton_runtime` da instância e uma senha nova em `SKELETON_AGENT_DB_PASSWORD`, usada pelos nós seguidores:
 
    ```sh
    docker compose -p <instância>-dados --env-file /srv/data/<instância>.env -f deploy/data-server/compose.yaml up -d --build --wait
    ```
 
-3. Com o nó ainda no ar, [exporte a configuração](backup-recovery.md#configuração-da-instância) para `instancia.env` (`0600`) e ajuste nela três linhas. O resto, inclusive todas as chaves, fica como saiu:
-
-   ```sh
-   DATABASE_URL="postgres://skeleton_runtime:<senha>@<dados>:<porta>/skeleton?sslmode=verify-full&sslrootcert=/etc/skeleton/ca.crt"
-   CACHE_URL="rediss://:<senha>@<dados>:<porta>/0?ssl_ca_certs=/etc/skeleton/ca.crt"
-   SKELETON_FILES_SHARED="true"
-   ```
-
-4. Pare quem escreve e gere o dump; o PostgreSQL do nó continua no ar:
+3. Pare quem escreve e gere o dump; o PostgreSQL do nó continua no ar:
 
    ```sh
    um() { docker compose -p <instância> --env-file /srv/skeleton/<instância>.env -f compose.standalone.yaml "$@"; }
@@ -102,7 +105,7 @@ O nome do projeto Compose tem de ser **o mesmo** antes e depois, porque é ele q
    um exec -T postgres pg_dump -U postgres -d skeleton --schema=skeleton --schema=skeleton_deploy --format=custom > skeleton.dump
    ```
 
-5. Restaure no servidor de dados:
+4. Restaure no servidor de dados:
 
    ```sh
    dados() { docker compose -p <instância>-dados --env-file /srv/data/<instância>.env -f deploy/data-server/compose.yaml "$@"; }
@@ -111,47 +114,88 @@ O nome do projeto Compose tem de ser **o mesmo** antes e depois, porque é ele q
    dados exec -T postgres pg_restore -U postgres -d skeleton --exit-on-error < skeleton.dump
    ```
 
-6. Copie os anexos do volume `files` para a pasta compartilhada (NFS, EFS ou CephFS) que todos os nós montam, preservando os donos (o processo é o uid 10001):
+5. Copie os anexos do volume `files` para a pasta compartilhada (NFS, EFS ou CephFS) que todos os nós montam, preservando os donos (o processo é o uid 10001):
 
    ```sh
    docker run --rm -v <instância>_files:/from:ro -v /srv/shared/<instância>/files:/to alpine cp -a /from/. /to/
    chown 10001:10001 /srv/shared/<instância>/files
    ```
 
-   Quem usa um release com o extra `[s3]` pode levá-los a um bucket, preservando os caminhos, e pôr as variáveis do [S3](files.md) no lugar de `SKELETON_FILES_SHARED`.
+   Quem usa um release com o extra `[s3]` pode levá-los a um bucket, preservando os caminhos, e mudar as chaves do [S3](files.md) na página de configuração depois do passo 6.
 
-7. Escreva as variáveis do nó (`0600`) e suba-o com o `compose.yaml`, **no mesmo projeto**. O PostgreSQL e o Redis antigos deixam de rodar, mas os volumes deles ficam:
+6. Escreva as variáveis do primeiro nó (`0600`) e suba-o com o `compose.node.yaml`, **no mesmo projeto**. O PostgreSQL e o Redis antigos deixam de rodar, mas os volumes deles ficam:
 
    ```sh
-   # /srv/skeleton/no-a.env; as variáveis de aplicativos (SKELETON_BUNDLED_APPS e as outras) iguais às de antes
-   SKELETON_NODE_ID=no-a
+   # /srv/skeleton/no-1.env; as variáveis de aplicativos (SKELETON_BUNDLED_APPS e as outras) iguais às de antes
+   SKELETON_NODE_ID=no-1
    SKELETON_CLUSTER_PREFERRED=true
    SKELETON_PUBLIC_HOST=app.example.com
-   SKELETON_INSTANCE_ENV_FILE=/srv/skeleton/instancia.env
    SKELETON_CA_FILE=/srv/skeleton/ca.crt
    SKELETON_FILES_SOURCE=/srv/shared/<instância>/files
-   SKELETON_RUNTIME_DATABASE_URL=postgres://skeleton_runtime:<senha>@<dados>:<porta>/skeleton?sslmode=verify-full&sslrootcert=/etc/skeleton/ca.crt
    SKELETON_MIGRATION_DATABASE_URL=postgres://skeleton_owner:<senha>@<dados>:<porta>/skeleton?sslmode=verify-full&sslrootcert=/etc/skeleton/ca.crt
+   # Lidas uma vez, até a primeira partida neste arquivo; depois, vale a página de configuração.
+   SKELETON_RUNTIME_DATABASE_URL=postgres://skeleton_runtime:<senha>@<dados>:<porta>/skeleton?sslmode=verify-full&sslrootcert=/instance/ca.crt
+   SKELETON_CACHE_URL=rediss://:<senha>@<dados>:<porta>/0?ssl_ca_certs=/instance/ca.crt
    ```
 
    ```sh
-   docker compose -p <instância> --env-file /srv/skeleton/no-a.env -f compose.yaml up -d --build --remove-orphans
+   docker compose -p <instância> --env-file /srv/skeleton/no-1.env -f compose.node.yaml up -d --build --remove-orphans
    ```
 
-   Num servidor sem painel, acrescente `-f compose.proxy.yaml` para continuar atendendo pelo mesmo endereço até o balanceador assumir.
-8. Confira o login, um anexo antigo e a página de atualizações. A partir daqui, o nó está pronto para receber outros: siga **Adicionar um nó** e ponha o [balanceador](#nós-de-app) na frente.
+   Num servidor sem painel, acrescente `-f compose.proxy.yaml` para continuar atendendo pelo mesmo endereço até o balanceador assumir. Com o nó no ar, apague as duas últimas variáveis do arquivo: a senha da runtime não precisa mais estar nele.
+7. Em `/platform/instance/`, marque a chave da pasta de anexos compartilhada (`SKELETON_FILES_SHARED`) e use **Aplicar nos nós**.
+8. Abra **Nós**. A lista **Para receber outro nó** confere o que falta e diz como corrigir cada item: endereço que só existe dentro do Docker, conexão sem TLS, anexos no disco do nó. Informe ali a senha da role `skeleton_agent` (a de `SKELETON_AGENT_DB_PASSWORD`). O agente a testa e guarda; ela não volta a aparecer. Quando a lista some, o botão **Incluir nó** aparece.
 
-*Resultado esperado:* `/health/release/` mostra a mesma geração e a mesma versão de antes, as contas entram com a mesma senha e o mesmo segundo fator, e `cluster status` mostra o nó como primário. *Se falhar:* os volumes `postgres_data`, `instance` e `files` da instalação continuam como estavam no passo 4. Para voltar, repita o `up` com o `compose.standalone.yaml` e o arquivo de variáveis de antes; o que foi gravado depois do passo 7 não volta junto. Apague esses volumes só depois de um backup completo do cluster.
+*Resultado esperado:* `/health/release/` mostra a mesma geração e a mesma versão de antes, as contas entram com a mesma senha e o mesmo segundo fator, um anexo antigo abre, e **Nós** mostra o nó como primário. *Se falhar:* os volumes `postgres_data`, `instance` e `files` da instalação continuam lá. Para voltar, repita o `up` com o `compose.standalone.yaml` e o arquivo de variáveis de antes. O endereço do banco e o do Redis foram trocados na configuração do volume `instance` no passo 6: restaure esse volume do backup do passo 1 antes de voltar. O que foi gravado depois do passo 6 não volta junto. Apague os volumes antigos só depois de um backup completo da instância.
 
 **Trazer uma instalação de fora dos containers.** Essa forma de instalar deixou de ser suportada (#932). Pare os serviços antigos; gere `pg_dump --format=custom` com a role owner e restaure com `pg_restore` no PostgreSQL do servidor de dados (já provisionado pelo bootstrap); execute `manage.py instance export-env` na instalação antiga; copie os anexos para o volume compartilhado (ou o bucket S3, preservando os caminhos de chave); suba o primeiro nó apontado para o novo banco com a configuração exportada. Os volumes do agente nascem vazios: ele instala o release publicado, e as apps precisam ser reinstaladas na mesma versão antes de reabrir o site.
 
 *Resultado esperado:* login e anexos antigos funcionam normalmente no novo nó. *Se falhar:* a instalação original permanece intacta e pode ser retomada.
 
-**Adicionar um nó.** Entregue o arquivo de configuração, o `ca.crt` do servidor de dados (`SKELETON_CA_FILE`), a pasta compartilhada dos anexos e as variáveis do nó, com um `SKELETON_NODE_ID` próprio e a URL do banco da role do papel dele: num seguidor, `SKELETON_AGENT_ROLE=follower` e `SKELETON_COORDINATION_DATABASE_URL` com a role `skeleton_agent`, nunca a owner. Suba o `compose.yaml`. O agente instala o release ativo do cluster e somente então inicia os serviços. Inclua o nó no balanceador apenas depois que `/health/ready/` responder `200`.
+**Adicionar um nó.** O servidor novo não recebe senha, chave nem arquivo de configuração pelas mãos de quem opera. Ele pede para entrar, e quem administra aprova.
 
-*Resultado esperado:* `cluster status` e a página **Nós** mostram o nó vivo, com web, worker e scheduler no ar, e `/health/release/` exibe a mesma geração dos demais. *Se falhar:* o nó não sobe código antigo graças a `--wait-for-agent`; inspecione `docker compose logs agent` (verificando a conexão ao banco, `primary_unreachable` ou `follower_release_mismatch`) e corrija antes de colocá-lo em rotação.
+1. **Na instância:** em **Nós**, use **Incluir nó** e dê um nome ao nó. A página seguinte mostra uma única vez o **código de inclusão** (vale 15 minutos) e o endereço da instância.
+2. **No servidor novo:** com o checkout na tag da versão instalada, suba o `compose.node.yaml`. A única variável necessária é a pasta compartilhada dos anexos, e nem ela quando eles estão em S3:
+
+   ```sh
+   # /srv/skeleton/<instância>.env
+   SKELETON_FILES_SOURCE=/srv/shared/<instância>/files
+   ```
+
+   ```sh
+   docker compose -p <instância> --env-file /srv/skeleton/<instância>.env -f compose.node.yaml up -d --build
+   ```
+
+3. Abra `/node-entry/` **nesse** servidor, por HTTPS ou por um túnel SSH (`ssh -L 8000:127.0.0.1:8000 <servidor>` e depois `http://localhost:8000/node-entry/`). Informe o **token de primeiro acesso**, que está no log do agente (`docker compose logs agent`), e em seguida o endereço da instância e o código.
+4. As duas telas mostram a **impressão** da chave do servidor novo. Em **Nós**, compare e use **Aprovar entrada**. Se forem diferentes, recuse: outro servidor está usando o código.
+5. O servidor testa de lá o banco, o Redis e os anexos, grava a configuração, instala a versão da instância e abre o site. Inclua-o no balanceador só depois que `/health/ready/` responder `200`.
+
+O que o servidor recebe vai cifrado para a chave que ele criou: a chave mestra, a configuração, a versão e a credencial `skeleton_agent`. **A credencial owner nunca vai**: um nó que entra pela tela é sempre seguidor. A cópia cifrada é apagada do banco na entrega ou no vencimento. Cinco tentativas erradas cancelam o código. Se o certificado da instância é de uma CA privada, aponte `SKELETON_NODE_ENTRY_CA_FILE` para o certificado dela no servidor novo, num arquivo que todos possam ler (`chmod 644`).
+
+*Resultado esperado:* **Nós** mostra o nó com sinal, com web, worker e scheduler no ar, e `/health/release/` exibe a mesma geração dos demais. *Se falhar:* o motivo aparece nas duas telas, com o que corrigir, e nada do que foi recebido fica no servidor. Os outros nós não são afetados; corrija e gere outro código.
+
+*Um segundo candidato* (que possa assumir como primário) não entra pela tela, porque precisa da owner. Suba-o com `SKELETON_NODE_ID`, `SKELETON_MIGRATION_DATABASE_URL`, `SKELETON_CA_FILE`, o `SKELETON_AGENT_STATE_SOURCE` compartilhado e uma cópia do arquivo `/instance/keys/master.key` no volume `instance`. Se ele já foi esquecido antes, `cluster admit <nó>` no primário o traz de volta.
+
+*Num cluster configurado por arquivo*, entregue o arquivo de configuração, o `ca.crt` do servidor de dados (`SKELETON_CA_FILE`), a pasta compartilhada e as variáveis do nó, com um `SKELETON_NODE_ID` próprio e a URL do banco da role do papel dele: num seguidor, `SKELETON_AGENT_ROLE=follower` e `SKELETON_COORDINATION_DATABASE_URL` com a role `skeleton_agent`, nunca a owner. Suba o `compose.yaml`. *Se falhar:* o nó não sobe código antigo graças a `--wait-for-agent`; veja `docker compose logs agent` (`primary_unreachable`, `follower_release_mismatch`) e corrija antes de colocá-lo em rotação.
 
 *Remover um nó:* retire-o do balanceador e pare o projeto; depois de 5 minutos sem sinal, use **Esquecer** na página **Nós** (#1239), ou `cluster forget <nó>` no primário. A tela recusa um nó que deu sinal há menos de 5 minutos (`node_recently_seen`) e o primário (`cannot_forget_primary`): transfira a liderança antes. As duas ações vão ao primário pelo barramento (`POST /cluster/forget` e `POST /cluster/handover`), são recusadas com operação pendente (`cluster_busy`) e exigem `updates.operate`, confirmação e autenticação recente.
+
+Com uma configuração para todos os nós, **Esquecer** também tira o nó da instância: se ele voltar, para de servir e só entra com um código novo. Mas ele já teve os segredos em mãos, e esquecer não os troca. Num cluster configurado por arquivo, um nó esquecido que volta a dar sinal entra de novo sozinho.
+
+**Servidor perdido ou comprometido.** Depois de **Esquecer**, o que ele conhecia ainda abre o banco e lê os segredos. Troque tudo, nesta ordem:
+
+1. A senha dos nós. No servidor de dados, `ALTER ROLE skeleton_agent PASSWORD '...'`, e logo em seguida **Trocar senha** em **Nós**: os nós que ficaram recebem a senha nova pela conexão que ainda têm aberta, e o esquecido não a recebe. Quando todos voltarem a dar sinal, encerre as sessões antigas, porque trocar a senha não fecha as que já estavam abertas:
+
+   ```sql
+   SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'skeleton_agent';
+   ```
+
+2. A chave mestra, com **Girar a chave mestra** em `/platform/instance/`.
+3. As senhas da role `skeleton_runtime` e do Redis e as outras credenciais da configuração (email, S3 e as demais). Troque cada uma no serviço, grave o valor novo em `/platform/instance/` e use **Aplicar nos nós**; encerre também as sessões de `skeleton_runtime`. Entre a troca no serviço e a aplicação, conexões novas falham: reserve uma janela.
+
+*Resultado esperado:* todos os nós com sinal em **Nós** e nenhuma chave por aplicar. *Se falhar:* um nó que estava parado durante o passo 1 não recebeu a senha e fica sem sinal, com `agent_role_refused` ou erro de conexão no log do agente. Defina `SKELETON_AGENT_DB_PASSWORD` com a senha nova no arquivo de variáveis dele e suba-o de novo; o agente a testa, guarda, e a variável pode ser apagada.
+
+O mesmo aviso vale para uma inclusão que termina com "O servidor buscou a configuração da instância e não entrou". Se você não reconhece esse servidor, trate-o como comprometido.
 
 **Desfechos de uma atualização no cluster (#1001).** O que fazer em cada um está no [roteiro de recuperação](deployment.md#roteiro-de-recuperação-1008).
 - *O primário falha antes de liberar o tráfego:* ele volta sozinho à versão anterior (restaurando o backup quando as migrations já tinham mudado o banco) e só então manda os seguidores voltarem a servir a versão que tinham. A operação termina `cancelled` ou `restored`, e a plataforma recebe o alerta "Uma operação de atualização não terminou".

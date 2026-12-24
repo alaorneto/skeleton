@@ -16,6 +16,7 @@ from skeleton.accounts.views import (
     reauthentication_continue,
     verification_sent,
 )
+from skeleton.web import node_join
 from skeleton.web.app_routing import application_urlpatterns
 
 
@@ -45,6 +46,10 @@ def application_urls(project_urls=()):
         # Anonymous download of native client updates, outside /api/v1/ (#606).
         path("", include("skeleton.system.native_clients.urls")),
         path("platform/", include("skeleton.web.platform.urls")),
+        # A new server that joins this instance (#1530): it answers only while an inclusion is under way.
+        path("node-join/<slug:action>/", node_join.step, name="node-join"),
+        path("node-entry/", node_join.entered, name="node-entry"),
+        path("node-entry/<path:rest>", node_join.entered),
         path("invite/<uuid:organization_id>/<str:token>/", invitation_view, name="invitation"),
         # The acceptance of an invitation to an organization's portal (#532).
         path(

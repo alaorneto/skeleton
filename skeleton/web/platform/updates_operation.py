@@ -14,6 +14,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from skeleton.accounts.reauthentication import recent_authentication_required
 from skeleton.common.exceptions import ConcurrentUpdate
+from skeleton.instance.resolve import is_replicated
 from skeleton.system.models import DeploymentOperation
 from skeleton.system.releases import (
     CLOSED_PREVIEW_STATES,
@@ -108,7 +109,8 @@ def _describe_cluster_restart(request):
 def cluster_restart(request):
     """Restart the nodes one at a time with the same release (#682), through this node's agent."""
     try:
-        agent_client().cluster_restart()
+        # With one configuration for every node (#1528), a saved change waits for its own page to apply it.
+        agent_client().cluster_restart(**({"revision": None} if is_replicated() else {}))
         messages.success(request, gettext("Reinício em rolagem iniciado: os nós reiniciam um de cada vez."))
     except (ValueError, RuntimeError, OSError) as exc:
         _error(request, exc)

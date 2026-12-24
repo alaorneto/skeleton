@@ -230,6 +230,18 @@ class ControlHandler(QuietHandler):
             return self.server.service.publishers()
         if path == "/cluster":
             return self.server.service.cluster_status()
+        if path == "/instance/config":
+            from . import instance_config
+
+            return instance_config.overview(self.server.service)
+        if path == "/nodes/preparation":
+            from . import prepare
+
+            return prepare.preparation(self.server.service)
+        if path == "/nodes/joins":
+            from . import joins
+
+            return joins.listing(self.server.service)
         if path == "/journal":
             return self.server.service.journal()
         if path == "/rescue/codes":
@@ -493,10 +505,56 @@ class ControlHandler(QuietHandler):
             raise AgentError("unknown_fields")
         return self.server.service.cluster_handover(body.get("node_id"), actor_id=body.get("actor_id"))
 
+    def _instance_set(self, body: JSON) -> JSON:
+        from . import instance_config
+
+        return instance_config.change(self.server.service, body)
+
+    def _instance_discard(self, body: JSON) -> JSON:
+        from . import instance_config
+
+        return instance_config.discard(self.server.service, body)
+
+    def _instance_rotate(self, body: JSON) -> JSON:
+        from . import rotation
+
+        return rotation.start(self.server.service, body)
+
+    def _nodes_credential(self, body: JSON) -> JSON:
+        from . import prepare
+
+        return prepare.set_credential(self.server.service, body)
+
+    def _join_issue(self, body: JSON) -> JSON:
+        from . import joins
+
+        return joins.issue(self.server.service, body)
+
+    def _join_approve(self, body: JSON) -> JSON:
+        from . import joins
+
+        return joins.approve(self.server.service, body)
+
+    def _join_cancel(self, body: JSON) -> JSON:
+        from . import joins
+
+        return joins.cancel(self.server.service, body)
+
+    def _join_exchange(self, body: JSON) -> JSON:
+        """One step of a new server (#1530), relayed by the public route of the web."""
+        from . import joins
+
+        return joins.exchange(self.server.service, body)
+
+    def _node_entry(self, body: JSON) -> JSON:
+        from . import node_entry
+
+        return node_entry.joined_exchange(self.server.service, body)
+
     def _cluster_restart(self, body: JSON) -> JSON:
-        if body:
+        if set(body) - {"revision"}:
             raise AgentError("unknown_fields")
-        return self.server.service.cluster_restart()
+        return self.server.service.cluster_restart(**body)
 
     POST_ROUTES: dict[str, Callable[["ControlHandler", JSON], JSON]] = {
         "/status-ticket": _status_ticket,
@@ -516,6 +574,15 @@ class ControlHandler(QuietHandler):
         "/cluster/restart": _cluster_restart,
         "/cluster/forget": _cluster_forget,
         "/cluster/handover": _cluster_handover,
+        "/instance/config/set": _instance_set,
+        "/instance/config/discard": _instance_discard,
+        "/instance/key/rotate": _instance_rotate,
+        "/nodes/credential": _nodes_credential,
+        "/nodes/join/issue": _join_issue,
+        "/nodes/join/approve": _join_approve,
+        "/nodes/join/cancel": _join_cancel,
+        "/nodes/join/exchange": _join_exchange,
+        "/node-entry/exchange": _node_entry,
         "/recover": _recover,
         "/prune": _prune,
         "/agent/rollback": _agent_rollback,
@@ -714,11 +781,62 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
         publish_transport_key(service)  # The key a follower seals a source's token to (#1043).
         roll_back_interrupted()
 
+    seeded: list[int | None] = [None]
+
+    def replicated_primary() -> None:
+        """The primary's part of the replicated instance: its copy, the inclusions and the key rotation."""
+        from . import instance_config, joins, rotation
+        from .storage import deployment_lock
+
+        if instance_config.local_copy(service.config) is None:
+            return
+        if seeded[0] != coordinator.epoch:
+            instance_config.seed(service)
+            seeded[0] = coordinator.epoch
+        if coordinator.transport_key() is None:
+            from .source_tokens import publish_transport_key
+
+            publish_transport_key(service)  # Without it no follower can prove a request (#1531).
+        joins.settle(service)
+        rotation.follow(service)
+        rotation.advance(service)
+        if not instance_config.behind(service) and not follower.config_problem:
+            return  # The lock at every tick would refuse, by chance, what a person asks at that moment.
+        try:
+            with deployment_lock(service.store.root):  # Never in the middle of an operation or a restart.
+                instance_config.converge(service, follower)
+        except AgentError as error:
+            if error.code != "deployment_busy":
+                raise
+
+    def belongs() -> bool:
+        """In ``replicated``, only an admitted node reports and serves (#1531); the others always do."""
+        if getattr(coordinator, "copy", None) is None:
+            return True
+        from . import joins
+
+        if joins.may_serve(service):
+            return True
+        joins.leave(service)
+        return False
+
+    def replicated_follower() -> None:
+        if getattr(coordinator, "copy", None) is None:
+            return
+        from . import joins, rotation
+
+        joins.take_credential(service)
+        rotation.follow(service)
+
     bus = getattr(service, "bus", None)
     while not stop.is_set():
         try:
-            coordinator.tick(describe=service.describe_node, on_acquired=acquired)
-            if coordinator.is_primary:
+            belonging = belongs()
+            if belonging:
+                coordinator.tick(describe=service.describe_node, on_acquired=acquired)
+            if not belonging:
+                pass  # Its services are stopped, and the next start is the entry screen.
+            elif coordinator.is_primary:
                 from .rollout import adopt
 
                 if time.monotonic() - last_rollback[0] >= ROLLBACK_RETRY_S and any(
@@ -726,6 +844,7 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
                 ):
                     roll_back_interrupted()
                 adopt(service, follower)  # A lost primary's update, settled by this one (#1001).
+                replicated_primary()
                 follower.ensure_started()
                 if bus is not None:
                     bus.cleanup()
@@ -736,6 +855,7 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
                 from .publishers import sync_mirror
 
                 sync_mirror(service)  # The app publishers registered on the primary (#1042).
+                replicated_follower()
                 follower.tick()  # Answer the primary's phases, or join the cluster's release (#681).
         except Exception as error:  # noqa: BLE001 - one failed tick never stops the agent
             log_internal_error(error)
@@ -797,6 +917,7 @@ class UnixHTTPServer(ThreadingMixIn, UnixStreamServer):
     daemon_threads = True
     block_on_close = False
     service: "DeploymentService"  # Set by serve().
+    entry: Any = None  # Only on a server that has not joined yet (``node_entry``, #1530).
     tickets: StatusTickets
     restart_requested = False
 
@@ -826,12 +947,9 @@ def refused_start(config: Any, error: AgentError) -> int | None:
     return REFUSED_EXIT_CODE
 
 
-def serve(service: "DeploymentService") -> int:
-    """Serve until a signal or a self-update; the process exit code (RESTART_EXIT_CODE after an update)."""
-    from .storage import hold_agent_lock
-
-    hold_agent_lock(service.config)  # One daemon per node (#1002): a second one refuses before anything.
-    path = Path(service.config["socket_path"])
+def free_socket(config: Any) -> Path:
+    """The path of the control socket, without a dead one; ``agent_already_running`` if it answers."""
+    path = Path(config["socket_path"])
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
     if path.exists():
         if not path.is_socket():
@@ -843,23 +961,39 @@ def serve(service: "DeploymentService") -> int:
                 path.unlink(missing_ok=True)
             else:
                 raise AgentError("agent_already_running", 409)
-    service.reconcile_interrupted()
-    tickets = StatusTickets(service)
+    return path
+
+
+def bind_control(config: Any, handler: type[ControlHandler], path: Path | None = None) -> UnixHTTPServer:
+    """The control socket, already stopping in order at a signal; the caller gives it its service."""
+    path = path or free_socket(config)
     # Handlers before the socket exists: a signal from now on stops the agent in order (#616).
     shutdown_request = install_signal_handlers() if threading.current_thread() is threading.main_thread() else None
     previous_umask = os.umask(0o117)  # The socket is born at most 0660 (#280).
     try:
-        server = UnixHTTPServer(str(path), ControlHandler)
+        server = UnixHTTPServer(str(path), handler)
     finally:
         os.umask(previous_umask)
     if shutdown_request is not None:
         shutdown_request.attach(server)
+    os.chmod(path, 0o660)
+    if config.get("socket_gid") is not None:
+        os.chown(path, -1, config["socket_gid"])
+    return server
+
+
+def serve(service: "DeploymentService") -> int:
+    """Serve until a signal or a self-update; the process exit code (RESTART_EXIT_CODE after an update)."""
+    from .storage import hold_agent_lock
+
+    hold_agent_lock(service.config)  # One daemon per node (#1002): a second one refuses before anything.
+    path = free_socket(service.config)
+    service.reconcile_interrupted()
+    tickets = StatusTickets(service)
+    server = bind_control(service.config, ControlHandler, path)
     server.service = service
     server.tickets = tickets
     service.request_restart = server.request_restart  # A restart outside a request: the cluster's agent update (#689).
-    os.chmod(path, 0o660)
-    if service.config.get("socket_gid") is not None:
-        os.chown(path, -1, service.config["socket_gid"])
     from .selfupdate import confirm_start
 
     confirm_start(service.config)  # The container entrypoint stops counting this version's starts (#772).

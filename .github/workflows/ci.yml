@@ -473,6 +473,19 @@ jobs:
               exit 1
             fi
           done
+      - name: Validar o compose de vários nós com uma configuração (#1521)
+        run: |
+          # O servidor novo sobe sem nenhuma variável, e nada nele pede um arquivo ou uma credencial.
+          config=$(docker compose -f compose.node.yaml config --format json)
+          echo "$config" | jq -e '[.services[] | .environment.SKELETON_INSTANCE_MODE] | unique == ["replicated"]'
+          echo "$config" | jq -e '[.services[] | select(.env_file)] == []'
+          echo "$config" | jq -e '.services.agent.environment | .SKELETON_NODE_ID == "" and .SKELETON_MIGRATION_DATABASE_URL == ""'
+          # O site só no endereço local, por padrão; ninguém com o socket Docker.
+          echo "$config" | jq -e '[.services[] | .ports[]? | .host_ip] == ["127.0.0.1"]'
+          echo "$config" | jq -e '[.services[] | .volumes[]? | .source // "" | select(test("docker.sock"))] == []'
+          # A owner do primeiro nó, só no agente.
+          first=$(SKELETON_NODE_ID=no-1 SKELETON_MIGRATION_DATABASE_URL=postgres://skeleton_owner:ci@data.example.test/skeleton docker compose -f compose.node.yaml config --format json)
+          echo "$first" | jq -e '[.services | to_entries[] | select(.value.environment | tostring | test("skeleton_owner")) | .key] == ["agent"]'
       - name: Validar o compose do servidor de dados (#679)
         env:
           DATA_BIND_ADDRESS: 10.0.0.5
@@ -776,12 +789,14 @@ jobs:
     # #1520: a instalação padrão de produção num servidor vazio. O compose.standalone.yaml sobe com o proxy
     # de TLS do compose.proxy.yaml, o setup é percorrido pelo endereço público (tools/setup_rehearsal.py,
     # sem `manage.py` nem `docker exec`), a configuração sobrevive a recriar os containers e à perda do
-    # servidor (backup e restauração do guia), a atualização é feita pela tela e a mesma instância vira o primeiro nó de um cluster e recebe o segundo, com as contas, as chaves e os anexos,
-    # pelos comandos do roteiro "Crescer de um nó para vários" (docs/high-availability.md).
+    # servidor (backup e restauração do guia) e a atualização é feita pela tela. Depois (#1521), a mesma
+    # instância cresce pelo roteiro "Crescer de um nó para vários" (docs/high-availability.md) e recebe o
+    # segundo nó pelas telas, com código e aprovação: as mesmas contas, anexos, configuração e chave.
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     env:
       HOST: skeleton.example.test
+      DATA_HOST: data.example.test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -826,6 +841,9 @@ jobs:
           echo "SKELETON_PUBLIC_HOST=$HOST" | cat - "$RUNNER_TEMP/secrets.env" "$RUNNER_TEMP/rehearsal.env" > "$RUNNER_TEMP/one.env"
           printf 'services:\n  agent:\n    volumes:\n      - %s:/rehearsal:ro\n' "$RUNNER_TEMP/stack" > "$RUNNER_TEMP/compose.ci.yaml"
           # O servidor SMTP que o setup exige, e o proxy com a própria autoridade: sem internet não há ACME.
+          # Só em 127.0.0.1 e na ponte do Docker, por onde o segundo servidor chega ao endereço público: alguns
+          # runners têm um processo próprio em 127.0.0.2:443, e 0.0.0.0 não abriria.
+          bridge=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
           cat > "$RUNNER_TEMP/compose.one.yaml" <<EOF
           services:
             smtp:
@@ -834,6 +852,7 @@ jobs:
               volumes: ["$GITHUB_WORKSPACE/tools:/rehearsal/tools:ro"]
             proxy:
               command: ["caddy", "reverse-proxy", "--from", "$HOST", "--to", "web:8000", "--internal-certs"]
+              ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443", "$bridge:443:443"]
           EOF
       - name: Servidor vazio, o setup abre no endereço público
         run: |
@@ -938,8 +957,8 @@ jobs:
           openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
             -subj "/CN=CA dos dados" -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout ca.key -out ca.crt
           openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-            -subj "/CN=host.docker.internal" -keyout server.key -out server.csr
-          printf '%s\n' "subjectAltName=DNS:host.docker.internal" "basicConstraints=critical,CA:FALSE" \
+            -subj "/CN=$DATA_HOST" -keyout server.key -out server.csr
+          printf '%s\n' "subjectAltName=DNS:$DATA_HOST" "basicConstraints=critical,CA:FALSE" \
             "keyUsage=critical,digitalSignature" "extendedKeyUsage=serverAuth" \
             "subjectKeyIdentifier=hash" "authorityKeyIdentifier=keyid" > server.ext
           openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 825 \
@@ -957,16 +976,12 @@ jobs:
           SKELETON_AGENT_DB_PASSWORD=$agent_password
           EOF
           data up -d --build --wait
-      - name: O nó instalado pelo setup vira o primeiro nó do cluster
+      - name: O nó instalado pelo setup passa a receber outros
         run: |
           set -eu
           . tools/setup_rehearsal.sh
           before=$(one exec -T web readlink /releases/current)
-          # A configuração sai da própria instância, sem refazer o setup.
-          one exec -T web sh -c "$in_release" sh manage.py instance export-env --output /instance/instance-export.env
-          one cp web:/instance/instance-export.env "$RUNNER_TEMP/instance.env"
-          one exec -T web rm /instance/instance-export.env
-          chmod 0600 "$RUNNER_TEMP/instance.env"
+          # Os comandos do guia (docs/high-availability.md, "Crescer de um nó para vários").
           one stop web worker scheduler agent
           one exec -T postgres pg_dump -U postgres -d skeleton --schema=skeleton --schema=skeleton_deploy \
             --format=custom > "$RUNNER_TEMP/skeleton.dump"
@@ -977,47 +992,57 @@ jobs:
           mkdir -p "$RUNNER_TEMP/files"
           docker run --rm -v one_files:/from:ro -v "$RUNNER_TEMP/files:/to" alpine cp -a /from/. /to/
           sudo chown 10001:10001 "$RUNNER_TEMP/files"
-          db="host.docker.internal:55432/skeleton?sslmode=verify-full&sslrootcert=/etc/skeleton/ca.crt"
-          sed -i -E '/^(DATABASE_URL|CACHE_URL|SKELETON_FILES_SHARED)=/d' "$RUNNER_TEMP/instance.env"
-          cat >> "$RUNNER_TEMP/instance.env" <<EOF
-          DATABASE_URL="postgres://skeleton_runtime:$SKELETON_RUNTIME_DB_PASSWORD@$db"
-          CACHE_URL="rediss://:$REDIS_PASSWORD@host.docker.internal:56379/0?ssl_ca_certs=/etc/skeleton/ca.crt"
-          SKELETON_FILES_SHARED="true"
-          EOF
-          cat - "$RUNNER_TEMP/rehearsal.env" > "$RUNNER_TEMP/node-common.env" <<EOF
-          SKELETON_INSTANCE_ENV_FILE=$RUNNER_TEMP/instance.env
-          SKELETON_CA_FILE=$RUNNER_TEMP/tls/ca.crt
-          SKELETON_PUBLIC_HOST=$HOST
-          SKELETON_RUNTIME_DATABASE_URL=postgres://skeleton_runtime:$SKELETON_RUNTIME_DB_PASSWORD@$db
-          SKELETON_FILES_SOURCE=$RUNNER_TEMP/files
-          KEYCLOAK_ADMIN_PASSWORD=unused
-          EOF
-          cat - "$RUNNER_TEMP/node-common.env" > "$RUNNER_TEMP/node-one.env" <<EOF
+          db="$DATA_HOST:55432/skeleton?sslmode=verify-full&sslrootcert"
+          cat - "$RUNNER_TEMP/rehearsal.env" > "$RUNNER_TEMP/node-one.env" <<EOF
           SKELETON_NODE_ID=node-one
           SKELETON_CLUSTER_PREFERRED=true
-          SKELETON_MIGRATION_DATABASE_URL=postgres://skeleton_owner:$SKELETON_OWNER_DB_PASSWORD@$db
+          SKELETON_PUBLIC_HOST=$HOST
+          SKELETON_CA_FILE=$RUNNER_TEMP/tls/ca.crt
+          SKELETON_FILES_SOURCE=$RUNNER_TEMP/files
+          SKELETON_MIGRATION_DATABASE_URL=postgres://skeleton_owner:$SKELETON_OWNER_DB_PASSWORD@$db=/etc/skeleton/ca.crt
+          SKELETON_RUNTIME_DATABASE_URL=postgres://skeleton_runtime:$SKELETON_RUNTIME_DB_PASSWORD@$db=/instance/ca.crt
+          SKELETON_CACHE_URL=rediss://:$REDIS_PASSWORD@$DATA_HOST:56379/0?ssl_ca_certs=/instance/ca.crt
           SKELETON_WEB_PORT=8000
           EOF
+          # Cada nó resolve o servidor de dados e o endereço da instância, como no DNS de verdade.
+          hosts="extra_hosts: [\"$DATA_HOST:host-gateway\", \"$HOST:host-gateway\"]"
+          printf 'services:\n' > "$RUNNER_TEMP/compose.hosts.yaml"
+          for service in agent web worker scheduler; do
+            printf '  %s:\n    %s\n' "$service" "$hosts" >> "$RUNNER_TEMP/compose.hosts.yaml"
+          done
           # O mesmo nome de projeto: os volumes do agente, com o release e as apps, continuam.
           node one up -d --build --remove-orphans
           healthy agent node one
           healthy web node one
           # O mesmo release de antes, sem reinstalar nada.
           [ "$(node one exec -T web readlink /releases/current)" = "$before" ]
-          curl -fsS -H "Host: $HOST" http://127.0.0.1:8000/health/ready/
-      - name: O segundo nó entra, com as mesmas contas, chaves e anexos
+          # O que falta para receber um nó, pelas telas: a pasta compartilhada e a senha dos seguidores.
+          public setting files_shared true --timeout 600
+          public node-password
+      - name: O segundo nó entra pelas telas, sem nenhuma credencial digitada no servidor
         run: |
           set -eu
           . tools/setup_rehearsal.sh
-          db="host.docker.internal:55432/skeleton?sslmode=verify-full&sslrootcert=/etc/skeleton/ca.crt"
-          cat - "$RUNNER_TEMP/node-common.env" > "$RUNNER_TEMP/node-two.env" <<EOF
-          SKELETON_NODE_ID=node-two
-          SKELETON_AGENT_ROLE=follower
-          SKELETON_COORDINATION_DATABASE_URL=postgres://skeleton_agent:$SKELETON_AGENT_DB_PASSWORD@$db
+          # Nem senha, nem chave, nem nome: só a pasta dos anexos e a autoridade do certificado de ensaio.
+          cat > "$RUNNER_TEMP/node-two.env" <<EOF
+          SKELETON_FILES_SOURCE=$RUNNER_TEMP/files
+          SKELETON_NODE_ENTRY_CA_FILE=$RUNNER_TEMP/proxy-ca.crt
           SKELETON_WEB_PORT=8001
           EOF
           node two up -d
+          healthy agent node two
+          entry() { curl -s -o /dev/null -w '%{http_code}' "$@" http://127.0.0.1:8001/node-entry/; }
+          for _ in $(seq 1 30); do [ "$(entry)" = 200 ] && break; sleep 2; done
+          # Sem HTTPS, a tela só abre por um endereço local.
+          [ "$(entry)" = 200 ]
+          [ "$(entry -H 'Host: two.example.test')" = 403 ]
+          NODE_ENTRY_TOKEN=$(node two logs --no-color agent | sed -n 's/.*uso único, vale 24 h): \([A-Za-z0-9_-]*\).*/\1/p' | tail -n 1)
+          [ -n "$NODE_ENTRY_TOKEN" ]
+          echo "::add-mask::$NODE_ENTRY_TOKEN"
+          export NODE_ENTRY_TOKEN
+          public include node-two --node-url http://127.0.0.1:8001 --timeout 600
           healthy web node two
+          curl -fsS -H "Host: $HOST" -H 'X-Forwarded-Proto: https' http://127.0.0.1:8001/health/ready/
           a=$(curl -fsS -H "Host: $HOST" http://127.0.0.1:8000/health/release/)
           b=$(curl -fsS -H "Host: $HOST" http://127.0.0.1:8001/health/release/)
           echo "$a" && echo "$b"
@@ -1025,14 +1050,50 @@ jobs:
           status=$(node one exec -T agent python -m deployment_agent --config /agent/private/agent.json cluster status)
           echo "$status"
           [ "$(echo "$status" | jq -r .primary.node_id)" = node-one ]
+          [ "$(echo "$status" | jq -r '.nodes[] | select(.node_id == "node-two") | .role')" = follower ]
           [ "$(echo "$status" | jq '[.nodes[] | select(.alive)] | length')" = 2 ]
+          # A tela de entrada acabou, nos dois nós.
           for port in 8000 8001; do
-            python tools/setup_rehearsal.py login --url "http://127.0.0.1:$port" --host "$HOST"
+            [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $HOST" -H 'X-Forwarded-Proto: https' "http://127.0.0.1:$port/node-entry/")" = 302 ]
           done
+      - name: Os dois nós com as mesmas contas, anexos, configuração e chave
+        run: |
+          set -eu
+          . tools/setup_rehearsal.sh
+          both_nodes
+          # Uma mudança pela tela vale nos dois; um nó reinicia por vez, e o outro atende.
+          watch_site
+          public setting default_from_email changed@example.test --timeout 600
+          site_stayed_up
           for name in one two; do
-            [ "$(node "$name" exec -T web cat /files/ci-probe)" = kept ]
-            node "$name" exec -T web sh -c "$in_release" sh manage.py check --deploy --fail-level ERROR
-            no_owner node "$name"
+            same "remetente em $name" "$(from_email "$name")" changed@example.test
+          done
+          # A chave mestra nova chega aos dois sem reinício.
+          old=$(key_hash one)
+          same "chave dos dois nós" "$(key_hash two)" "$old"
+          watch_site
+          public rotate-key --timeout 600
+          site_stayed_up
+          new=$(key_hash one)
+          [ "$new" != "$old" ] || { echo "a chave mestra não mudou" >&2; exit 1; }
+          same "chave nova dos dois nós" "$(key_hash two)" "$new"
+          both_nodes
+      - name: Nenhum segredo no servidor novo além do que a instância entregou, nem nos logs
+        run: |
+          set -eu
+          . tools/setup_rehearsal.sh
+          for name in one two; do no_owner node "$name"; done
+          # Uma variável conhecida na mesma leitura: um /proc ilegível não passa por limpo.
+          environment=$(node two exec -T agent sh -c 'cat /proc/[0-9]*/environ 2>/dev/null | tr "\0" "\n"')
+          echo "$environment" | grep -q '^SKELETON_INSTANCE_MODE=replicated'
+          if echo "$environment" | grep -E 'skeleton_owner|MIGRATION_DATABASE_URL=.'; then echo "owner no agente do segundo nó" >&2; exit 1; fi
+          node two exec -T agent grep -rq skeleton_agent /agent/private
+          if node two exec -T agent grep -rl skeleton_owner /agent/private /instance; then echo "owner gravada no segundo nó" >&2; exit 1; fi
+          for name in one two; do
+            node "$name" logs --no-color > "$RUNNER_TEMP/$name.log" 2>&1
+            for secret in "$SKELETON_AGENT_DB_PASSWORD" "$SKELETON_OWNER_DB_PASSWORD" "$SKELETON_RUNTIME_DB_PASSWORD" "$REDIS_PASSWORD"; do
+              if grep -qF "$secret" "$RUNNER_TEMP/$name.log"; then echo "segredo no log de $name" >&2; exit 1; fi
+            done
           done
       - name: Logs da stack
         if: failure()

@@ -397,7 +397,22 @@ class Request:
     secure: bool
 
 
-def parse_request(body: object) -> Request:
+def page(status: int, title: str, content: str, *, refresh: int = 0, cookie: str = "") -> JSON:
+    """A whole page of the agent, as the relay takes it: no script, one style, nothing from outside."""
+    meta = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
+    document = (
+        '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f'<meta name="robots" content="noindex">{meta}<title>{html.escape(title)}</title>'
+        f"<style>{STYLE}</style></head><body><main>{content}</main></body></html>"
+    )
+    headers = {"Content-Security-Policy": CSP}
+    if cookie:
+        headers["Set-Cookie"] = cookie
+    return {"status": status, "headers": headers, "html": document}
+
+
+def parse_request(body: object, *, prefix: str = PREFIX) -> Request:
     """One relayed browser request, in a closed shape; anything else is ``invalid_rescue_request``."""
     try:
         if not isinstance(body, dict) or set(body) - {"method", "path", "form", "cookie", "secure"}:
@@ -419,11 +434,11 @@ def parse_request(body: object) -> Request:
             if not isinstance(key, str) or not isinstance(value, str) or len(key) > 40 or len(value) > 512:
                 raise ValueError
         split = urlsplit(path)
-        if not split.path.startswith(PREFIX) or split.fragment:
+        if not split.path.startswith(prefix) or split.fragment:
             raise ValueError
         results = parse_qs(split.query).get("r", [])
         result = results[0] if len(results) == 1 and RESULT.fullmatch(results[0]) else ""
-        return Request(method, split.path[len(PREFIX) :].strip("/"), result, dict(form), cookie, secure)
+        return Request(method, split.path[len(prefix) :].strip("/"), result, dict(form), cookie, secure)
     except (ValueError, KeyError, TypeError):
         raise AgentError("invalid_rescue_request") from None
 
@@ -550,17 +565,7 @@ class Console:
     # ------------------------------------------------------------------ pages
 
     def _page(self, status: int, title: str, content: str, *, refresh: int = 0, cookie: str = "") -> JSON:
-        meta = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
-        document = (
-            '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<meta name="robots" content="noindex">{meta}<title>{html.escape(title)}</title>'
-            f"<style>{STYLE}</style></head><body><main>{content}</main></body></html>"
-        )
-        headers = {"Content-Security-Policy": CSP}
-        if cookie:
-            headers["Set-Cookie"] = cookie
-        return {"status": status, "headers": headers, "html": document}
+        return page(status, title, content, refresh=refresh, cookie=cookie)
 
     def _redirect(self, result: str, *, cookie: str = "") -> JSON:
         headers = {"Location": PREFIX + (f"?r={result}" if result else "")}

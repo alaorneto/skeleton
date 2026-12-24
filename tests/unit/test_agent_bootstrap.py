@@ -16,6 +16,7 @@ from deployment_agent.bootstrap import (  # noqa: E402
     container_config,
     install_initial,
     write_container_config,
+    write_node_env,
 )
 from deployment_agent.service import DeploymentService  # noqa: E402
 from deployment_agent.storage import AgentError, Store  # noqa: E402
@@ -519,6 +520,37 @@ def test_a_node_installed_by_the_setup_becomes_the_first_node_of_a_cluster(tmp_p
     assert "SKELETON_INSTANCE_MODE=cluster" in runtime and "SKELETON_INSTANCE_DB" not in runtime
     assert "DJANGO_SECRET_KEY=kept-from-the-setup" in runtime
     assert owner in (config_path.parent / "migration.env").read_text()
+
+
+def test_a_node_with_the_shared_configuration_keeps_no_address_in_its_files(tmp_path):
+    """#1528: the URL, the billing switch and the rest are in the node's copy; the apps go to the services."""
+    variables = environ(tmp_path, SKELETON_NODE_ID="node-a")
+    variables.update(
+        SKELETON_INSTANCE_MODE="replicated",
+        SKELETON_INSTANCE_DB="/instance/instance.sqlite3",
+        SKELETON_INSTANCE_KEY_FILE="/instance/keys/master.key",
+        SKELETON_BUNDLED_APPS="calendar,ledger",
+        SKELETON_BILLING_ENABLED="true",
+        SKELETON_CONTROL=str(tmp_path / "control"),
+    )
+    _, files = container_config(variables)
+    for name in ("runtime.env", "migration.env", "build.env"):
+        assert "SKELETON_INSTANCE_MODE=replicated\n" in files[name] and "SKELETON_BUNDLED_APPS=" in files[name], name
+    assert "DATABASE_URL" not in files["runtime.env"] and "BILLING" not in files["runtime.env"]
+    (tmp_path / "control").mkdir(exist_ok=True)
+    write_node_env(variables)
+    node = (tmp_path / "control" / "node.env").read_text()
+    assert (
+        "SKELETON_BUNDLED_APPS=calendar,ledger\n" in node
+        and f"SKELETON_NODE_ID={variables['SKELETON_NODE_ID']}" in node
+    )
+    assert "BILLING" not in node and "URL" not in node
+    write_node_env({**variables, "SKELETON_INSTANCE_MODE": "cluster"})
+    assert not (tmp_path / "control" / "node.env").exists()
+    for name in ("SKELETON_NODE_ID", "SKELETON_INSTANCE_DB"):
+        with pytest.raises(AgentError) as refused:
+            container_config({**variables, name: ""})
+        assert refused.value.details == {"variable": name}
 
 
 def test_a_follower_has_no_owner_and_coordinates_with_its_own_role(tmp_path):

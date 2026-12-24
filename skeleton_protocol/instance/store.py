@@ -28,6 +28,9 @@ _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS change_log ("
     " id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, action TEXT NOT NULL,"
     " source TEXT NOT NULL, changed_at TEXT NOT NULL)",
+    # The revision of the replicated configuration this copy holds (#1528). Additive and optional: an
+    # older release ignores it, so the version stays the same.
+    "CREATE TABLE IF NOT EXISTS replica (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL)",
     # Version 3 (#674): the administrative maintenance table of version 2 (#446) is gone.
     "DROP TABLE IF EXISTS maintenance",
 )
@@ -150,6 +153,46 @@ class InstanceStore:
                 )
             connection.execute("COMMIT")
         return bool(removed)
+
+    def replica_revision(self) -> int:
+        """The revision this copy holds in ``replicated`` mode (#1528); 0 before the first one."""
+        if not self.exists():
+            return 0
+        with closing(self._connect(create=False)) as connection:
+            try:
+                row = connection.execute("SELECT revision FROM replica WHERE id = 1").fetchone()
+            except sqlite3.OperationalError:
+                return 0
+        return int(row[0]) if row else 0
+
+    def replace_all(self, values: dict[str, tuple[str, bool]], *, revision: int, source: str) -> None:
+        """Become the copy of ``revision``: every setting and its number in one transaction (#1528).
+
+        A reader sees the previous copy or the new one, never a mix. The change log gets one row.
+        """
+        self.initialize()
+        with closing(self._connect(create=False)) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                moment = _now()
+                connection.execute("DELETE FROM setting")
+                connection.executemany(
+                    "INSERT INTO setting (key, value, secret, updated_at) VALUES (?, ?, ?, ?)",
+                    [(key, value, int(secret), moment) for key, (value, secret) in sorted(values.items())],
+                )
+                connection.execute(
+                    "INSERT INTO replica (id, revision) VALUES (1, ?)"
+                    " ON CONFLICT(id) DO UPDATE SET revision = excluded.revision",
+                    (revision,),
+                )
+                connection.execute(
+                    "INSERT INTO change_log (key, action, source, changed_at) VALUES (?, ?, ?, ?)",
+                    ("*", f"revision-{revision}", source, moment),
+                )
+                connection.execute("COMMIT")
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
 
     def log_change(self, key: str, action: str, source: str) -> None:
         """A change-log row without any value (an export, #673)."""
