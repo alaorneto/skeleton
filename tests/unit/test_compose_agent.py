@@ -1,7 +1,7 @@
-"""Both Compose files run the deployment agent (#654): read as text, without Docker.
+"""Every Compose file runs the deployment agent (#654): read as text, without Docker.
 
 The rendered configuration is checked again by the CI (``docker compose config``) and the stack
-itself by the "Stack Compose em dois nós" job (#685).
+itself by the "Stack Compose em dois nós" (#685) and "Stack de um nó pelo setup" (#1520) jobs.
 """
 
 import re
@@ -10,7 +10,9 @@ import pytest
 
 from tests.unit.test_deploy_hardening import ROOT, compose_blocks
 
-FILES = ("compose.yaml", "compose.sandbox.yaml")
+FILES = ("compose.yaml", "compose.sandbox.yaml", "compose.standalone.yaml")
+# One node with its own PostgreSQL and Redis, configured by the setup.
+SINGLE = ("compose.sandbox.yaml", "compose.standalone.yaml")
 APPLICATION = ("web", "worker", "scheduler")
 LAUNCHER = (
     '["python", "-m", "deployment_agent.launcher", "--service", "{service}", "--control", "/control/services", '
@@ -26,7 +28,7 @@ def test_the_agent_is_the_only_service_with_the_owner_and_nobody_mounts_the_dock
     assert not {"migrate", "migrator"} & set(services)  # The agent migrates (#652).
     owners = [service for service, block in services.items() if "MIGRATION_DATABASE_URL" in block]
     assert owners == ["agent"]
-    if name == "compose.sandbox.yaml":
+    if name in SINGLE:
         assert "SKELETON_MIGRATION_DATABASE_URL: postgres://skeleton_owner:" in services["agent"]
     else:  # The HA node (#685): the owner URL only on a candidate node, given by the operator.
         assert "SKELETON_MIGRATION_DATABASE_URL: ${SKELETON_MIGRATION_DATABASE_URL:-}" in services["agent"]
@@ -45,7 +47,7 @@ def test_the_application_services_run_the_active_release_through_the_launcher(na
         assert "build: ." in services[service]  # The runtime image, which carries the launcher.
     volumes = top["x-app-volumes"]
     assert "  - releases:/releases:ro\n" in volumes and "  - control:/control:ro\n" in volumes
-    files = "  - files:/files\n" if name == "compose.sandbox.yaml" else "  - ${SKELETON_FILES_SOURCE:-files}:/files\n"
+    files = "  - files:/files\n" if name in SINGLE else "  - ${SKELETON_FILES_SOURCE:-files}:/files\n"
     assert "  - control_state:/control-state\n" in volumes and files in volumes
     environment = top["x-app-environment"]
     for line in (
@@ -63,7 +65,7 @@ def test_the_agent_writes_releases_and_control_and_only_reads_the_launcher_state
     _, services = compose_blocks(name)
     agent = services["agent"]
     assert re.search(r"\n      target: agent\n", agent)
-    state = "agent_state" if name == "compose.sandbox.yaml" else "${SKELETON_AGENT_STATE_SOURCE:-agent_state}"
+    state = "agent_state" if name in SINGLE else "${SKELETON_AGENT_STATE_SOURCE:-agent_state}"
     for mount in ("agent_private:/agent/private", f"{state}:/agent/state", "releases:/releases", "control:/control"):
         assert f"      - {mount}\n" in agent, mount
     assert "      - control_state:/control-state:ro\n" in agent
@@ -78,22 +80,24 @@ def test_the_agent_writes_releases_and_control_and_only_reads_the_launcher_state
     assert "SKELETON_AGENT_SOURCE: ${SKELETON_AGENT_SOURCE:-alaorneto/skeleton}" in agent
 
 
-def test_everything_is_on_in_both_files():
+def test_everything_is_on_in_every_file():
     sandbox, _ = compose_blocks("compose.sandbox.yaml")
     assert "  SKELETON_BUNDLED_APPS: calendar,ledger\n" in sandbox["x-features"]
     assert '  SKELETON_ENABLE_EXAMPLE_APP: "true"\n' in sandbox["x-features"]
     assert '  SKELETON_BILLING_ENABLED: "true"\n' in sandbox["x-features"]
-    local, _ = compose_blocks("compose.yaml")
-    assert "  SKELETON_BUNDLED_APPS: ${SKELETON_BUNDLED_APPS-calendar,ledger,helpcenter}\n" in local["x-features"]
-    assert "  SKELETON_ENABLE_EXAMPLE_APP: ${SKELETON_ENABLE_EXAMPLE_APP:-true}\n" in local["x-features"]
-    assert "  SKELETON_BILLING_ENABLED: ${SKELETON_BILLING_ENABLED:-true}\n" in local["x-features"]
-    for name in ("compose.yaml", "compose.sandbox.yaml"):
+    # Production, on one node or on many: the same defaults, each turned off by its variable.
+    for name in ("compose.yaml", "compose.standalone.yaml"):
+        features = compose_blocks(name)[0]["x-features"]
+        assert "  SKELETON_BUNDLED_APPS: ${SKELETON_BUNDLED_APPS-calendar,ledger,helpcenter}\n" in features
+        assert "  SKELETON_ENABLE_EXAMPLE_APP: ${SKELETON_ENABLE_EXAMPLE_APP:-true}\n" in features
+        assert "  SKELETON_BILLING_ENABLED: ${SKELETON_BILLING_ENABLED:-true}\n" in features
+    for name in FILES:
         top, services = compose_blocks(name)
         assert "  <<: *features\n" in top["x-app-environment"]
         assert "      <<: *features\n" in services["agent"]
 
 
-def test_the_production_file_is_an_application_node_of_a_cluster():
+def test_compose_yaml_is_an_application_node_of_a_cluster():
     """#685: no PostgreSQL nor Redis, cluster mode, the launcher waits for the agent."""
     top, services = compose_blocks("compose.yaml")
     assert not {"postgres", "redis"} & set(services)
@@ -119,6 +123,65 @@ def test_the_production_file_is_an_application_node_of_a_cluster():
     sandbox, sandbox_services = compose_blocks("compose.sandbox.yaml")
     assert {"postgres", "redis"} <= set(sandbox_services)  # The sandbox keeps everything (#685).
     assert "SKELETON_INSTANCE_MODE" not in sandbox["x-app-environment"]
+
+
+def test_the_standalone_file_is_configured_by_the_setup_behind_a_proxy():
+    """#1520: the default production installation, one node, no environment file made by hand."""
+    text = (ROOT / "compose.standalone.yaml").read_text(encoding="utf-8")
+    top, services = compose_blocks("compose.standalone.yaml")
+    assert set(services) == {"postgres", "redis", "agent", *APPLICATION}
+    # Standalone mode is the default of the core: in cluster mode the setup never opens.
+    for gone in ("SKELETON_INSTANCE_MODE", "SKELETON_NODE_ID", "env_file:", "--wait-for-agent", "SANDBOX_HOST"):
+        assert gone not in text, gone
+    assert "  SKELETON_INSTANCE_DB: /instance/instance.sqlite3\n" in top["x-app-environment"]
+    web = services["web"]
+    host = "${SKELETON_PUBLIC_HOST:?Define the public host of the instance}"
+    for line in (
+        "SKELETON_SETUP_RESTART: exit\n",
+        f"SKELETON_SETUP_ALLOWED_HOSTS: {host},localhost\n",
+        'SKELETON_SETUP_SECURE_COOKIES: "true"\n',
+        'SKELETON_SETUP_TRUST_PROXY: "true"\n',
+        'SKELETON_REQUIRE_ADMIN_MFA: "true"\n',
+    ):
+        assert f"      {line}" in web, line
+    assert f"      SKELETON_PUBLIC_HOST: {host}\n" in services["agent"]
+    # Nothing on the host: the proxy reaches web by the project's network, nobody reaches the data.
+    assert not [service for service, block in services.items() if "    ports:" in block]
+
+
+def test_a_single_node_keeps_its_agent_when_it_joins_a_cluster():
+    """#1520: both production files under one project name share the volumes the node must not lose."""
+    kept = {"files", "agent_private", "agent_code", "agent_state", "releases", "control", "control_state"}
+    names = {
+        name: set(re.findall(r"^  (\w+):", compose_blocks(name)[0]["volumes"], re.MULTILINE))
+        for name in ("compose.yaml", "compose.standalone.yaml")
+    }
+    assert names["compose.yaml"] == kept
+    assert names["compose.standalone.yaml"] == kept | {"instance", "postgres_data"}
+
+
+def test_a_cluster_node_reads_the_private_authority_of_the_data_server():
+    """#1520: verify-full needs the CA inside every container of the node; /dev/null without one."""
+    top, services = compose_blocks("compose.yaml")
+    mount = "- ${SKELETON_CA_FILE:-/dev/null}:/etc/skeleton/ca.crt:ro\n"
+    assert mount in top["x-app-volumes"] and mount in services["agent"]
+
+
+def test_the_optional_proxy_is_hardened_and_is_the_only_one_on_the_host():
+    top, services = compose_blocks("compose.proxy.yaml")
+    assert set(services) == {"proxy"}
+    proxy = services["proxy"]
+    assert re.search(r"image: caddy:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}\n", proxy)
+    assert '"--from", "${SKELETON_PUBLIC_HOST:?' in proxy and '"--to", "web:8000"' in proxy
+    for line in (
+        "read_only: true",
+        'cap_drop: ["ALL"]',
+        'cap_add: ["NET_BIND_SERVICE"]',
+        'security_opt: ["no-new-privileges:true"]',
+        "- proxy_data:/data",
+    ):
+        assert line in proxy, line
+    assert "web: {condition: service_healthy}" not in proxy  # It shows the maintenance page too (#1003).
 
 
 def test_the_images_create_the_volume_mount_points_for_the_service_user():

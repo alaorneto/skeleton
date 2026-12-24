@@ -22,7 +22,8 @@ BUNDLED_APPS: dict[str, str] = {
 }
 # name -> app label, and the frozen schema snapshot shipped in the wheel (relative to skeleton/),
 # used when the app is opted out after migrating (SKELETON_BUNDLED_RETAINED, #67).
-# The help center has no tables, hence no snapshot.
+# Every name of the map has one, a tableless app included (the help center, #1518): without it
+# the app could never be opted out.
 BUNDLED_LABELS: dict[str, str] = {
     "calendar": "skeleton_calendar",
     "ledger": "skeleton_ledger",
@@ -32,6 +33,7 @@ BUNDLED_LABELS: dict[str, str] = {
 BUNDLED_SNAPSHOTS: dict[str, str] = {
     "calendar": "contrib/calendar/retained_schema.json",
     "ledger": "contrib/ledger/retained_schema.json",
+    "helpcenter": "contrib/helpcenter/retained_schema.json",
     "support": "contrib/support/retained_schema.json",
 }
 # name -> stable app_id of the manifest shipped in skeleton/contrib/<package>/manifest.json (#254).

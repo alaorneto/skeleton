@@ -1,0 +1,235 @@
+# A whole Skeleton instance on one server (#1520): the default production installation. See
+# docs/deployment.md, "Instalar em produção". One node with everything it needs (deployment agent, web,
+# worker, scheduler, PostgreSQL and Redis), configured by the setup screen at /setup/: the
+# configuration lives encrypted in the "instance" volume, so no environment file is made by hand.
+#
+#   docker compose -p <instance> --env-file /srv/skeleton/<instance>.env -f compose.standalone.yaml up -d --build
+#
+# More nodes are a later, optional step: this node becomes the first node of a cluster under the same
+# project name, with compose.yaml and a data server (docs/high-availability.md, "Crescer de um nó para
+# vários"). The volumes of the agent, the releases and the files have the same names in both files for
+# that reason: never rename one of them here alone.
+#
+# Like every deployment, it runs the deployment agent (#649): the agent installs a published core
+# release on its first start and every update after that; web, worker and scheduler run the agent's
+# active release through the launcher (#651). No service mounts the Docker socket. This file lives at
+# the repository root so every build context is "." whichever directory a panel resolves paths against.
+#
+# Required variables (a private file, or the environment variables of the panel; never commit values):
+#   SKELETON_PUBLIC_HOST           public host of the instance, e.g. app.example.com
+#   POSTGRES_PASSWORD              PostgreSQL administrator (only the database container uses it)
+#   SKELETON_OWNER_DB_PASSWORD     skeleton_owner: migrations, only in the agent
+#   SKELETON_RUNTIME_DB_PASSWORD   skeleton_runtime: typed in the setup
+#   REDIS_PASSWORD                 Redis requirepass: typed in the setup
+# Use letters and digits only (openssl rand -hex 32): the passwords go into URLs unencoded.
+# Optional: SKELETON_BUNDLED_APPS, SKELETON_ENABLE_EXAMPLE_APP and SKELETON_BILLING_ENABLED (below),
+# SKELETON_WEB_WORKERS/THREADS, REDIS_MAXMEMORY, SKELETON_CORE_VERSION (the release of the first start;
+# default the newest published), SKELETON_AGENT_RELEASE_FILE and, for a fork, SKELETON_AGENT_SOURCE,
+# SKELETON_AGENT_PUBLISHER and SKELETON_AGENT_PUBLISHER_KEY.
+#
+# No service publishes a host port. A TLS proxy must reach web on 8000 and replace X-Forwarded-Proto and
+# X-Forwarded-For: the panel's own (Coolify) or the one of compose.proxy.yaml on a server without a panel.
+# PostgreSQL and Redis are reached only by the services of this project.
+
+# Application services run like those of compose.yaml (#318): no capabilities, no privilege
+# gain, read-only root; writable are the instance, files and launcher state volumes and /tmp.
+x-hardened: &hardened
+  read_only: true
+  tmpfs:
+    - /tmp:size=512m,mode=1777
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+
+# The same switches and defaults as compose.yaml (#649); each can be turned off by its variable.
+x-features: &features
+  SKELETON_BUNDLED_APPS: ${SKELETON_BUNDLED_APPS-calendar,ledger,helpcenter}
+  SKELETON_ENABLE_EXAMPLE_APP: ${SKELETON_ENABLE_EXAMPLE_APP:-true}
+  SKELETON_BILLING_ENABLED: ${SKELETON_BILLING_ENABLED:-true}
+
+x-app-environment: &app-environment
+  <<: *features
+  DJANGO_SETTINGS_MODULE: config.settings.production
+  # Bootstrap only: the configuration itself lives in the instance volume (#143, #146).
+  SKELETON_INSTANCE_DB: /instance/instance.sqlite3
+  SKELETON_INSTANCE_KEY_FILE: /instance/keys/master.key
+  SKELETON_FILES_ROOT: /files
+  # The launcher's own code; the release it starts gets the release's paths instead.
+  PYTHONPATH: /opt/launcher
+  SKELETON_AGENT_SOCKET: /control/agent.sock
+  SKELETON_AGENT_TOKEN_FILE: /control/agent.token
+  SKELETON_MAINTENANCE_MARKER: /control/maintenance
+  # The agent migrated the schema: the setup only confirms it, never asks for the owner (#652).
+  SKELETON_SETUP_SCHEMA: agent
+
+# What the application services mount: the releases and the agent's control files read-only.
+x-app-volumes: &app-volumes
+  - instance:/instance
+  - files:/files
+  - releases:/releases:ro
+  - control:/control:ro
+  - control_state:/control-state
+
+services:
+  postgres:
+    build:
+      context: .
+      dockerfile: deploy/coolify/postgres.Dockerfile
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: skeleton
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define the PostgreSQL administrator password}
+      # Read by deploy/coolify/postgres-init.sh on the first start of an empty volume only.
+      SKELETON_OWNER_DB_PASSWORD: ${SKELETON_OWNER_DB_PASSWORD:?Define the skeleton_owner password}
+      SKELETON_RUNTIME_DB_PASSWORD: ${SKELETON_RUNTIME_DB_PASSWORD:?Define the skeleton_runtime password}
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:8.12.1@sha256:0bcd6f821eb9c2f05eb90b2442f3dde12785a76d006f57b1c524a2ced486ff96
+    restart: unless-stopped
+    # The password comes from the container environment ($$ escapes Compose interpolation), so it
+    # is not in the rendered command (#318); the entrypoint still drops from root to redis. Bounded
+    # memory as on the data server: volatile-lru evicts only keys with a TTL (#922).
+    command: ["sh", "-c", "exec docker-entrypoint.sh redis-server --requirepass \"$$REDIS_PASSWORD\" --maxmemory \"$$REDIS_MAXMEMORY\" --maxmemory-policy volatile-lru"]
+    environment:
+      REDIS_MAXMEMORY: ${REDIS_MAXMEMORY:-256mb}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Define the Redis password}
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # The deployment agent (#652): writes its configuration once, installs generation 0 from the
+  # signed release (migrating with the owner), then serves the control socket. The owner
+  # credential exists only here, never in web, worker or scheduler.
+  agent:
+    <<: *hardened
+    build:
+      context: .
+      target: agent
+    restart: unless-stopped
+    stop_grace_period: 30m
+    environment:
+      <<: *features
+      SKELETON_RUNTIME_DATABASE_URL: postgres://skeleton_runtime:${SKELETON_RUNTIME_DB_PASSWORD:?Define the skeleton_runtime password}@postgres:5432/skeleton
+      SKELETON_MIGRATION_DATABASE_URL: postgres://skeleton_owner:${SKELETON_OWNER_DB_PASSWORD:?Define the skeleton_owner password}@postgres:5432/skeleton
+      SKELETON_INSTANCE_DB: /instance/instance.sqlite3
+      SKELETON_INSTANCE_KEY_FILE: /instance/keys/master.key
+      SKELETON_PUBLIC_HOST: ${SKELETON_PUBLIC_HOST:?Define the public host of the instance}
+      SKELETON_HEALTH_URL: http://web:8000
+      SKELETON_CORE_VERSION: ${SKELETON_CORE_VERSION:-}
+      SKELETON_AGENT_RELEASE_FILE: ${SKELETON_AGENT_RELEASE_FILE:-}
+      SKELETON_AGENT_SOURCE: ${SKELETON_AGENT_SOURCE:-alaorneto/skeleton}
+      SKELETON_AGENT_PUBLISHER: ${SKELETON_AGENT_PUBLISHER:-skeleton}
+      SKELETON_AGENT_PUBLISHER_KEY: ${SKELETON_AGENT_PUBLISHER_KEY:-/opt/agent/publishers/skeleton.pub.pem}
+    volumes:
+      - agent_private:/agent/private
+      # The agent's own code (#772): agent_root, where it updates itself. It holds the code of the
+      # process with the owner credential: mount it in this service only, never in web, worker or scheduler.
+      - agent_code:/agent/code
+      - agent_state:/agent/state
+      - releases:/releases
+      - control:/control
+      - control_state:/control-state:ro
+      - instance:/instance
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      # Healthy once the first installation is done and the control socket is served.
+      test: ["CMD", "python", "-c", "import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect('/control/agent.sock')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30m
+
+  web:
+    <<: *hardened
+    build: .
+    restart: unless-stopped
+    expose: ["8000"]
+    # Waits for the agent's first release, then runs it; the agent stops and restarts it through
+    # the control files around each update. Unconfigured instance: setup mode, token in the log.
+    stop_grace_period: 45s  # Above the launcher's --grace 30 (#1003).
+    command: ["python", "-m", "deployment_agent.launcher", "--service", "web", "--control", "/control/services", "--state", "/control-state", "--releases-root", "/releases", "--active", "/releases/current", "--maintenance-bind", "0.0.0.0:8000", "--grace", "30", "--", "{venv}/bin/gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "${SKELETON_WEB_WORKERS:-3}", "--threads", "${SKELETON_WEB_THREADS:-4}", "--timeout", "120", "--no-control-socket"]
+    environment:
+      <<: *app-environment
+      # The setup exits the process when it completes; the restart policy brings it back.
+      SKELETON_SETUP_RESTART: exit
+      # localhost is the Host the healthcheck sends in setup mode (skeleton.api.healthcheck, #436);
+      # only the container itself reaches it, the proxy routes by SKELETON_PUBLIC_HOST.
+      SKELETON_SETUP_ALLOWED_HOSTS: ${SKELETON_PUBLIC_HOST:?Define the public host of the instance},localhost
+      SKELETON_SETUP_SECURE_COOKIES: "true"
+      # The proxy terminates TLS and replaces X-Forwarded-Proto; without this the setup sees http://
+      # and refuses the browser's https Origin with a CSRF 403 (#442). Setup mode only.
+      SKELETON_SETUP_TRUST_PROXY: "true"
+      SKELETON_REQUIRE_ADMIN_MFA: "true"
+      # The command above passes them to the active release's Gunicorn, which may be older than this file,
+      # and skeleton.W061 reads them in the container (#1169); each thread is a database connection.
+      SKELETON_WEB_WORKERS: ${SKELETON_WEB_WORKERS:-3}
+      SKELETON_WEB_THREADS: ${SKELETON_WEB_THREADS:-4}
+    volumes: *app-volumes
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      agent: {condition: service_started}
+    healthcheck:
+      # Resolves a Host the instance accepts (setup or normal mode) without starting Django.
+      test: ["CMD", "python", "-m", "skeleton.api.healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # The first start waits for the agent to download and install the release.
+      start_period: 30m
+
+  # Job worker and periodic scheduler (#40): the same release, volumes and environment as web.
+  # Until the setup finishes they exit and the restart policy retries.
+  worker:
+    <<: *hardened
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 330s  # Above the launcher's --grace 300 (#1003).
+    command: ["python", "-m", "deployment_agent.launcher", "--service", "worker", "--control", "/control/services", "--state", "/control-state", "--releases-root", "/releases", "--active", "/releases/current", "--grace", "300", "--", "{python}", "manage.py", "run_worker", "--queues", "default"]
+    environment: *app-environment
+    volumes: *app-volumes
+    depends_on:
+      # Never the web's health (#1003): the web stays stopped during a maintenance.
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      agent: {condition: service_started}
+    healthcheck:
+      # With the paths the launcher gives the release (deployment_agent.launcher.release_environment).
+      test: ["CMD", "sh", "-c", "cd /releases/current && SKELETON_PROJECT_ROOT=$$PWD SKELETON_DEPLOYMENT_INVENTORY=$$PWD/inventory.json PYTHONPATH=$$PWD exec .venv/bin/python manage.py check_jobs --max-lag 900"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+      start_period: 5m
+
+  scheduler:
+    <<: *hardened
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 45s  # Above the launcher's --grace 30 (#1003).
+    command: ["python", "-m", "deployment_agent.launcher", "--service", "scheduler", "--control", "/control/services", "--state", "/control-state", "--releases-root", "/releases", "--active", "/releases/current", "--grace", "30", "--", "{python}", "manage.py", "run_scheduler", "--interval", "30"]
+    environment: *app-environment
+    volumes: *app-volumes
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      agent: {condition: service_started}  # Never the web's health (#1003).
+
+volumes:
+  postgres_data:
+  instance:
+  files:
+  agent_private:
+  agent_code:
+  agent_state:
+  releases:
+  control:
+  control_state:

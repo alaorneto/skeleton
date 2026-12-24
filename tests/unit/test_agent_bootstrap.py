@@ -495,6 +495,32 @@ def test_a_candidate_node_gets_the_cluster_key_and_the_drain_marker(tmp_path):
     assert OWNER in files["migration.env"]
 
 
+def test_a_node_installed_by_the_setup_becomes_the_first_node_of_a_cluster(tmp_path):
+    """#1520: the next start on the same volumes takes the data server and the cluster from compose.yaml."""
+    config_path = started(tmp_path)
+    assert "cluster" not in json.loads(config_path.read_text())
+    owner = OWNER.replace("@db:", "@data.example.test:")
+    variables = environ(
+        tmp_path,
+        SKELETON_NODE_ID="node-one",
+        SKELETON_CLUSTER_PREFERRED="true",
+        SKELETON_INSTANCE_MODE="cluster",
+        SKELETON_RUNTIME_DATABASE_URL=RUNTIME.replace("@db:", "@data.example.test:"),
+        SKELETON_MIGRATION_DATABASE_URL=owner,
+        DJANGO_SECRET_KEY="kept-from-the-setup",
+    )
+    del variables["SKELETON_INSTANCE_DB"]  # compose.yaml mounts no instance volume.
+    assert write_container_config(variables) == config_path
+    values = json.loads(config_path.read_text())
+    assert values["cluster"] == {"node_id": "node-one", "role": "candidate", "preferred": True}
+    assert values["drain_marker"]
+    runtime = (config_path.parent / "runtime.env").read_text()
+    assert "@data.example.test:" in runtime and "@db:" not in runtime
+    assert "SKELETON_INSTANCE_MODE=cluster" in runtime and "SKELETON_INSTANCE_DB" not in runtime
+    assert "DJANGO_SECRET_KEY=kept-from-the-setup" in runtime
+    assert owner in (config_path.parent / "migration.env").read_text()
+
+
 def test_a_follower_has_no_owner_and_coordinates_with_its_own_role(tmp_path):
     follower = {
         "SKELETON_NODE_ID": "node-b",

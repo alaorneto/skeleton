@@ -1,0 +1,10 @@
+{
+ "app_label": "skeleton_helpcenter",
+ "format": 1,
+ "impact": {
+  "organizations": 0,
+  "records": 0,
+  "references": []
+ },
+ "tables": []
+}

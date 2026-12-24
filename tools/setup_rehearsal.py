@@ -1,0 +1,216 @@
+"""The single-node installation of the CI (#1520): a person at ``/setup/``, then at the login.
+
+The job "Stack de um nó pelo setup" (``.github/workflows/ci.yml``) brings up ``compose.standalone.yaml``
+with the proxy of ``compose.proxy.yaml`` and drives the screens with this script, which has nothing but
+the standard library and the browser of ``tools/upgrade_rehearsal.py`` (cookies, CSRF, redirects). It
+never runs ``manage.py`` nor ``docker exec``: whatever the setup does not do is missing for the operator
+too. The commands:
+
+``setup``
+    Every step of the setup, from the one-time token to the end, then waits for the login page.
+    ``allowed_hosts``, ``public_url`` and the folder of the files are left as the pages suggest them:
+    the suggestions are part of what is tested.
+``enroll``
+    The first login of the administrator and the second factor production demands; prints the secret.
+``login``
+    The same account later, with its second factor: after a restart, or on the nodes of the cluster the
+    instance became, which must read the same keys.
+``update``
+    A release package sent, approved and followed at ``/platform/updates/``; prints the operation (JSON).
+``smtp``
+    A mail server that accepts and discards, for the test message of the e-mail step.
+
+Secrets come from the environment, never from the command line: ``SETUP_TOKEN``, ``REHEARSAL_PASSWORD``,
+``REHEARSAL_TOTP_SECRET``, ``SKELETON_RUNTIME_DB_PASSWORD`` and ``REDIS_PASSWORD``. Not part of the
+core: the core never imports ``tools/``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import html
+import json
+import os
+import re
+import ssl
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+
+if __package__ in (None, ""):  # Run as a file by the CI, like the other tools.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools.upgrade_rehearsal import Browser, operator_update, totp_code, wait_open
+
+OPERATOR = "operator@example.test"
+SECRET_INPUT = re.compile(r"<input\b[^>]*\bid=\"authenticator_secret\"[^>]*>")
+SECRET_VALUE = re.compile(r"\bvalue=\"([A-Z2-7]{16,})\"")
+ACTIVATE = "/accounts/2fa/totp/activate/"
+
+
+def answers(environ: Mapping[str, str]) -> list[tuple[str, dict[str, str]]]:
+    """``(step, what the operator types)`` in the order of the setup; the rest stays as suggested."""
+    password = environ["REHEARSAL_PASSWORD"]
+    return [
+        ("instance", {"trust_proxy": "on"}),
+        (
+            "database",
+            {
+                "db_host": "postgres",
+                "db_port": "5432",
+                "db_name": "skeleton",
+                "db_user": "skeleton_runtime",
+                "db_password": environ["SKELETON_RUNTIME_DB_PASSWORD"],
+            },
+        ),
+        ("schema", {}),  # The agent migrated: this step only confirms, and never asks for the owner.
+        (
+            "email",
+            {
+                "smtp_host": "smtp",
+                "smtp_port": "2525",
+                "smtp_security": "none",
+                "default_from_email": "noreply@example.test",
+                "test_recipient": OPERATOR,
+            },
+        ),
+        ("storage", {"cache_location": "redis://redis:6379/0", "cache_password": environ["REDIS_PASSWORD"]}),
+        (
+            "admin",
+            {
+                "email": OPERATOR,
+                "password1": password,
+                "password2": password,
+                "organization_name": "Primeira organização",
+                "organization_slug": "primeira",
+            },
+        ),
+    ]
+
+
+def said(body: str) -> str:
+    """The text of the page's main part, to explain a refusal; the setup never renders a secret."""
+    main = body[max(body.find("<main"), 0) :]
+    main = re.sub(r"<(script|style|svg|select)\b.*?</\1>", " ", main, flags=re.S)
+    return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", main)).split())[:1500]
+
+
+def run_setup(browser: Browser, environ: Mapping[str, str], *, timeout: float) -> None:
+    browser.get("/")
+    if browser.path != "/setup/":
+        raise SystemExit(f"A new instance did not open the setup: {browser.path} (HTTP {browser.status})")
+    browser.submit(browser.form(field="token"), {"token": environ["SETUP_TOKEN"]})
+    if browser.status != 200:
+        raise SystemExit(f"The token was refused (HTTP {browser.status}): {said(browser.body)}")
+    steps = answers(environ)
+    for index, (name, values) in enumerate(steps):
+        path = f"/setup/{name}/"
+        following = f"/setup/{steps[index + 1][0]}/" if index + 1 < len(steps) else "/setup/finish/"
+        browser.get(path)
+        browser.submit(browser.form(action=path), values)
+        if browser.path != following:
+            raise SystemExit(f"The step {name} did not advance (HTTP {browser.status}): {said(browser.body)}")
+        print(f"setup: {name}")
+    browser.submit(browser.form(action="/setup/finish/"))
+    if browser.status != 200:
+        raise SystemExit(f"The setup did not finish (HTTP {browser.status}): {said(browser.body)}")
+    print("setup: finish")
+    browser.cookies.clear()
+    wait_open(browser, timeout=timeout)  # The process leaves and the restart policy brings it back.
+    browser.get("/setup/")
+    if browser.status != 404:
+        raise SystemExit(f"The setup still answers after it finished (HTTP {browser.status})")
+
+
+def enroll(browser: Browser, email: str, password: str) -> str:
+    """Log in for the first time and activate the authenticator; the secret, for the next logins."""
+    browser.get("/accounts/login/")
+    browser.submit(browser.form(field="password"), {"login": email, "password": password})
+    if "/accounts/login/" in browser.path:
+        raise SystemExit(f"The login was refused: {said(browser.body)}")
+    browser.get(ACTIVATE)
+    if "/accounts/reauthenticate/" in browser.path:  # The password once more before a security change.
+        browser.submit(browser.form(field="password"), {"password": password})
+    field = SECRET_INPUT.search(browser.body)
+    secret = SECRET_VALUE.search(field.group(0)) if field else None
+    if secret is None:
+        raise SystemExit(f"No authenticator secret at {browser.path} (HTTP {browser.status})")
+    browser.submit(browser.form(action=ACTIVATE), {"code": totp_code(secret.group(1))})
+    if browser.path == ACTIVATE:
+        raise SystemExit(f"The authenticator was not activated: {said(browser.body)}")
+    return secret.group(1)
+
+
+def signed_in(browser: Browser) -> None:
+    """The administration and the updates open: the session, the account and the second factor are good."""
+    for page in ("/platform/", "/platform/updates/"):
+        browser.get(page)
+        if browser.status != 200 or not browser.path.startswith(page):
+            raise SystemExit(f"{page} did not open: {browser.path} (HTTP {browser.status})")
+
+
+async def _mail(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def reply(line: str) -> None:
+        writer.write(line.encode("ascii") + b"\r\n")
+        await writer.drain()
+
+    await reply("220 rehearsal")
+    try:
+        while line := await reader.readline():
+            verb = line[:4].strip().upper()
+            if verb == b"DATA":
+                await reply("354 go on")
+                while (await reader.readline()) not in (b".\r\n", b""):
+                    pass
+                await reply("250 discarded")
+            elif verb == b"QUIT":
+                await reply("221 bye")
+                break
+            else:
+                await reply("250 ok")
+    except ConnectionError:
+        pass
+    finally:
+        writer.close()
+
+
+async def _serve_mail(port: int) -> None:
+    server = await asyncio.start_server(_mail, "0.0.0.0", port)  # noqa: S104 - a disposable container of the CI
+    async with server:
+        await server.serve_forever()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="setup_rehearsal")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("setup", "enroll", "login", "update"):
+        command = commands.add_parser(name)
+        command.add_argument("--url", required=True)
+        command.add_argument("--host", required=True)
+        command.add_argument("--cafile", help="The authority of the proxy's certificate")
+        command.add_argument("--timeout", type=float, default=300.0)
+    commands.choices["update"].add_argument("package", type=Path)
+    commands.add_parser("smtp").add_argument("--port", type=int, default=2525)
+    options = parser.parse_args(argv)
+    if options.command == "smtp":
+        asyncio.run(_serve_mail(options.port))
+        return 0
+    context = ssl.create_default_context(cafile=options.cafile) if options.cafile else None
+    browser = Browser(options.url, host=options.host, context=context)
+    if options.command == "setup":
+        run_setup(browser, os.environ, timeout=options.timeout)
+        return 0
+    wait_open(browser, timeout=options.timeout)
+    if options.command == "enroll":
+        print(enroll(browser, OPERATOR, os.environ["REHEARSAL_PASSWORD"]))
+    else:
+        browser.login(OPERATOR, os.environ["REHEARSAL_PASSWORD"], os.environ["REHEARSAL_TOTP_SECRET"])
+    signed_in(browser)
+    if options.command == "update":
+        print(json.dumps(operator_update(browser, options.package, timeout=options.timeout)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

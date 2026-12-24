@@ -16,9 +16,9 @@ Antes de operar, leia [apps, pacotes e deployment](concepts.md#apps-pacotes-e-de
 | Migrator | Processo temporário que o agente executa com o perfil `migration` e a credencial owner para aplicar migrations. Não é uma terceira role nem um worker web. |
 | Operador/agente | O serviço `agent` dos arquivos Compose, que prepara releases, migra e coordena manutenções, e o operador que o conduz pela tela de atualizações ou por `docker compose`. Só o `agent` tem a credencial owner; nenhum container tem o socket Docker, e nada disso chega ao processo web. |
 
-**Todo deployment roda o agente, sempre em container.** A única instalação suportada são os arquivos Compose do repositório: `compose.yaml` como nó de aplicação e `compose.sandbox.yaml` para avaliação. O serviço `agent` instala o release publicado na [primeira partida](#primeira-partida-pelo-agente-containers) e controla `web`, `worker` e `scheduler` [sem o socket Docker](#serviços-em-containers-sem-socket-docker). Apenas releases publicados e assinados chegam à instalação, e o operador [escolhe a versão do core](updates.md#atualizar-pelo-github) com uma confirmação por passo. Somente o desenvolvimento local (`runserver`, [README](../README.md)) dispensa o agente.
+**Todo deployment roda o agente, sempre em container.** A única instalação suportada são os arquivos Compose do repositório: `compose.standalone.yaml` como [instalação padrão de produção](#instalar-em-produção-1520), em um nó, `compose.yaml` como nó de aplicação de um cluster e `compose.sandbox.yaml` para avaliação. O serviço `agent` instala o release publicado na [primeira partida](#primeira-partida-pelo-agente-containers) e controla `web`, `worker` e `scheduler` [sem o socket Docker](#serviços-em-containers-sem-socket-docker). Apenas releases publicados e assinados chegam à instalação, e o operador [escolhe a versão do core](updates.md#atualizar-pelo-github) com uma confirmação por passo. Somente o desenvolvimento local (`runserver`, [README](../README.md)) dispensa o agente.
 
-**Instalações fora dos containers não são mais suportadas (#932).** O agente no host, com virtualenv próprio, units de serviço e hooks de linha de comando, deixou de existir: o `agent.json` aceita só o backend `directory` com `service_control` (o backend `compose` é recusado com `unsupported_backend`; sem `service_control`, `missing_service_control`), e o subcomando `agent-install` saiu. Leve uma instalação dessas para os containers pelo roteiro "Migrar de um host só para HA" de [alta disponibilidade](high-availability.md#roteiros): dump e restore do banco, `manage.py instance export-env`, cópia dos anexos e o primeiro nó do `compose.yaml` com a configuração exportada.
+**Instalações fora dos containers não são mais suportadas (#932).** O agente no host, com virtualenv próprio, units de serviço e hooks de linha de comando, deixou de existir: o `agent.json` aceita só o backend `directory` com `service_control` (o backend `compose` é recusado com `unsupported_backend`; sem `service_control`, `missing_service_control`), e o subcomando `agent-install` saiu. Leve uma instalação dessas para os containers pelo roteiro "Trazer uma instalação de fora dos containers" de [alta disponibilidade](high-availability.md#roteiros): dump e restore do banco, `manage.py instance export-env`, cópia dos anexos e o primeiro nó do `compose.yaml` com a configuração exportada.
 
 **Ordem segura:** provisione serviços e segredos → crie roles e schema → aplique migrations como owner → valide como runtime → inicie o processo web → confirme saúde e comportamento. Um check executado como owner não comprova o isolamento do processo web.
 
@@ -50,6 +50,86 @@ Após as migrations e antes de abrir tráfego, o agente executa `check_applicati
 # Depois de migrations owner, no ambiente com somente DATABASE_URL runtime:
 DJANGO_SETTINGS_MODULE=config.settings.production .venv/bin/python manage.py check_application_configuration
 ```
+
+## Instalar em produção (#1520)
+
+A instalação padrão de produção é **um servidor com um nó**, configurado pela tela de setup. O `compose.standalone.yaml` da raiz traz tudo o que ele precisa: o agente de deployment, `web`, `worker`, `scheduler`, PostgreSQL e Redis. Não há arquivo de configuração para montar à mão nem comando para criar o administrador. Mais nós são um passo **posterior e opcional**: quando um servidor só não bastar, [a mesma instância cresce](high-availability.md#roteiros), sem refazer o setup.
+
+Um nó só não é alta disponibilidade: se o servidor cair, o sistema fica fora do ar até ele voltar ou até o [backup ser restaurado](backup-recovery.md#um-nó-perda-do-servidor) em outro.
+
+| Arquivo | Para quê |
+|---|---|
+| `compose.standalone.yaml` | Produção em um nó. O padrão |
+| `compose.proxy.yaml` | O proxy de TLS (Caddy) de um servidor sem painel, somado ao arquivo acima |
+| `compose.yaml` | Um nó de aplicação de um cluster, com o [servidor de dados](#provisionamento-postgresql) à parte. Só ao crescer |
+| `compose.sandbox.yaml` | Avaliação e dados de teste no Coolify ([sandbox](#sandbox-no-coolify-369)) |
+
+**Antes de começar:** um servidor Linux com Docker e Compose v2 (ou com o Coolify), um registro DNS do endereço público apontando para ele, e um servidor SMTP, que o setup testa com uma mensagem de verdade.
+
+### Variáveis da instalação
+
+Guarde-as no cofre de segredos: a [recuperação](backup-recovery.md) precisa dos mesmos valores. Gere cada senha com `openssl rand -hex 32`, só letras e dígitos, porque elas entram em URLs sem codificação.
+
+| Variável | Uso |
+|---|---|
+| `SKELETON_PUBLIC_HOST` | Endereço público, sem esquema: `app.example.com` |
+| `POSTGRES_PASSWORD` | Administrador do PostgreSQL; só o container do banco a recebe |
+| `SKELETON_OWNER_DB_PASSWORD` | Role owner; só o `agent` e o init do banco a recebem |
+| `SKELETON_RUNTIME_DB_PASSWORD` | Role runtime; digitada no setup |
+| `REDIS_PASSWORD` | Senha do Redis; digitada no setup |
+
+Opcionais: `SKELETON_BUNDLED_APPS` (padrão `calendar,ledger,helpcenter`; vazia, nenhuma), `SKELETON_ENABLE_EXAMPLE_APP` e `SKELETON_BILLING_ENABLED` (padrão `true`), as mesmas do `compose.yaml`; `SKELETON_WEB_WORKERS` e `SKELETON_WEB_THREADS` ([workers e threads](#workers-e-threads-do-web-1169)); `REDIS_MAXMEMORY` (padrão `256mb`); e `SKELETON_CORE_VERSION`, a versão da primeira partida (padrão a mais nova publicada). Decida as apps **antes** da primeira partida: numa instalação de produção, comece com `SKELETON_ENABLE_EXAMPLE_APP=false`, porque a app de exemplo existe para quem desenvolve.
+
+### Sem painel
+
+```sh
+git clone --branch <vX.Y.Z> https://github.com/alaorneto/skeleton.git /srv/skeleton/source   # a tag da última release
+install -m 600 /dev/null /srv/skeleton/<instância>.env                                      # preencha com as variáveis acima
+cd /srv/skeleton/source
+docker compose -p <instância> --env-file /srv/skeleton/<instância>.env \
+  -f compose.standalone.yaml -f compose.proxy.yaml up -d --build
+```
+
+O `compose.proxy.yaml` põe um Caddy nas portas 80 e 443, que emite e renova sozinho o certificado de `SKELETON_PUBLIC_HOST`. Para isso o endereço precisa resolver para o servidor e as duas portas precisam estar abertas. Se o servidor já tem um proxy, deixe esse arquivo de fora e leve o proxy à rede do projeto, até `web:8000`; ele precisa repassar o `Host` original e **substituir** `X-Forwarded-Proto` e `X-Forwarded-For`. Subdomínios de organização e domínios próprios também pedem um proxy configurado para eles, porque este só atende `SKELETON_PUBLIC_HOST` ([endereços de organização](#endereços-de-organização-477)).
+
+O nome do projeto (`-p`) identifica os volumes. Use sempre o mesmo, inclusive ao crescer.
+
+### Com o Coolify
+
+1. No environment do projeto, *+ New* → *Public Repository*, com *Build Pack* `Docker Compose`, *Base Directory* `/` e *Docker Compose Location* `/compose.standalone.yaml`. Use o branch [`sandbox`](#o-branch-sandbox), que apesar do nome sempre aponta para a última versão final publicada; nunca a `main`.
+2. Cadastre as variáveis na aba *Environment Variables*.
+3. Na configuração do serviço `web`, informe o domínio `https://<SKELETON_PUBLIC_HOST>:8000`. O sufixo é a porta do container, não uma porta pública. O proxy do Coolify emite o certificado; não use o `compose.proxy.yaml`.
+4. *Deploy*.
+
+### Primeiro acesso
+
+Na primeira partida, o `agent` instala o release publicado e cria o schema, e o `web` abre o setup. O token de uso único sai no log do `web` (no Coolify, na aba de logs do serviço):
+
+```sh
+docker compose -p <instância> logs web | grep 'primeiro acesso'
+```
+
+Abra `https://<SKELETON_PUBLIC_HOST>/setup/` e siga as [seis etapas](#primeira-instalação-pelo-setup-146):
+
+| Etapa | O que informar |
+|---|---|
+| Instância | O endereço e a URL pública já vêm preenchidos. Marque **Há um proxy reverso na frente recebendo o HTTPS** |
+| Banco | Servidor `postgres`, porta `5432`, banco `skeleton`, usuário `skeleton_runtime` e a senha `SKELETON_RUNTIME_DB_PASSWORD` |
+| Tabelas do banco | Nada: o agente já migrou, e a senha da role owner nunca é pedida |
+| E-mail | O seu servidor SMTP |
+| Cache e arquivos | `redis://redis:6379/0` e a senha `REDIS_PASSWORD`; anexos na pasta `/files`, já sugerida |
+| Administrador | A primeira conta e a primeira organização |
+
+Ao concluir, o `web` reinicia sozinho em modo normal. Entre com a conta criada e ative o segundo fator, exigido de administradores. Em seguida, [exporte a configuração](backup-recovery.md#configuração-da-instância) para o cofre e agende o [backup](backup-recovery.md#backup-de-um-nó).
+
+*Resultado esperado:* `https://<SKELETON_PUBLIC_HOST>/health/ready/` responde `200`, `/setup/` responde `404`, e `docker compose ps` mostra `agent`, `web` e `worker` saudáveis. *Se falhar:* com o `agent` parado antes do setup, o motivo está no log dele (`initial_release_unavailable` indica que o servidor não alcança o GitHub). Um erro 403 ao enviar o token indica que o proxy não informa `X-Forwarded-Proto: https`. Se o certificado não sair, confira o DNS e as portas 80 e 443 e leia o log do `proxy`.
+
+### Depois de instalado
+
+- **Atualizações e aplicativos:** por `/platform/updates/` ([atualizações](updates.md)). Refazer o `up` ou o *Deploy* só reconstrói as imagens do agente e do runtime; o release ativo e a configuração continuam nos volumes. Para renovar as imagens, avance o checkout para a tag da versão instalada e repita o comando.
+- **Configuração:** por `/platform/instance/` ([alterar depois do setup](#alterar-a-configuração-depois-do-setup-147)).
+- **Senhas do banco:** o init do PostgreSQL só roda com o volume vazio. Para trocar uma senha, use `ALTER ROLE` no banco, atualize a variável e a configuração da instância e recrie os serviços.
+- **Mais nós:** [crescer de um nó para vários](high-availability.md#roteiros).
 
 ## Settings e serviços
 
@@ -186,18 +266,18 @@ Toda alteração registra no `change_log` do SQLite (chave, ação e `platform:<
 
 **Containers e imagem Docker.** A imagem utiliza Python 3.14-slim fixado por patch e digest multiarquitetura em ambos os Dockerfiles (atualizados via Dependabot), bibliotecas XML/xmlsec, Pango, HarfBuzz e as fontes dos [documentos](documents.md), usuário não-root e Gunicorn WSGI. O contexto de build exclui `var/` (SQLite, chave mestra e PostgreSQL local), `.private/`, `.sso-fixtures/` e quaisquer arquivos `*.sqlite3`, `*.pem` e `*.key` em qualquer profundidade. Nenhum estágio copia o contexto inteiro em camada: `project-assets` lê `templates/` via bind mount, exigindo BuildKit (padrão desde o Docker 23; o builder legado falha em `RUN --mount`). `collectstatic` roda no build, WhiteNoise vem após `SecurityMiddleware`, produção utiliza `CompressedManifestStaticFilesStorage` com `STATIC_ROOT=staticfiles` (que grava `.gz` e, com o extra `whitenoise[brotli]` das dependências, `.br`; o WhiteNoise entrega Brotli a quem envia `Accept-Encoding: br` e gzip aos demais, [#1225](https://github.com/alaorneto/skeleton/issues/1225)), e desenvolvimento usa `runserver`/`staticfiles`. Nunca dispare migrations automaticamente na partida de cada worker.
 
-**Nó de aplicação (`compose.yaml`).** O `compose.yaml` da raiz representa **um nó de aplicação** em alta disponibilidade — contendo o agente de deployment e os serviços `web`, `worker` e `scheduler`, sem PostgreSQL nem Redis, que rodam no [servidor de dados](#provisionamento-postgresql) (`deploy/data-server/compose.yaml`, um projeto por instância). Cada nó executa esse arquivo como projeto independente atrás de um balanceador que sonda `/health/ready/` (guia completo em [alta disponibilidade](high-availability.md)). Para avaliação em host único com PostgreSQL e Redis integrados, utilize `compose.sandbox.yaml`. Nenhum serviço monta o socket Docker, e a credencial owner existe apenas no serviço `agent` de nós candidatos.
+**Nó de aplicação de um cluster (`compose.yaml`).** Uma instalação nova começa em [um nó, pelo setup](#instalar-em-produção-1520), e só chega a este arquivo quando precisa de mais nós. O `compose.yaml` da raiz representa **um nó de aplicação** em alta disponibilidade — contendo o agente de deployment e os serviços `web`, `worker` e `scheduler`, sem PostgreSQL nem Redis, que rodam no [servidor de dados](#provisionamento-postgresql) (`deploy/data-server/compose.yaml`, um projeto por instância). Cada nó executa esse arquivo como projeto independente atrás de um balanceador que sonda `/health/ready/` (guia completo em [alta disponibilidade](high-availability.md)). Nenhum serviço monta o socket Docker, e a credencial owner existe apenas no serviço `agent` de nós candidatos.
 
 | Serviço | Papel |
 |---|---|
 | `agent` | Imagem do alvo `agent` do `Dockerfile`. Opera como candidato (com `SKELETON_MIGRATION_DATABASE_URL`, apto a virar primário e migrar) ou seguidor (`SKELETON_AGENT_ROLE=follower`, usando `SKELETON_COORDINATION_DATABASE_URL` da role `skeleton_agent` e sem credencial owner — um seguidor que receba a owner falha com `follower_has_owner`). O bootstrap grava o bloco `cluster` em `agent.json` usando `SKELETON_NODE_ID`, `SKELETON_AGENT_ROLE` e `SKELETON_CLUSTER_PREFERRED`, e o marcador de drenagem em `/control/drain`. O agente não publica porta: os nós conversam só pelo PostgreSQL ([barramento](#agente-em-vários-nós-678)). Volumes: `agent_private`, `agent_state` (caminho compartilhado em `SKELETON_AGENT_STATE_SOURCE` quando houver dois ou mais candidatos), `releases`, `control` e `control_state` (somente leitura). |
-| `web`, `worker`, `scheduler` | Imagem de runtime executando o [inicializador](#serviços-em-containers-sem-socket-docker) com `--wait-for-agent`, garantindo que o serviço só suba quando o agente confirmar o release do cluster. Montam `releases` e `control` somente leitura, `control_state` e os anexos (`SKELETON_FILES_SOURCE` compartilhado ou S3 na configuração). Recebem `SKELETON_INSTANCE_MODE=cluster`, `SKELETON_NODE_ID` e `SKELETON_DRAIN_MARKER`. O Gunicorn lê `SKELETON_WEB_WORKERS` (padrão `3`) e `SKELETON_WEB_THREADS` (padrão `4`) pelo [arquivo de configuração do núcleo](#workers-e-threads-do-web-1169). |
+| `web`, `worker`, `scheduler` | Imagem de runtime executando o [inicializador](#serviços-em-containers-sem-socket-docker) com `--wait-for-agent`, garantindo que o serviço só suba quando o agente confirmar o release do cluster. Montam `releases` e `control` somente leitura, `control_state`, a [CA do servidor de dados](#certificado-do-servidor-de-dados) (`SKELETON_CA_FILE`) e os anexos (`SKELETON_FILES_SOURCE` compartilhado ou S3 na configuração). Recebem `SKELETON_INSTANCE_MODE=cluster`, `SKELETON_NODE_ID` e `SKELETON_DRAIN_MARKER`. O Gunicorn lê `SKELETON_WEB_WORKERS` (padrão `3`) e `SKELETON_WEB_THREADS` (padrão `4`) pelo [arquivo de configuração do núcleo](#workers-e-threads-do-web-1169). |
 
 Em modo cluster, todos os nós compartilham a mesma configuração via ambiente: `SKELETON_INSTANCE_ENV_FILE` (obrigatória) aponta para o arquivo privado gerado por `manage.py instance export-env`, carregado via `env_file` por todos os serviços — inclusive pelo agente, que o repassa aos seus perfis. Esse arquivo reúne a URL do banco (com `sslmode=verify-full` até o servidor de dados), o cache com `SKELETON_CACHE_KEY_PREFIX`, o e-mail, as chaves e os anexos (S3 ou `SKELETON_FILES_SHARED=true`). Dimensione o `max_connections` do PostgreSQL para acomodar `nós × (workers × threads do Gunicorn + worker + scheduler) + agente`, ou utilize o PgBouncer do servidor de dados para a role runtime.
 
-1. **Servidor de dados:** suba um projeto `deploy/data-server/compose.yaml` por instância.
-2. **Configuração:** conclua o setup em uma cópia `standalone` (como o sandbox apontado para o servidor de dados) e rode `manage.py instance export-env --output instancia.env`; armazene o arquivo no cofre de segredos e entregue-o a todos os nós.
-3. **Primeiro nó:** suba um candidato com `SKELETON_CLUSTER_PREFERRED=true`. O agente adquire a trava do primário, instala a geração 0 a partir do release publicado (ou `SKELETON_CORE_VERSION`), publica o release do cluster e inicia os serviços. Crie o administrador com `manage.py bootstrap_skeleton` dentro do `web`.
+1. **Instância:** é a que o setup [instalou em um nó](#instalar-em-produção-1520). O roteiro [crescer de um nó para vários](high-availability.md#roteiros) traz os comandos dos passos seguintes.
+2. **Servidor de dados e configuração:** suba um projeto `deploy/data-server/compose.yaml` por instância, leve o banco para ele e exporte a configuração com `manage.py instance export-env`; armazene o arquivo no cofre de segredos e entregue-o a todos os nós.
+3. **Primeiro nó:** a própria instalação existente, com o mesmo nome de projeto, como candidato com `SKELETON_CLUSTER_PREFERRED=true`. O agente adquire a trava do primário, mantém o release ativo e as apps, publica o release do cluster e inicia os serviços. Num volume vazio, ele instala a geração 0 a partir do release publicado (ou `SKELETON_CORE_VERSION`).
 4. **Demais nós:** sobem autonomamente — cada agente confere os pacotes do release ativo do cluster e o recebe do primário pelo barramento antes de liberar os serviços.
 5. **Operação contínua:** atualizações e apps ocorrem por [`/platform/updates/`](updates.md) em qualquer nó (encaminhado ao primário); alterações de configuração são aplicadas atualizando o arquivo de ambiente e executando um reinício em rolagem.
 
@@ -208,11 +288,11 @@ docker compose -p no-a exec agent python -m deployment_agent --config /agent/pri
 
 Ao [retirar uma app first-party com dados](#apps-first-party), declare `SKELETON_BUNDLED_RETAINED` no arquivo de ambiente da instância (`SKELETON_INSTANCE_ENV_FILE`), não no `.env` do projeto: o `compose.yaml` não a repassa de lá. O agente a leva a todos os perfis (`runtime`, `migration` e `build`), para que as fases de uma atualização continuem classificando as tabelas retidas.
 
-O healthcheck do `web` (`python -m skeleton.api.healthcheck`) consulta `/health/live/` localmente sem inicializar o Django, escolhendo o cabeçalho `Host` nesta ordem: `localhost` em modo setup; depois `DJANGO_HEALTH_HOST` (se definido no ambiente ou no SQLite da instância); caso contrário, o primeiro host de `DJANGO_ALLOWED_HOSTS`. Só é necessário definir `DJANGO_HEALTH_HOST` quando o primeiro item da lista não serve como host concreto (por exemplo, um curinga `.example.org`), e o valor escolhido precisa estar na allowlist. No `compose.sandbox.yaml`, o web usa os nomes `postgres` e `redis` da rede Compose; no `compose.yaml`, usa os endereços do servidor de dados (em um único host, `host.docker.internal` alcança o host).
+O healthcheck do `web` (`python -m skeleton.api.healthcheck`) consulta `/health/live/` localmente sem inicializar o Django, escolhendo o cabeçalho `Host` nesta ordem: `localhost` em modo setup; depois `DJANGO_HEALTH_HOST` (se definido no ambiente ou no SQLite da instância); caso contrário, o primeiro host de `DJANGO_ALLOWED_HOSTS`. Só é necessário definir `DJANGO_HEALTH_HOST` quando o primeiro item da lista não serve como host concreto (por exemplo, um curinga `.example.org`), e o valor escolhido precisa estar na allowlist. No `compose.standalone.yaml` e no `compose.sandbox.yaml`, o web usa os nomes `postgres` e `redis` da rede Compose; no `compose.yaml`, usa os endereços do servidor de dados (em um único host, `host.docker.internal` alcança o host).
 
 Por padrão, `SKELETON_BUNDLED_APPS` (`calendar,ledger,helpcenter`), `SKELETON_ENABLE_EXAMPLE_APP` e `SKELETON_BILLING_ENABLED` vêm ligados e podem ser desativados por variável de ambiente; a cobrança ligada não cobra nada sem produtos, preços e conta de provedor configurados.
 
-O `helpcenter` é a app **Suporte**, que desenha o botão Ajuda do cabeçalho. Uma instalação que não define `SKELETON_BUNDLED_APPS` passa a tê-la ao reaplicar este `compose.yaml`; depois do `migrate`, ela é registrada e o job `system.default_apps` a ativa nas organizações. Quem define a variável mantém a própria lista e precisa acrescentar o nome. Para não instalar o Suporte, defina a variável sem `helpcenter` **antes do primeiro `migrate` com ele**: retirá-lo depois ainda não é suportado, porque a app não tem snapshot de retenção e o `check_skeleton_schema` aponta `bundled_divergence`. Para escondê-lo numa instalação que já o tem, desligue a app na plataforma ou na organização.
+O `helpcenter` é a app **Suporte**, que desenha o botão Ajuda do cabeçalho. Uma instalação que não define `SKELETON_BUNDLED_APPS` passa a tê-la ao reaplicar este `compose.yaml`; depois do `migrate`, ela é registrada e o job `system.default_apps` a ativa nas organizações. Quem define a variável mantém a própria lista e precisa acrescentar o nome. Para não instalar o Suporte, defina a variável sem `helpcenter` antes do primeiro `migrate` com ele. Para retirá-lo depois ([retirar o Suporte](#apps-first-party)), além de tirá-lo de `SKELETON_BUNDLED_APPS`, declare `SKELETON_BUNDLED_RETAINED=helpcenter` no arquivo de configuração da instância (`SKELETON_INSTANCE_ENV_FILE`; este `compose.yaml` não repassa essa variável a partir do `.env`), recrie os serviços e rode `docker compose exec web python manage.py sync_bundled_apps`. Só tirar o nome faz o `check_skeleton_schema` apontar `bundled_divergence`. Para escondê-lo numa instalação que já o tem, desligue a app na plataforma ou na organização.
 
 **Endurecimento dos containers.** Os serviços `agent`, `web`, `worker` e `scheduler` herdam o bloco `x-hardened`: `read_only: true`, `cap_drop: ["ALL"]`, `security_opt: ["no-new-privileges:true"]` e um `tmpfs` de 512 MiB em `/tmp` (para uploads de pacotes e anexos e heartbeat do Gunicorn). Apenas volumes montados sem `:ro` e `/tmp` permitem escrita: ao usar `PROMETHEUS_MULTIPROC_DIR`, monte um volume para esse diretório; projetos derivados que escrevam em outros caminhos devem montar seus próprios volumes. Todos os comandos do Gunicorn (imagens e Compose) incluem `--no-control-socket`, pois a partir do Gunicorn 25.1 o socket padrão em `$HOME/.gunicorn/` falha sob raiz somente leitura; o projeto não utiliza `gunicornc`, e o agente controla o web pelo inicializador e pelos [arquivos de controle](#serviços-em-containers-sem-socket-docker). A senha do Redis chega pelo ambiente do container sem figurar no `command` renderizado (`docker compose config`), mantendo o `docker-entrypoint.sh` oficial que reduz privilégios para o usuário `redis`. A app de exemplo acompanha a imagem por padrão; para excluí-la, construa com `docker build --build-arg INCLUDE_EXAMPLES=false .`, mantendo apenas `__init__.py` em `examples/`.
 
@@ -333,6 +413,36 @@ Env dos dois primeiros inclui MIGRATION_DATABASE_URL owner; ambiente web não in
 **Resultado esperado:** migrations e catálogo concluídos pelo owner; os três checks seguintes passam usando a conexão runtime. **Se falhar:** não inicie web nem troque o check para owner para obter sucesso. Corrija o provisionamento ou a infraestrutura indicada e repita a etapa pertinente; não conceda privilégios adicionais ao runtime.
 
 RLS ENABLE/FORCE e policies exatas isolam tenants; ausência de GUC não vê linhas, Membership discovery tem exceção SELECT própria. Flags Django não bypassam RLS. Credencial runtime/SQL injection arbitrária pode chamar set_config; essa é a fronteira de confiança, não defesa contra invasor com DSN. Confira [access-control](access-control.md).
+
+### Certificado do servidor de dados
+
+O `server.crt` e a `server.key` de `DATA_TLS_DIR` protegem o PostgreSQL e o Redis entre o servidor de dados e os nós. **Uma instalação em um nó não precisa deles:** no `compose.standalone.yaml` o banco e o cache só existem na rede interna do projeto. Eles entram quando a instância [cresce](high-availability.md#roteiros).
+
+O certificado vem de uma autoridade (CA) privada, criada por você. Não use o certificado público do site: ele não cobre o nome interno do servidor de dados e venceria a cada poucos meses.
+
+```sh
+# 1. A autoridade, uma vez. Faça numa máquina de confiança; a ca.key vai para o cofre e nunca para um servidor.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+  -subj "/CN=CA dos dados" -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout ca.key -out ca.crt
+
+# 2. O certificado do servidor de dados, com o nome que os nós usam na URL.
+NOME=dados.interno.example
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+  -subj "/CN=$NOME" -keyout server.key -out server.csr
+printf '%s\n' "subjectAltName=DNS:$NOME" "basicConstraints=critical,CA:FALSE" \
+  "keyUsage=critical,digitalSignature" "extendedKeyUsage=serverAuth" \
+  "subjectKeyIdentifier=hash" "authorityKeyIdentifier=keyid" > server.ext
+openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 825 \
+  -extfile server.ext -out server.crt
+chmod 0644 ca.crt
+```
+
+- **No servidor de dados:** ponha `server.crt` e `server.key` em `DATA_TLS_DIR`. Se os nós o alcançam por IP, troque `DNS:$NOME` por `IP:<endereço>`.
+- **Em cada nó:** copie o `ca.crt` para o host e aponte `SKELETON_CA_FILE` para ele. O `compose.yaml` o monta, somente leitura, em `/etc/skeleton/ca.crt` no agente e nos serviços. Nas URLs do banco, use `?sslmode=verify-full&sslrootcert=/etc/skeleton/ca.crt`; em `CACHE_URL`, `?ssl_ca_certs=/etc/skeleton/ca.crt`.
+- **Renovar o certificado:** repita o passo 2 com a mesma CA, troque os dois arquivos e recrie o PostgreSQL e o Redis (`docker compose -p <instância> … up -d --force-recreate postgres redis`), numa janela curta. Os nós não mudam. Anote o vencimento: `openssl x509 -enddate -noout -in server.crt`.
+- **Trocar a CA:** ponha no `ca.crt` dos nós a CA nova junto da antiga, no mesmo arquivo, e recrie os serviços de cada nó. Depois emita o certificado pela nova e, por fim, retire a antiga.
+
+*Resultado esperado:* `openssl verify -CAfile ca.crt server.crt` responde `OK` e os nós conectam com `verify-full`. *Se falhar:* `certificate verify failed` indica que o nó não recebeu a CA certa (confira `SKELETON_CA_FILE`), e uma recusa pelo nome indica que o host da URL não está no `subjectAltName`.
 
 ### Integrações externas das apps (#1200)
 
@@ -531,7 +641,7 @@ Produção sempre exigiu PostgreSQL. Bancos SQLite de desenvolvimento deixam de 
 
 ## Sandbox no Coolify (#369)
 
-Um ambiente de sandbox e testes numa VPS com [Coolify](https://coolify.io). Como todo deployment, ele roda o agente (#649): instala só releases publicados (não segue mais a `main`) e é atualizado pela tela `/platform/updates/`, com manutenção coordenada, backup antes da migration e recuperação. Tudo vem ligado: as apps first-party, a app de exemplo e a cobrança. Use só dados de teste.
+Um ambiente de sandbox e testes numa VPS com [Coolify](https://coolify.io). Como todo deployment, ele roda o agente (#649): instala só releases publicados (não segue mais a `main`) e é atualizado pela tela `/platform/updates/`, com manutenção coordenada, backup antes da migration e recuperação. Tudo vem ligado: as apps first-party, a app de exemplo e a cobrança. Use só dados de teste: para produção em um servidor, use o [`compose.standalone.yaml`](#instalar-em-produção-1520).
 
 O `compose.sandbox.yaml` da raiz é a instalação completa de um host só, para avaliação e testes: `agent`, `web`, `worker` e `scheduler` como no `compose.yaml`, mais o próprio PostgreSQL e o próprio Redis (que no `compose.yaml` de produção ficam no servidor de dados, #685), num nó só, com a configuração no SQLite da instância e o setup pela tela. Em relação ao `compose.yaml`, difere também em três pontos:
 
@@ -929,6 +1039,13 @@ As apps first-party (`skeleton/contrib`) vêm no wheel do núcleo e não passam 
 | Instalar | Instale a app que depende da biblioteca (pelo agente ou em `PROJECT_APPS`) e rode `manage.py migrate`; ou, para instalar sem app que a use, `SKELETON_BUNDLED_APPS=calendar` (ou `calendar,ledger`) no ambiente ou em `/platform/instance/` e reinício | Depois do `migrate`, `ComponentInstallation` registra a biblioteca com `kind=bundled` e `state=bundled`. Nenhuma disponibilidade nem ativação é criada: ela fica efetiva onde uma app que a usa está efetiva |
 | Retirar com dados | Pelo agente, remova a última app que a usa: o inventário passa a listar a biblioteca em `retained_libraries` e o startup a trata como retida. Instalada por opt-in ou por `PROJECT_APPS`: tire o nome de `SKELETON_BUNDLED_APPS` (ou a app de `PROJECT_APPS`), ponha em `SKELETON_BUNDLED_RETAINED`, reinicie e rode `manage.py sync_bundled_apps` | O estado vira `schema_retained`; as tabelas ficam, validadas pelo snapshot congelado do wheel. Nada é apagado |
 | Reinstalar | Instale de novo uma app que dependa dela (ou volte o nome para `SKELETON_BUNDLED_APPS` e tire de `SKELETON_BUNDLED_RETAINED`), reinicie e rode `migrate` | O estado volta a `bundled` com os mesmos UUIDs e registros; a biblioteca fica efetiva de novo onde a app está efetiva |
+
+**Retirar o Suporte ou os Chamados** (`bundled_app`). O procedimento é o mesmo das bibliotecas instaladas por opt-in, também para o `helpcenter`, que não tem tabelas ([#1518](https://github.com/alaorneto/skeleton/issues/1518)):
+
+1. Tire o nome de `SKELETON_BUNDLED_APPS` e ponha em `SKELETON_BUNDLED_RETAINED`, no ambiente ou em `/platform/instance/`.
+2. Reinicie e rode `manage.py sync_bundled_apps` (um `migrate` também sincroniza).
+
+A app fica `schema_retained` e é desativada nas organizações em que estava ativa. Para reinstalar, volte o nome para `SKELETON_BUNDLED_APPS`, tire-o de `SKELETON_BUNDLED_RETAINED`, reinicie e rode `migrate`. A reinstalação não religa a app onde ela foi desativada, nem mesmo uma ativa por padrão como o Suporte: cada organização a ativa de novo na página de apps.
 
 `check_skeleton_schema` aponta `bundled_divergence` quando a app sai de `SKELETON_BUNDLED_APPS` sem entrar em `SKELETON_BUNDLED_RETAINED` (as tabelas ficariam sem classificação), quando volta sem `sync_bundled_apps` ou quando está instalada sem registro (falta `migrate`). Um nome fora do mapa fixo, ou o mesmo nome nas duas listas, para o startup.
 
