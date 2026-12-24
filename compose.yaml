@@ -41,7 +41,7 @@ x-hardened: &hardened
 
 # Everything on by default (#649); each switch can be turned off by its variable.
 x-features: &features
-  SKELETON_BUNDLED_APPS: ${SKELETON_BUNDLED_APPS-calendar,ledger}
+  SKELETON_BUNDLED_APPS: ${SKELETON_BUNDLED_APPS-calendar,ledger,helpcenter}
   SKELETON_ENABLE_EXAMPLE_APP: ${SKELETON_ENABLE_EXAMPLE_APP:-true}
   SKELETON_BILLING_ENABLED: ${SKELETON_BILLING_ENABLED:-true}
 

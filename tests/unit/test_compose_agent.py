@@ -84,7 +84,7 @@ def test_everything_is_on_in_both_files():
     assert '  SKELETON_ENABLE_EXAMPLE_APP: "true"\n' in sandbox["x-features"]
     assert '  SKELETON_BILLING_ENABLED: "true"\n' in sandbox["x-features"]
     local, _ = compose_blocks("compose.yaml")
-    assert "  SKELETON_BUNDLED_APPS: ${SKELETON_BUNDLED_APPS-calendar,ledger}\n" in local["x-features"]
+    assert "  SKELETON_BUNDLED_APPS: ${SKELETON_BUNDLED_APPS-calendar,ledger,helpcenter}\n" in local["x-features"]
     assert "  SKELETON_ENABLE_EXAMPLE_APP: ${SKELETON_ENABLE_EXAMPLE_APP:-true}\n" in local["x-features"]
     assert "  SKELETON_BILLING_ENABLED: ${SKELETON_BILLING_ENABLED:-true}\n" in local["x-features"]
     for name in ("compose.yaml", "compose.sandbox.yaml"):
