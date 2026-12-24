@@ -2,6 +2,20 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.45.0](https://github.com/alaorneto/skeleton/compare/v0.44.0...v0.45.0) — 2026-12-24
+
+### Funcionalidades
+
+- Guardar a configuração no PostgreSQL e aplicá-la nó a nó (modo replicated) ([#1528](https://github.com/alaorneto/skeleton/issues/1528)) — PR [#1535](https://github.com/alaorneto/skeleton/pull/1535)
+- Conferir pela tela se a instância pode receber outro nó ([#1529](https://github.com/alaorneto/skeleton/issues/1529)) — PR [#1535](https://github.com/alaorneto/skeleton/pull/1535)
+- Incluir um nó com código e aprovação, pela tela ([#1530](https://github.com/alaorneto/skeleton/issues/1530)) — PR [#1535](https://github.com/alaorneto/skeleton/pull/1535)
+- Manter a lista de nós admitidos e girar a chave mestra em vários nós ([#1531](https://github.com/alaorneto/skeleton/issues/1531)) — PR [#1535](https://github.com/alaorneto/skeleton/pull/1535)
+- Incluir nós adicionais pela tela numa instância instalada pelo setup ([#1521](https://github.com/alaorneto/skeleton/issues/1521)) — PR [#1535](https://github.com/alaorneto/skeleton/pull/1535)
+
+### Manutenção
+
+- Desenhar as telas de inclusão de nós ([#1527](https://github.com/alaorneto/skeleton/issues/1527)) — PR [#1535](https://github.com/alaorneto/skeleton/pull/1535)
+
 ## [0.44.0](https://github.com/alaorneto/skeleton/compare/v0.43.0...v0.44.0) — 2026-12-24
 
 ### Funcionalidades

@@ -4,7 +4,7 @@
 `HelpService` dá a outras apps os artigos de ajuda que a pessoa pode ler na organização do contexto: só apps efetivas ali e só as audiências da pessoa. Com ele, uma app mostra ajuda ao lado das próprias telas ou monta a própria documentação sobre o catálogo. Artigos guardados nas tabelas de outra app entram na central por `register_article_source`.
 
 ## Dependência
-`app_id`: `org.skeleton.helpcenter`. Faixa recomendada: `{"org.skeleton.helpcenter": ">=0.44.0,<0.45.0"}` (a versão acompanha a do núcleo e a faixa é atualizada na release). Importe exclusivamente `skeleton.contrib.helpcenter.service_api`. A central é uma app (`bundled_app`): a organização precisa ativá-la.
+`app_id`: `org.skeleton.helpcenter`. Faixa recomendada: `{"org.skeleton.helpcenter": ">=0.45.0,<0.46.0"}` (a versão acompanha a do núcleo e a faixa é atualizada na release). Importe exclusivamente `skeleton.contrib.helpcenter.service_api`. A central é uma app (`bundled_app`): a organização precisa ativá-la.
 
 Para só **publicar** artigos, nenhuma dependência é necessária: declare `runtime.help` no manifesto ([artigos de ajuda](../../../../docs/extending.md#artigos-de-ajuda-e-central-de-ajuda)). Para só **contribuir** com um botão ou painel nos encaixes da central, também não: a contribuição vai pelo nome do encaixe.
 
