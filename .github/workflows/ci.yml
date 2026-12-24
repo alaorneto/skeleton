@@ -841,6 +841,9 @@ jobs:
           echo "SKELETON_PUBLIC_HOST=$HOST" | cat - "$RUNNER_TEMP/secrets.env" "$RUNNER_TEMP/rehearsal.env" > "$RUNNER_TEMP/one.env"
           printf 'services:\n  agent:\n    volumes:\n      - %s:/rehearsal:ro\n' "$RUNNER_TEMP/stack" > "$RUNNER_TEMP/compose.ci.yaml"
           # O servidor SMTP que o setup exige, e o proxy com a própria autoridade: sem internet não há ACME.
+          # Só em 127.0.0.1 e na ponte do Docker, por onde o segundo servidor chega ao endereço público: alguns
+          # runners têm um processo próprio em 127.0.0.2:443, e 0.0.0.0 não abriria.
+          bridge=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
           cat > "$RUNNER_TEMP/compose.one.yaml" <<EOF
           services:
             smtp:
@@ -849,8 +852,7 @@ jobs:
               volumes: ["$GITHUB_WORKSPACE/tools:/rehearsal/tools:ro"]
             proxy:
               command: ["caddy", "reverse-proxy", "--from", "$HOST", "--to", "web:8000", "--internal-certs"]
-              # Só em 127.0.0.1: alguns runners têm um processo próprio em 127.0.0.2:443, e 0.0.0.0 não abriria.
-              ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443"]
+              ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443", "$bridge:443:443"]
           EOF
       - name: Servidor vazio, o setup abre no endereço público
         run: |

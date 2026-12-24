@@ -91,7 +91,9 @@ in_release='[ ! -f /control/node.env ] || { set -a; . /control/node.env; set +a;
 # The root of the proxy's own authority, once it has made one.
 proxy_ca() {
   for _ in $(seq 1 30); do
-    one cp proxy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/proxy-ca.crt" 2>/dev/null && return 0
+    # Readable by the agent of the second node too, which runs as another user.
+    one cp proxy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/proxy-ca.crt" 2>/dev/null &&
+      chmod 0644 "$RUNNER_TEMP/proxy-ca.crt" && return 0
     sleep 2
   done
   return 1
