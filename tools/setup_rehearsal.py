@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import html
+import json
 import os
 import re
 import ssl
@@ -38,7 +39,7 @@ from pathlib import Path
 if __package__ in (None, ""):  # Run as a file by the CI, like the other tools.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.upgrade_rehearsal import Browser, totp_code, wait_open
+from tools.upgrade_rehearsal import Browser, operator_update, totp_code, wait_open
 
 OPERATOR = "operator@example.test"
 SECRET_INPUT = re.compile(r"<input\b[^>]*\bid=\"authenticator_secret\"[^>]*>")
@@ -181,12 +182,13 @@ async def _serve_mail(port: int) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="setup_rehearsal")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("setup", "enroll", "login"):
+    for name in ("setup", "enroll", "login", "update"):
         command = commands.add_parser(name)
         command.add_argument("--url", required=True)
         command.add_argument("--host", required=True)
         command.add_argument("--cafile", help="The authority of the proxy's certificate")
         command.add_argument("--timeout", type=float, default=300.0)
+    commands.choices["update"].add_argument("package", type=Path)
     commands.add_parser("smtp").add_argument("--port", type=int, default=2525)
     options = parser.parse_args(argv)
     if options.command == "smtp":
@@ -203,6 +205,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         browser.login(OPERATOR, os.environ["REHEARSAL_PASSWORD"], os.environ["REHEARSAL_TOTP_SECRET"])
     signed_in(browser)
+    if options.command == "update":
+        print(json.dumps(operator_update(browser, options.package, timeout=options.timeout)))
     return 0
 
 

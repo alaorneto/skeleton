@@ -354,6 +354,34 @@ def packages(out: Path, base_tag: str | None) -> dict[str, str]:
     return result
 
 
+def pair(out: Path) -> dict[str, str]:
+    """This tree as ``release.skapp`` and again at the next minor as ``next.release.skapp`` (#1520).
+
+    For a rehearsal that starts empty and only needs an update to exist: no tag is read.
+    """
+    sys.path.insert(0, str(ROOT))
+    from skeleton.system.packages import initialize_keys
+
+    out.mkdir(parents=True, exist_ok=True)
+    version = tree_version(ROOT)
+    following = rehearsal_versions(version)["next"]
+    keys = out / "keys"
+    shutil.rmtree(keys, ignore_errors=True)
+    private, public = initialize_keys(keys / "private.pem", keys / "public.pem")
+    trees = out / "trees"
+    trees.mkdir(exist_ok=True)
+    first = build(worktree(trees / "base", "HEAD"), version, private, out)
+    tree = worktree(trees / "next", "HEAD")
+    rewrite_versions(tree, version, following)
+    second = build(tree, following, private, out)
+    stack = out / "stack"
+    stack.mkdir(exist_ok=True)
+    shutil.copyfile(first, stack / "release.skapp")
+    shutil.copyfile(second, stack / "next.release.skapp")
+    shutil.copyfile(public, stack / "publisher.pub.pem")
+    return {"version": version, "next": following, "publisher": PUBLISHER}
+
+
 # --------------------------------------------------------------------------- the operator's screens (#1244)
 
 TOTP_PERIOD = 30
@@ -741,6 +769,7 @@ def main(argv: list[str] | None = None) -> int:
     build_parser.add_argument("--out", type=Path, required=True)
     build_parser.add_argument("--base-tag", help="Instead of the latest vX.Y.Z tag")
     build_parser.add_argument("--from-latest-release", action="store_true", help="The default; kept for clarity")
+    commands.add_parser("pair", help="This tree and its next version").add_argument("--out", type=Path, required=True)
     changed = commands.add_parser("changed", help="Print true when the rehearsal covers the changed files")
     changed.add_argument("--base", required=True)
     commands.add_parser("fingerprint-sql")
@@ -761,6 +790,8 @@ def main(argv: list[str] | None = None) -> int:
     options = parser.parse_args(argv)
     if options.command == "packages":
         print(json.dumps(packages(options.out, options.base_tag), indent=2, sort_keys=True))
+    elif options.command == "pair":
+        print(json.dumps(pair(options.out), indent=2, sort_keys=True))
     elif options.command == "changed":
         diff = subprocess.run(
             ["git", "diff", "--name-only", f"{options.base}...HEAD"],
