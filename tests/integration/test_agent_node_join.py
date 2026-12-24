@@ -454,6 +454,46 @@ def test_a_failure_is_said_on_both_screens_keeps_nothing_and_another_code_works(
     assert server.restarted and not node_entry.pending(server.environ)
 
 
+def test_a_database_out_of_reach_stops_the_entry_before_anything_is_kept(prepared, server, monkeypatch):
+    def down(url):
+        raise AgentError("instance_database_unreachable")
+
+    monkeypatch.setattr(probes, "check_database", down)
+    code, selector, _ = issue(prepared)
+    ask(server, code)
+    approve(prepared, selector)
+    finish(server)
+    seen = listed(prepared, selector)
+    assert (seen["state"], seen["stage"], seen["error"]) == ("failed", "database", "node_join_database_unreachable")
+    assert "não alcançou o banco de dados" in screen(server) and not server.restarted
+    assert not server.entry.place.copy.key_path.exists()
+
+
+def test_two_servers_join_at_the_same_time_each_with_its_own_code(prepared, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    servers = {name: issue(prepared, name) for name in ("node-c", "node-d")}
+    keys = {name: sealing.node_private(tmp_path / name) for name in servers}
+
+    def step(name, action):
+        _, selector, proof = servers[name]
+        body = {"action": action, "selector": selector, "proof": proof}
+        if action == "request":
+            body["public_key"] = sealing.node_public_of(keys[name])
+        return joins.exchange(prepared, body)
+
+    with ThreadPoolExecutor(2) as pool:
+        assert [answer["state"] for answer in pool.map(step, servers, ["request"] * 2)] == ["requested"] * 2
+        prints = [listed(prepared, servers[name][1])["fingerprint"] for name in servers]
+        assert len(set(prints)) == 2
+        for name in servers:
+            approve(prepared, servers[name][1])
+        answers = list(pool.map(step, servers, ["status"] * 2))
+    for name, answer in zip(servers, answers, strict=True):
+        package = sealing.unseal(keys[name], answer["sealed"], joins.package_context(servers[name][1]))
+        assert json.loads(package)["node_id"] == name
+
+
 def test_the_administrator_refuses_and_the_new_server_says_so(prepared, server):
     code, selector, _ = issue(prepared)
     ask(server, code)
