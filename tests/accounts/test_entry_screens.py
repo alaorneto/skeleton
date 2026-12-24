@@ -67,6 +67,25 @@ def test_the_lost_phone_help_is_the_same_for_every_account():
     assert Client().get(reverse("mfa_authenticate"))["Location"].startswith("/accounts/login/")
 
 
+def test_a_recovery_code_is_a_choice_and_passes_both_second_factor_screens(subtests):
+    """The field takes six digits; a button of site.js opens the eight of a recovery code (#1523)."""
+    from allauth.mfa.models import Authenticator
+
+    user = person("recovery@entry.example.test", codes=10)
+    with system_context(reason="test:recovery-codes"):
+        saved = Authenticator.objects.get(user=user, type=Authenticator.Type.RECOVERY_CODES)
+        entry_code, confirmation_code = saved.wrap().get_unused_codes()[:2]
+    client = second_step(user)
+    for name, code in (("mfa_authenticate", entry_code), ("mfa_reauthenticate", confirmation_code)):
+        with subtests.test(name):
+            field = re.search(r'<input[^>]*name="code"[^>]*>', client.get(reverse(name)).content.decode()).group(0)
+            assert 'data-otp="6"' in field and 'maxlength="8"' in field  # both lengths without JavaScript
+            assert 'data-otp-recovery="Usar um código de recuperação"' in field
+            assert 'data-otp-app="Usar o código do aplicativo"' in field
+            assert len(code) == 8 and client.post(reverse(name), {"code": code}).status_code == 302
+            assert "_auth_user_id" in client.session
+
+
 @override_settings(SKELETON_PUBLIC_SIGNUP=True)
 def test_the_page_after_the_signup_shows_the_typed_address_for_a_new_and_for_an_existing_account():
     person("taken@entry.example.test")
