@@ -15,6 +15,8 @@ too. The commands:
 ``login``
     The same account later, with its second factor: after a restart, or on the nodes of the cluster the
     instance became, which must read the same keys.
+``update``
+    A release package sent, approved and followed at ``/platform/updates/``; prints the operation (JSON).
 ``smtp``
     A mail server that accepts and discards, for the test message of the e-mail step.
 
