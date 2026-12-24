@@ -65,6 +65,18 @@ data() {
   docker compose -p data --env-file "$RUNNER_TEMP/data.env" -f deploy/data-server/compose.yaml "$@"
 }
 
+# up_with_proxy <compose command...>: the proxy publishes 80 and 443, and on some runners 443 was taken for
+# a moment at the first start. Says who holds it, then tries again; a lasting failure still fails the step.
+up_with_proxy() {
+  for attempt in 1 2 3 4; do
+    "$@" && return 0
+    echo "tentativa $attempt de subir a stack falhou; quem usa as portas 80 e 443:" >&2
+    sudo ss -Htanup '( sport = :80 or sport = :443 )' >&2 || true
+    sleep 10
+  done
+  return 1
+}
+
 # healthy <service> <compose command...>
 healthy() {
   service=$1

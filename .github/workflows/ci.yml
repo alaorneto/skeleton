@@ -854,7 +854,7 @@ jobs:
         run: |
           set -eu
           . tools/setup_rehearsal.sh
-          one up -d --build
+          up_with_proxy one up -d --build
           healthy agent one
           healthy web one
           proxy_ca
@@ -893,7 +893,7 @@ jobs:
           . tools/setup_rehearsal.sh
           one exec -T web sh -c 'echo kept > /files/ci-probe'
           one down
-          one up -d
+          up_with_proxy one up -d
           healthy web one
           public login
       - name: Backup, perda do servidor e restauração
@@ -911,7 +911,7 @@ jobs:
           done
           # O servidor perdido: containers e volumes, inclusive o banco.
           one down -v
-          one up -d
+          up_with_proxy one up -d
           healthy agent one
           one stop web worker scheduler agent
           for volume in instance files agent_state agent_private releases; do
@@ -1007,7 +1007,7 @@ jobs:
             printf '  %s:\n    %s\n' "$service" "$hosts" >> "$RUNNER_TEMP/compose.hosts.yaml"
           done
           # O mesmo nome de projeto: os volumes do agente, com o release e as apps, continuam.
-          node one up -d --build --remove-orphans
+          up_with_proxy node one up -d --build --remove-orphans
           healthy agent node one
           healthy web node one
           # O mesmo release de antes, sem reinstalar nada.
