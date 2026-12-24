@@ -8,6 +8,7 @@ import dataclasses
 import json
 import re
 import time
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote, urlsplit
@@ -551,7 +552,7 @@ def test_a_copied_or_altered_request_does_not_run(prepared, joined):
     columns = "node_id, method, path, body, upload_digest, proof, stamp"
     copy = f"INSERT INTO skeleton_deploy.request (id, {columns}) SELECT %s, {columns} FROM skeleton_deploy.request"
     request_id = last_request(prepared, "id")[0]
-    joined.coordinator._execute(copy + " WHERE id = %s", ("00000000-0000-4000-8000-000000000001", request_id))
+    joined.coordinator._execute(copy + " WHERE id = %s", (str(uuid.uuid4()), request_id))
     assert primary.serve_one(prepared, None) and last_request(prepared)[0] == 503
     # The same row again, under its own id: this primary already ran it.
     joined.coordinator._execute("UPDATE skeleton_deploy.request SET state = 'queued' WHERE id = %s", (request_id,))

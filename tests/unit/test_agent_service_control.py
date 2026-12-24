@@ -443,6 +443,38 @@ def test_wait_for_agent_survives_child_sigkill_and_container_restart(tmp_path):
 
 
 @POSIX
+def test_a_node_that_grew_from_one_waits_for_its_new_configuration(tmp_path, monkeypatch):
+    """#1521: the request the single node applied never starts the services of the replicated one."""
+    runner, root = make_launcher(tmp_path)
+    try:
+        point(root / "current", release(root, "r1"))
+        write_request(tmp_path / "control", "worker", "restart")
+        runner.step()
+        assert state_of(tmp_path)["wanted"] == "running" and "mode" not in state_of(tmp_path)
+    finally:
+        runner.stop()
+
+    monkeypatch.setenv("SKELETON_INSTANCE_MODE", "replicated")
+    for _ in range(2):  # Also when its container restarts while it waits.
+        grown, _ = make_launcher(tmp_path, wait_for_agent=True)
+        grown.step()
+        assert grown.child is None and state_of(tmp_path)["state"] == "waiting"
+
+    request = write_request(tmp_path / "control", "worker", "restart")
+    try:
+        grown.step()
+        assert state_of(tmp_path)["state"] == "running"
+    finally:
+        grown.stop()
+    again, _ = make_launcher(tmp_path, wait_for_agent=True)  # From here on, it resumes as in a cluster (#916).
+    try:
+        again.step()
+        assert again.child is not None and state_of(tmp_path)["id"] == request
+    finally:
+        again.stop()
+
+
+@POSIX
 def test_stop_kills_entire_process_group_without_orphans(tmp_path):
     """#916: stop() sends SIGTERM/SIGKILL to the child's process group so grandchildren do not survive."""
     pid_file = tmp_path / "grandchild.pid"

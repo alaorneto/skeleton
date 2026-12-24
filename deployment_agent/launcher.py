@@ -43,6 +43,7 @@ else:
 POLL_SECONDS = 0.5
 STATUS_FILE = "status.json"  # Written by the agent in the control directory (#1006).
 RESCUE_PATH = "/deployment-rescue/"  # The agent's rescue console, relayed by rescue_proxy (#1229).
+REPLICATED = "replicated"
 PHASES = {
     "rollback": "A atualização não deu certo e o sistema está voltando sozinho para a versão anterior.",
     "running": "A atualização está em andamento.",
@@ -284,6 +285,7 @@ class Launcher:
         self.release: Path | None = None
         previous = read_json(self.state_file) or {}
         self.applied = previous.get("id") if isinstance(previous.get("id"), str) else ""
+        self.replicated = os.environ.get("SKELETON_INSTANCE_MODE", "").strip().lower() == REPLICATED
         previous_wanted = previous.get("wanted") if isinstance(previous.get("wanted"), str) else ""
         if previous.get("state") == "stopped" or previous_wanted == "stopped":
             self.wanted = "stopped"
@@ -291,6 +293,8 @@ class Launcher:
             # In a cluster (#681) the agent first checks that this node runs the cluster's release,
             # then sends a restart: never start the pointer's release on our own. After a container
             # crash/restart (#916), resume running if the current restart request was already applied.
+            # A node that grew from one (#1528) keeps the request of its former mode: resuming would
+            # run with the configuration of before, until the agent writes this mode's copy.
             current_request = read_json(self.requests)
             if (
                 self.applied
@@ -299,6 +303,7 @@ class Launcher:
                 and current_request["id"] == self.applied
                 and current_request["action"] == "restart"
                 and previous_wanted in ("running", "")
+                and (not self.replicated or previous.get("mode") == REPLICATED)
             ):
                 self.wanted = "running"
             else:
@@ -329,6 +334,8 @@ class Launcher:
         }
         if self.wanted in ("running", "stopped"):
             value["wanted"] = self.wanted
+        if self.replicated and self.wanted != "held":
+            value["mode"] = REPLICATED
         if reason:
             value["reason"] = reason
         with self._state_lock:
