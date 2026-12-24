@@ -12,6 +12,10 @@ reauthentication views never run it there: they keep it as a pending action of s
 path, person, short deadline, only in the session) and send the person back to the page the action
 came from. That page shows the action is under way and sends a form carrying only the token, under
 CSRF; ``ResumeAfterReauthenticationMiddleware`` puts the kept fields back in place of that body.
+
+The kept form may carry a secret, so it is never written in the clear (#1537): the middleware seals
+it with ``MFA_ENCRYPTION_KEYS``, the keyring production always has, before the session is saved, and
+opens it only to run the action. Without a keyring the form is not kept, and the person sends it again.
 """
 
 import json
@@ -23,12 +27,16 @@ from urllib.parse import urlsplit
 from allauth.account import app_settings as account_settings
 from allauth.account.authentication import get_authentication_records
 from allauth.core.exceptions import ReauthenticationRequired
+from cryptography.fernet import InvalidToken
 from django.conf import settings
 from django.contrib import messages
+from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponseRedirect, QueryDict
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext
+
+from skeleton.common.crypto import multifernet
 
 __all__ = [
     "PENDING_SESSION_KEY",
@@ -47,6 +55,7 @@ __all__ = [
 PENDING_SESSION_KEY = "skeleton_reauthentication_pending"
 RESUME_FIELD = "_skeleton_resume"
 PENDING_MAX_AGE = 300
+FORM_KEYRING = "MFA_ENCRYPTION_KEYS"
 
 
 def has_recent_authentication(request, *, allow_without_reauthentication_flow=False):
@@ -116,47 +125,103 @@ def _same_site_path(request, url):
     return parts.path + (f"?{parts.query}" if parts.query else "")
 
 
-def take_suspended_request(request):
-    """Remove and return the POST allauth suspended, so allauth's own resume never replays it."""
+def _seal_form(form):
+    """The form as the session may hold it, or ``None`` without a usable keyring; an empty one has nothing to hide."""
+    if form == "":
+        return ""
+    try:
+        return multifernet(FORM_KEYRING, purpose="pending form").encrypt(form.encode()).decode()
+    except ImproperlyConfigured:
+        return None
+
+
+def _open_form(sealed):
+    """The form ``_seal_form`` kept, or ``None`` when no key of the keyring opens it."""
+    if sealed == "":
+        return ""
+    try:
+        return multifernet(FORM_KEYRING, purpose="pending form").decrypt(sealed.encode()).decode()
+    except (ImproperlyConfigured, InvalidToken):
+        return None
+
+
+def _suspended_request(serialized):
+    """What the core keeps of a request allauth serialized: where it goes, where it came from, its form.
+
+    Returns ``(suspended, form)``; ``form`` is ``None`` for a form with a file (the session holds no
+    files). Cookies, headers and the CSRF token are left out. ``None`` when it cannot be read.
+    """
+    try:
+        data = json.loads(serialized)
+        path, method, body, meta = data["path"], data["method"], data["POST"], data["META"]
+    except (TypeError, ValueError, KeyError):
+        return None
+    meta = meta if isinstance(meta, dict) else {}
+    suspended = {"path": path, "method": method, "referer": meta.get("HTTP_REFERER")}
+    if not isinstance(body, str) or str(meta.get("CONTENT_TYPE", "")).startswith("multipart/"):
+        return suspended, None
+    fields = QueryDict(body, mutable=True)
+    fields.pop("csrfmiddlewaretoken", None)
+    fields.pop(RESUME_FIELD, None)
+    return suspended, fields.urlencode()
+
+
+def seal_suspended_request(request):
+    """Replace the POST allauth has just suspended by its sealed form, before the session is saved (#1537)."""
     from allauth.account.internal.flows.reauthentication import STATE_SESSION_KEY
 
     state = request.session.get(STATE_SESSION_KEY)
-    if isinstance(state, dict) and "request" in state:
+    if not isinstance(state, dict) or "request" not in state:
+        return
+    kept = _suspended_request(state["request"])
+    if kept is None:
         request.session.pop(STATE_SESSION_KEY, None)
-        return state["request"]
-    return None
+        return
+    suspended, form = kept
+    request.session[STATE_SESSION_KEY] = {
+        "suspended": {**suspended, "form": None if form is None else _seal_form(form)}
+    }
+
+
+def take_suspended_request(request):
+    """Remove and return the suspended POST, so allauth's own resume never replays it.
+
+    One an earlier version left in the clear comes back without its form: it is not kept again.
+    """
+    from allauth.account.internal.flows.reauthentication import STATE_SESSION_KEY
+
+    state = request.session.get(STATE_SESSION_KEY)
+    if not isinstance(state, dict) or not {"suspended", "request"} & state.keys():
+        return None
+    request.session.pop(STATE_SESSION_KEY, None)
+    if "suspended" in state:
+        return state["suspended"]
+    kept = _suspended_request(state["request"])
+    return {**kept[0], "form": None} if kept else None
 
 
 def continue_after_reauthentication(request, suspended):
     """Keep the suspended POST as a pending action and go back to where it was asked (#1116).
 
     ``suspended`` is what ``take_suspended_request`` returned. Answers ``None`` when it is not a
-    POST to the ``next`` of this confirmation (allauth's own redirect then applies). A form with a
-    file is not kept (the session holds no files): the page asks for it to be sent again.
+    POST to the ``next`` of this confirmation (allauth's own redirect then applies). When its form
+    was not kept (it has a file, or there is no keyring), the page asks for it to be sent again.
     """
     from allauth.account.utils import get_next_redirect_url
 
-    try:
-        data = json.loads(suspended)
-        path, method, body, meta = data["path"], data["method"], data["POST"], data["META"]
-    except (TypeError, ValueError, KeyError):
+    path, form = suspended["path"], suspended["form"]
+    if suspended["method"] != "POST" or not isinstance(path, str) or path != get_next_redirect_url(request):
         return None
-    if method != "POST" or not isinstance(path, str) or path != get_next_redirect_url(request):
-        return None
-    meta = meta if isinstance(meta, dict) else {}
-    back = _same_site_path(request, meta.get("HTTP_REFERER"))
+    back = _same_site_path(request, suspended["referer"])
     if back is not None and urlsplit(back).path in _reauthentication_paths():
         back = None
-    if str(meta.get("CONTENT_TYPE", "")).startswith("multipart/"):
+    if form is None:
         messages.info(request, gettext("Identidade confirmada. Envie o formulário de novo para concluir."))
         return HttpResponseRedirect(back or settings.LOGIN_REDIRECT_URL)
-    fields = QueryDict(body if isinstance(body, str) else "", mutable=True)
-    fields.pop("csrfmiddlewaretoken", None)
-    fields.pop(RESUME_FIELD, None)
     request.session[PENDING_SESSION_KEY] = {
         "token": secrets.token_urlsafe(32),
         "path": path,
-        "post": fields.urlencode(),
+        "form": form,
         "user": str(request.user.pk),
         "at": time.time(),
         "back": back or reverse("account_reauthenticate_continue"),
@@ -184,7 +249,7 @@ def pending_action(request):
         valid = (
             isinstance(pending["token"], str)
             and isinstance(pending["path"], str)
-            and isinstance(pending["post"], str)
+            and isinstance(pending["form"], str)
             and isinstance(pending["back"], str)
             and pending["user"] == str(user.pk)
             and 0 <= time.time() - float(pending["at"]) <= _pending_max_age()
@@ -206,19 +271,24 @@ def reauthentication_resume(request):
 
 
 class ResumeAfterReauthenticationMiddleware:
-    """Put the kept fields of a pending action in place of the body that carries its token (#1116).
+    """Seal a form that waits for the confirmation (#1537) and, confirmed, put it back in its request (#1116).
 
     Runs after ``CsrfViewMiddleware`` (the resume form is checked like any other) and acts only on a
     form-encoded POST carrying ``RESUME_FIELD``. The pending action is used once: a token that is
-    missing, different, of another person or path, expired, or aimed at a view without CSRF runs
-    nothing and asks for the action again.
+    missing, different, of another person or path, expired, aimed at a view without CSRF, or whose
+    form no key opens runs nothing and asks for the action again.
     """
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        return self.get_response(request)
+        response = self.get_response(request)
+        # allauth suspends only a POST, and changes the session when it does; reading ``modified``
+        # does not load the session of the other requests.
+        if request.method == "POST" and getattr(getattr(request, "session", None), "modified", False):
+            seal_suspended_request(request)
+        return response
 
     def process_view(self, request, view_func, view_args, view_kwargs):
         if request.method != "POST" or request.content_type != "application/x-www-form-urlencoded":
@@ -229,13 +299,15 @@ class ResumeAfterReauthenticationMiddleware:
         pending = pending_action(request)
         if getattr(request, "session", None) is not None:
             request.session.pop(PENDING_SESSION_KEY, None)
+        form = _open_form(pending["form"]) if pending else None
         if (
             pending is None
+            or form is None
             or getattr(view_func, "csrf_exempt", False)
             or pending["path"] != request.path
             or not secrets.compare_digest(token.encode(), pending["token"].encode())
         ):
             messages.warning(request, gettext("A confirmação de identidade expirou. Repita a ação."))
             return HttpResponseRedirect(pending["back"] if pending else settings.LOGIN_REDIRECT_URL)
-        request.POST = QueryDict(pending["post"])
+        request.POST = QueryDict(form)
         return None

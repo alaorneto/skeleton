@@ -57,6 +57,8 @@ DJANGO_SETTINGS_MODULE=config.settings.migrate .venv/bin/python manage.py rotate
 
 O comando descobre as colunas pelo registro de `EncryptedTextField` (`skeleton.common.crypto.encrypted_fields`), inclusive as `AppSecretField` das apps, e trata o MFA, que fica no JSON do allauth, à parte. Tabelas globais são recifradas numa transação por tabela; tabelas de organização, organização por organização, cada uma na própria transação e no `system_context` dela. Em cada transação todas as linhas são decifradas antes da primeira gravação: sem a chave antiga, nada daquela transação muda e o comando falha. `--all` passa por todos os keyrings; `--dry-run` decifra e conta sem gravar; um keyring desconhecido ou vazio falha fechado. A saída traz apenas contagens e IDs, nunca valores ou chaves. `rotate_mfa_keys` e `rotate_identity_provider_keys` continuam valendo como atalhos do mesmo comando.
 
+O formulário que espera a confirmação de identidade também é cifrado com `MFA_ENCRYPTION_KEYS` ([autenticação](authentication-sso.md)), mas vive poucos minutos na sessão e não entra na recifragem: retirada a chave antiga, uma ação que ainda dependa dela só precisa ser repetida.
+
 O texto vazio nunca é cifrado: um segredo opcional em branco (como o de um local de armazenamento em diretório) é gravado e lido como texto vazio e não exige o keyring; a recifragem transforma em texto vazio um vazio cifrado gravado antes dessa regra. A chave mestra do SQLite da instância tem rotação própria (`manage.py instance rotate-key`, [deployment](deployment.md)).
 
 ## Retenção em segundo plano

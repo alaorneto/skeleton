@@ -4,12 +4,14 @@ The confirmation page only confirms and goes back to the page of the action, whi
 with a single-use token. Runs on PostgreSQL with the runtime role.
 """
 
+import json
 import re
 import time
 from urllib.parse import urlencode
 
 import pytest
 from allauth.account.models import EmailAddress
+from cryptography.fernet import Fernet
 from django.test import Client, override_settings
 from django.urls import reverse
 
@@ -226,3 +228,131 @@ def test_mfa_confirmation_also_goes_back_without_running(subtests):
         with subtests.test("the page sends it"):
             assert post_form(client, form[0], {RESUME_FIELD: form[1]}).status_code == 302
             assert addresses(user) == {"resume-mfa@example.test"}
+
+
+SECRET = "s3cret-typed-by-the-operator"
+CONNECTIONS = "/platform/remote-instances/"
+STATE_KEY = "account_reauthentication_state"
+
+
+@pytest.fixture
+def keyrings(settings):
+    settings.MFA_ENCRYPTION_KEYS = [Fernet.generate_key().decode()]
+    settings.REMOTE_INSTANCE_ENCRYPTION_KEYS = [Fernet.generate_key().decode()]
+    return settings
+
+
+def stored_session(client):
+    """The session as anyone who reads the table, or a backup, gets it: decoded, without any key."""
+    from django.contrib.sessions.models import Session
+
+    with system_context(reason="test:reauthentication-resume"):
+        return json.dumps(Session.objects.get(pk=client.session.session_key).get_decoded())
+
+
+def connections():
+    from skeleton.integrations.remote_instances.models import RemoteInstanceConnection
+
+    with system_context(reason="test:reauthentication-resume"):
+        return [(row.label, row.token.reveal()) for row in RemoteInstanceConnection.objects.all()]
+
+
+def operator(slug):
+    from skeleton.accounts.services import bootstrap_identity
+
+    admin, _ = bootstrap_identity(email=f"{slug}@example.test", organization=slug, name="Resume", password=PASSWORD)
+    client = login(admin)
+    expire(client)
+    return client
+
+
+def ask_with_a_secret(client):
+    """Post a form with a secret; the address of the confirmation it asks for."""
+    fields = {"label": "Outra", "base_url": "https://other.example.test", "token": SECRET, "expected_revision": "0"}
+    asked = post_form(client, CONNECTIONS, fields, HTTP_REFERER=f"http://testserver{CONNECTIONS}")
+    assert asked.status_code == 302 and asked["Location"].startswith(reverse("account_reauthenticate"))
+    return asked["Location"]
+
+
+def confirm(client, url):
+    confirmed = client.post(url, {"password": PASSWORD})
+    assert confirmed.status_code == 302 and confirmed["Location"] == CONNECTIONS
+    return confirmed
+
+
+def test_a_secret_never_reaches_the_stored_session_and_the_action_still_runs(keyrings, subtests):
+    client = operator("resume-secret")
+    url = ask_with_a_secret(client)
+    with subtests.test("while the confirmation is asked, with no cookie or CSRF token kept either"):
+        stored = stored_session(client)
+        assert STATE_KEY in stored
+        assert SECRET not in stored and "HTTP_COOKIE" not in stored and "other.example.test" not in stored
+    confirm(client, url)
+    with subtests.test("after it, while the action is pending"):
+        stored = stored_session(client)
+        assert PENDING_SESSION_KEY in stored and STATE_KEY not in stored
+        assert SECRET not in stored and "other.example.test" not in stored
+    with subtests.test("the page sends the action and it runs with what was typed"):
+        page = client.get(CONNECTIONS).content.decode()
+        assert SECRET not in page
+        action, token = resume_form(page)
+        assert connections() == []
+        assert post_form(client, action, {RESUME_FIELD: token}).status_code == 302
+        assert connections() == [("Outra", SECRET)]
+
+
+def test_without_a_keyring_the_form_is_not_kept_and_is_asked_again(keyrings):
+    keyrings.MFA_ENCRYPTION_KEYS = []
+    client = operator("resume-keyless")
+    url = ask_with_a_secret(client)
+    assert SECRET not in stored_session(client)
+    confirm(client, url)
+    assert SECRET not in stored_session(client) and PENDING_SESSION_KEY not in client.session
+    page = client.get(CONNECTIONS).content.decode()
+    assert "Envie o formulário de novo" in page and resume_form(page) is None
+    assert connections() == []
+
+
+def test_a_form_no_key_opens_runs_nothing(keyrings):
+    client = operator("resume-lost-key")
+    confirm(client, ask_with_a_secret(client))
+    token = client.session[PENDING_SESSION_KEY]["token"]
+    keyrings.MFA_ENCRYPTION_KEYS = [Fernet.generate_key().decode()]
+    response = post_form(client, CONNECTIONS, {RESUME_FIELD: token})
+    assert response.status_code == 302 and response["Location"] == CONNECTIONS
+    assert PENDING_SESSION_KEY not in client.session
+    assert "A confirmação de identidade expirou" in client.get(CONNECTIONS).content.decode()
+    assert connections() == []
+
+
+def test_a_new_first_key_still_opens_the_form(keyrings):
+    client = operator("resume-new-key")
+    confirm(client, ask_with_a_secret(client))
+    token = client.session[PENDING_SESSION_KEY]["token"]
+    keyrings.MFA_ENCRYPTION_KEYS = [Fernet.generate_key().decode(), *keyrings.MFA_ENCRYPTION_KEYS]
+    assert post_form(client, CONNECTIONS, {RESUME_FIELD: token}).status_code == 302
+    assert connections() == [("Outra", SECRET)]
+
+
+def test_what_an_earlier_version_left_in_the_clear_is_dropped_and_runs_nothing(keyrings, subtests):
+    client = operator("resume-earlier")
+    form = urlencode({"label": "Outra", "token": SECRET})
+
+    def store(key, value):
+        session = client.session
+        session[key] = value
+        session.save()
+
+    with subtests.test("a suspended request"):
+        meta = {"HTTP_REFERER": f"http://testserver{CONNECTIONS}", "CONTENT_TYPE": "application/x-www-form-urlencoded"}
+        store(STATE_KEY, {"request": json.dumps({"path": CONNECTIONS, "method": "POST", "POST": form, "META": meta})})
+        confirm(client, f"{reverse('account_reauthenticate')}?{urlencode({'next': CONNECTIONS})}")
+        assert SECRET not in stored_session(client) and PENDING_SESSION_KEY not in client.session
+        assert "Envie o formulário de novo" in client.get(CONNECTIONS).content.decode()
+    with subtests.test("a pending action"):
+        user, now = client.session["_auth_user_id"], time.time()
+        pending = {"token": "t" * 43, "path": CONNECTIONS, "post": form, "user": user, "at": now, "back": CONNECTIONS}
+        store(PENDING_SESSION_KEY, pending)
+        assert post_form(client, CONNECTIONS, {RESUME_FIELD: "t" * 43}).status_code == 302
+        assert SECRET not in stored_session(client)
+    assert connections() == []
