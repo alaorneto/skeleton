@@ -541,7 +541,7 @@ As respostas servem os bytes verificados com `ETag` (o SHA-256), `Content-Length
 
 ## Roteiro de verificação manual
 
-Em um servidor de teste Linux com Docker Compose (`compose.yaml` e o servidor de dados, ou `compose.sandbox.yaml`), usando um repositório de teste (ou fork) e uma chave própria:
+Em um servidor de teste Linux com Docker Compose (`compose.standalone.yaml`, `compose.yaml` e o servidor de dados, ou `compose.sandbox.yaml`), usando um repositório de teste (ou fork) e uma chave própria:
 
 1. Publique dois releases de teste em linhas minor distintas pelo workflow "Artefatos de release".
 2. Suba os containers com `SKELETON_CORE_VERSION` fixado na primeira versão e confirme que o agente tem `agent_root` (o volume `agent_code`).

@@ -1,5 +1,7 @@
 # One application node of a Skeleton instance in high availability (#685); see
-# docs/high-availability.md and docs/deployment.md. PostgreSQL and Redis are NOT here: they run on a
+# docs/high-availability.md and docs/deployment.md. A new production instance starts with
+# compose.standalone.yaml, one node configured by the setup screen, and comes here only when it needs
+# more nodes (#1520), under the same project name. PostgreSQL and Redis are NOT here: they run on a
 # data server (deploy/data-server/compose.yaml, one Compose project per instance). Every node of the
 # instance runs this file, each as its own Compose project on its own host, behind a load balancer
 # that checks /health/ready/.
@@ -20,15 +22,15 @@
 # no certificate, secret or port between the nodes. Use sslmode=verify-full in the URLs to the data
 # server, and a direct connection (not a transaction pooler) for the agent's URLs. Optional:
 # SKELETON_AGENT_ROLE (candidate), SKELETON_CLUSTER_PREFERRED, SKELETON_WEB_BIND/PORT, SKELETON_WEB_WORKERS/THREADS, SKELETON_FILES_SOURCE (a host path of the shared
-# files volume), SKELETON_AGENT_STATE_SOURCE (a host path shared by the candidates), SKELETON_CORE_VERSION,
+# files volume), SKELETON_AGENT_STATE_SOURCE (a host path shared by the candidates), SKELETON_CA_FILE (a host
+# path of the private CA of the data server, /etc/skeleton/ca.crt in the containers), SKELETON_CORE_VERSION,
 # SKELETON_AGENT_RELEASE_FILE and, for a fork, SKELETON_AGENT_SOURCE/PUBLISHER/PUBLISHER_KEY.
 #
 # Connections: nodes x (SKELETON_WEB_WORKERS x SKELETON_WEB_THREADS + worker + scheduler) + agent must
 # fit PostgreSQL's max_connections, or put the PgBouncer of the data server in front of the runtime role.
 #
-# A single host with everything: run deploy/data-server/compose.yaml on it too, published on an address
-# the containers reach (host.docker.internal resolves to the host here). compose.sandbox.yaml keeps its
-# own PostgreSQL and Redis for evaluation.
+# A single host with everything is compose.standalone.yaml. A node on the same host as its data server
+# reaches it as host.docker.internal, which resolves to the host here.
 #
 # Application services run without capabilities, without privilege gain and with a read-only root
 # (#318). Writable: the files and launcher state volumes and /tmp.
@@ -69,6 +71,8 @@ x-app-volumes: &app-volumes
   - releases:/releases:ro
   - control:/control:ro
   - control_state:/control-state
+  # The private CA of the data server, for sslmode=verify-full and ssl_ca_certs (#1520); empty without it.
+  - ${SKELETON_CA_FILE:-/dev/null}:/etc/skeleton/ca.crt:ro
 
 x-instance-env-file: &instance-env-file
   - path: ${SKELETON_INSTANCE_ENV_FILE:?Define the configuration file of the instance (instance export-env)}
@@ -119,6 +123,7 @@ services:
       - releases:/releases
       - control:/control
       - control_state:/control-state:ro
+      - ${SKELETON_CA_FILE:-/dev/null}:/etc/skeleton/ca.crt:ro
     healthcheck:
       # Healthy once the first installation is done and the control socket accepts a connection (#1003).
       test: ["CMD", "python", "-c", "import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect('/control/agent.sock')"]

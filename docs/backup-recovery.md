@@ -1,13 +1,13 @@
 # Backup e recuperação de desastre
 
-Este guia define o que precisa ser salvo para recuperar uma instância do Skeleton após um desastre — perda de servidor, banco de dados, anexos, estado do agente ou chaves — e descreve os procedimentos de restauração tanto no **sandbox** (um único host no Coolify usando `compose.sandbox.yaml`) quanto na **produção** (nós de aplicação em cluster com `compose.yaml` e servidor de dados em `deploy/data-server/compose.yaml`, conforme [alta disponibilidade](high-availability.md)). As orientações cobrem instâncias com várias apps instaladas.
+Este guia define o que precisa ser salvo para recuperar uma instância do Skeleton após um desastre — perda de servidor, banco de dados, anexos, estado do agente ou chaves — e descreve os procedimentos de restauração na **produção em um nó** (a [instalação padrão](deployment.md#instalar-em-produção-1520), com `compose.standalone.yaml`), na **produção em cluster** (nós de aplicação com `compose.yaml` e servidor de dados em `deploy/data-server/compose.yaml`, conforme [alta disponibilidade](high-availability.md)) e no **sandbox** (um único host no Coolify usando `compose.sandbox.yaml`). As orientações cobrem instâncias com várias apps instaladas.
 
 Este plano não substitui o backup automático que o agente executa antes de cada migration ([backup, crash e recuperação](deployment.md#backup-crash-e-recuperação)): aquele existe para reverter uma atualização malsucedida e fica no mesmo servidor. Aqui trata-se do backup de desastre, armazenado fora do servidor.
 
 ## Princípios
 
 1. **Banco e código na mesma versão.** O banco reflete o histórico exato de migrations do núcleo e das apps. Restaurar o banco de um ponto no tempo exige executar o núcleo e as apps na versão correspondente: o release ativo e os pacotes das apps devem integrar o mesmo conjunto de backup, ou o operador precisa reinstalar exatamente as mesmas versões. Combinar banco antigo com código novo — ou o inverso — faz `check_skeleton_schema` recusar a partida.
-2. **Coerência do conjunto.** Banco, anexos, configuração e estado do agente precisam corresponder ao mesmo instante. No sandbox, os processos escritores são parados durante a cópia. Na produção, o ponto de restauração do banco, a versão dos anexos e o `storage_root` do agente são alinhados para o mesmo momento.
+2. **Coerência do conjunto.** Banco, anexos, configuração e estado do agente precisam corresponder ao mesmo instante. Em um nó e no sandbox, os processos escritores são parados durante a cópia. No cluster, o ponto de restauração do banco, a versão dos anexos e o `storage_root` do agente são alinhados para o mesmo momento.
 3. **Segredos separados dos dados.** Chaveiros de criptografia, chave mestra e senhas ficam em um cofre de segredos (gerenciador de senhas da equipe ou cofre do provedor), com acesso de pelo menos duas pessoas. Um backup sem as chaves é ilegível; as chaves sem o backup não reconstroem dados. Nenhum valor real de segredo aparece neste guia nem no repositório.
 4. **Cópia externa, cifrada e com retenção.** Faça cópia diária para outro local (outro provedor ou região), cifrada antes de sair do servidor (restic, borg, rclone crypt ou age), com política de retenção definida (por exemplo, 7 diários, 4 semanais e 6 mensais) e imutabilidade (object lock) sempre que disponível.
 5. **Backup não testado não conta.** O [teste de restauração](#teste-periódico-de-restauração) faz parte obrigatória do plano.
@@ -17,13 +17,14 @@ Metas de referência (ajuste conforme o SLA do serviço):
 | Ambiente | Perda máxima de dados (RPO) | Tempo para voltar (RTO) |
 |---|---|---|
 | Sandbox | 24 h (backup diário) | 4 h |
-| Produção | 5 min (PITR do PostgreSQL) | 1 a 2 h para o banco; minutos para substituir um nó |
+| Produção em um nó | 24 h (backup diário) | 4 h |
+| Produção em cluster | 5 min (PITR do PostgreSQL) | 1 a 2 h para o banco; minutos para substituir um nó |
 
 ## Onde o estado mora
 
 ### Sandbox (`compose.sandbox.yaml` no Coolify)
 
-Todos os componentes vivem em um único host. No Coolify, o nome efetivo de cada volume traz o identificador do recurso como prefixo (confira com `docker volume ls`).
+Todos os componentes vivem em um único host. A tabela vale também para a produção em um nó (`compose.standalone.yaml`), que tem os mesmos volumes. No Coolify, o nome efetivo de cada volume traz o identificador do recurso como prefixo (confira com `docker volume ls`).
 
 | Volume | O que guarda | Backup |
 |---|---|---|
@@ -101,10 +102,11 @@ Boas práticas para o cofre:
 
 ### Configuração da instância
 
-No sandbox (e em qualquer instalação fora do modo cluster), a configuração vive no SQLite da instância cifrado pela chave mestra. Exporte-a para o cofre logo após o setup e após cada alteração em `/platform/instance/`: o arquivo resultante traz todas as chaves com os segredos decifrados, permitindo subir uma instância nova mesmo sem o SQLite nem a chave mestra. Na produção, esse mesmo formato corresponde diretamente ao arquivo `SKELETON_INSTANCE_ENV_FILE`.
+Em um nó instalado pelo setup, seja a produção ou o sandbox, a configuração vive no SQLite da instância cifrado pela chave mestra. Exporte-a para o cofre logo após o setup e após cada alteração em `/platform/instance/`: o arquivo resultante traz todas as chaves com os segredos decifrados, permitindo subir uma instância nova mesmo sem o SQLite nem a chave mestra. No cluster, esse mesmo formato corresponde diretamente ao arquivo `SKELETON_INSTANCE_ENV_FILE`.
 
 ```sh
-# No host do sandbox. O web roda o release ativo; o arquivo nasce 0600 e nunca vai ao terminal.
+# No servidor. O web roda o release ativo; o arquivo nasce 0600 e nunca vai ao terminal.
+# Os nomes são os do Coolify; sem painel, o container é <instância>-web-1 (confira com docker ps).
 docker exec web-<recurso> sh -c 'cd /releases/current && SKELETON_PROJECT_ROOT=$PWD \
   SKELETON_DEPLOYMENT_INVENTORY=$PWD/inventory.json PYTHONPATH=$PWD \
   exec .venv/bin/python manage.py instance export-env --output /instance/instance-export.env'
@@ -114,6 +116,39 @@ docker exec web-<recurso> rm /instance/instance-export.env
 ```
 
 *Resultado esperado:* arquivo no formato `CHAVE="valor"` contendo todas as chaves gravadas. *Se falhar:* `export_target_exists` indica que o arquivo de destino já existe (remova-o antes); `instance_cluster_mode` indica que a instância já opera em modo cluster e lê a configuração diretamente do ambiente.
+
+## Backup de um nó
+
+Para a [instalação padrão de produção](deployment.md#instalar-em-produção-1520) (`compose.standalone.yaml`). Todo o estado fica nos volumes de um servidor só, os mesmos [da tabela do sandbox](#sandbox-composesandboxyaml-no-coolify). Execute uma vez por dia em horário de baixo movimento, depois de confirmar em `/platform/updates/` que não há atualização em andamento. O site fica alguns minutos fora do ar. O script roda como root no servidor, no checkout do repositório:
+
+```sh
+#!/bin/sh
+# Backup diário de um nó. INSTANCIA: o nome do projeto Compose (-p).
+set -eu
+INSTANCIA=<instância>
+um() { docker compose -p "$INSTANCIA" --env-file "/srv/skeleton/$INSTANCIA.env" -f compose.standalone.yaml "$@"; }
+DESTINO=/srv/backups/$INSTANCIA/$(date -u +%Y%m%dT%H%M%SZ)
+mkdir -p "$DESTINO" && chmod 700 "$DESTINO"
+# 1. Aconteça o que acontecer daqui em diante, os serviços voltam.
+trap 'um start agent && um start web worker scheduler' EXIT
+# 2. Para quem escreve; o PostgreSQL continua no ar para o dump.
+um stop web worker scheduler agent
+# 3. Os dois schemas da instância, em formato custom.
+um exec -T postgres pg_dump -U postgres -d skeleton --schema=skeleton --schema=skeleton_deploy \
+  --format=custom > "$DESTINO/skeleton.dump"
+# 4. Os volumes com estado, no mesmo momento.
+for volume in instance files agent_state agent_private releases; do
+  docker run --rm -v "${INSTANCIA}_${volume}:/data:ro" -v "$DESTINO:/backup" alpine \
+    tar -C /data -czf "/backup/$volume.tar.gz" .
+done
+# 5. Cifre e copie para fora do servidor (restic, borg ou rclone crypt) e aplique a retenção.
+```
+
+No Coolify, o projeto é o identificador do recurso, e os containers se chamam `<serviço>-<recurso>`: use o [script do sandbox](#backup-do-sandbox), que serve sem mudanças, porque os serviços e os volumes têm os mesmos nomes.
+
+Um backup diário perde até 24 horas de dados. Se isso não serve, acrescente dumps do banco durante o dia (`pg_dump` não exige parar nada), sabendo que o conjunto coerente é o diário.
+
+*Resultado esperado:* um diretório datado com `skeleton.dump` e um `.tar.gz` por volume, cifrado e enviado para fora do servidor. *Se falhar:* os serviços voltam sozinhos; descarte o diretório incompleto, corrija o erro mostrado e repita.
 
 ## Backup do sandbox
 
@@ -146,7 +181,7 @@ Anote junto de cada conjunto as versões do núcleo e das apps (consultadas em `
 
 *Resultado esperado:* um diretório datado contendo `skeleton.dump` e um `.tar.gz` por volume, cifrado e enviado para fora do host. *Se falhar:* o recurso pode permanecer parado; execute o passo 4 manualmente e verifique os containers no Coolify. Se `pg_dump` retornar erro, descarte o diretório incompleto e repita o backup.
 
-## Backup da produção
+## Backup da produção em cluster
 
 | O quê | Como | Frequência e retenção |
 |---|---|---|
@@ -173,6 +208,32 @@ Anote junto de cada conjunto as versões do núcleo e das apps (consultadas em `
 6. Em cluster, `cluster status` exibe um primário e todos os nós vivos.
 
 Se qualquer item falhar, mantenha o site fechado no proxy (Coolify ou balanceador) e revise a restauração — nunca altere configurações apenas para forçar a passagem de um check.
+
+### Um nó: perda do servidor
+
+1. Prepare outro servidor e aponte o DNS para ele.
+2. Repita a [instalação](deployment.md#instalar-em-produção-1520) com **exatamente as mesmas variáveis** do cofre e o mesmo nome de projeto, mais `SKELETON_CORE_VERSION` com a versão do núcleo do conjunto de backup. Espere o `agent` ficar saudável e **não faça o setup**: a configuração vem do backup.
+3. Pare os serviços que escrevem, com a função `um` do [script de backup](#backup-de-um-nó):
+
+   ```sh
+   um stop web worker scheduler agent
+   ```
+
+4. Restaure os volumes e o banco a partir do conjunto:
+
+   ```sh
+   for volume in instance files agent_state agent_private releases; do
+     docker run --rm -v "${INSTANCIA}_${volume}:/data" -v "$CONJUNTO:/backup:ro" alpine \
+       sh -c "find /data -mindepth 1 -delete && tar -C /data -xzf /backup/$volume.tar.gz"
+   done
+   um exec -T postgres psql -U postgres -d skeleton -v ON_ERROR_STOP=1 \
+     -c 'DROP SCHEMA IF EXISTS skeleton CASCADE' -c 'DROP SCHEMA IF EXISTS skeleton_deploy CASCADE'
+   um exec -T postgres pg_restore -U postgres -d skeleton --exit-on-error < "$CONJUNTO/skeleton.dump"
+   ```
+
+5. Suba tudo (`um start agent`, depois `um start web worker scheduler`) e execute a [conferência](#conferência-depois-de-qualquer-recuperação).
+
+*Resultado esperado:* a instância no estado do backup, com as mesmas versões, contas, senhas e segundo fator. *Se falhar:* os sinais são os [do sandbox](#sandbox-perda-do-host): `active_pointer_conflict` indica volumes de conjuntos diferentes, e o setup reaparecer indica que o volume `instance` não foi restaurado. Para um banco corrompido com o servidor intacto, faça só os passos 3 a 5, com todos os volumes do mesmo conjunto.
 
 ### Sandbox: perda do host
 

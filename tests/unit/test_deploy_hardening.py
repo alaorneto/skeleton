@@ -17,10 +17,11 @@ def compose_blocks(name="compose.yaml"):
     return top, services
 
 
-# The Coolify sandbox (#369) runs the same services; the agent migrates in both (#654).
+# The single-node files (#369, #1520) run the same services; the agent migrates in all (#654).
 COMPOSE_FILES = [
     ("compose.yaml", APPLICATION_SERVICES),
     ("compose.sandbox.yaml", APPLICATION_SERVICES),
+    ("compose.standalone.yaml", APPLICATION_SERVICES),
 ]
 
 
@@ -37,12 +38,13 @@ def test_compose_application_services_are_hardened(name, application):
         for key in ("read_only", "cap_drop", "security_opt", "tmpfs"):
             assert f"    {key}:" not in services[service], (name, service, key)  # No override of the anchor.
     assert set(application) < set(services)
-    if "postgres" in services:  # Only the sandbox brings its own database (#685).
+    if "postgres" in services:  # Only the single-node files bring their own database (#685, #1520).
         assert "<<: *hardened" not in services["postgres"]
 
 
-def test_redis_password_is_not_in_rendered_command():
-    _, services = compose_blocks("compose.sandbox.yaml")
+@pytest.mark.parametrize("name", ["compose.sandbox.yaml", "compose.standalone.yaml"])
+def test_redis_password_is_not_in_rendered_command(name):
+    _, services = compose_blocks(name)
     redis = services["redis"]
     command = next(line for line in redis.splitlines() if line.startswith("    command:"))
     assert "${REDIS_PASSWORD" not in command

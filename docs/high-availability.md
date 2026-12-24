@@ -1,6 +1,6 @@
 # Alta disponibilidade
 
-Este guia orienta quem opera uma instância distribuída em vários nós de aplicação, com PostgreSQL e Redis dedicados em um servidor de dados à parte. Ele reúne a arquitetura, as decisões operacionais e os roteiros de rotina e contingência, apontando para a referência detalhada de cada componente. Para avaliar o sistema em um único host com tudo integrado, utilize `compose.sandbox.yaml` ([sandbox](deployment.md#sandbox-no-coolify-369)).
+Este guia orienta quem opera uma instância distribuída em vários nós de aplicação, com PostgreSQL e Redis dedicados em um servidor de dados à parte. Ele reúne a arquitetura, as decisões operacionais e os roteiros de rotina e contingência, apontando para a referência detalhada de cada componente. **Este não é o ponto de partida:** uma instalação de produção começa em [um nó, configurado pelo setup](deployment.md#instalar-em-produção-1520), e os nós adicionais entram depois, se forem necessários ([crescer de um nó para vários](#roteiros)). Para avaliar o sistema, utilize `compose.sandbox.yaml` ([sandbox](deployment.md#sandbox-no-coolify-369)).
 
 ## Arquitetura
 
@@ -52,7 +52,7 @@ Cada nó executa o `compose.yaml` como projeto independente ([nó de app](deploy
 
 Em modo cluster (`SKELETON_INSTANCE_MODE=cluster`), toda configuração vem exclusivamente do ambiente, idêntica em todos os nós: o setup não é exibido, `/platform/instance/` fica somente leitura e a CLI recusa alterações. O healthcheck do container (`python -m skeleton.api.healthcheck`) também respeita o modo cluster — nunca abre o SQLite local — e escolhe o primeiro host concreto de `DJANGO_ALLOWED_HOSTS`, recorrendo a `localhost` apenas se houver `*`.
 
-Para gerar a configuração inicial, conclua o setup em uma cópia `standalone` apontada para o servidor de dados e exporte com `manage.py instance export-env --output instancia.env` (gera um arquivo `0600` com os segredos decifrados, que deve ser guardado no cofre de segredos). Para alterar qualquer configuração posteriormente, edite o arquivo distribuído aos nós e execute um reinício em rolagem.
+Essa configuração sai da instância que o setup instalou em um nó: `manage.py instance export-env --output instancia.env` gera um arquivo `0600` com os segredos decifrados, que deve ser guardado no cofre de segredos ([crescer de um nó para vários](#roteiros)). Para alterar qualquer configuração posteriormente, edite o arquivo distribuído aos nós e execute um reinício em rolagem.
 
 ## Manutenção
 
@@ -73,19 +73,81 @@ Cada nó executa seu próprio agente, e exatamente um deles assume como **primá
 
 ## Roteiros
 
-**Instalação nova.**
-1. Suba o servidor de dados da instância.
-2. Gere a configuração inicial (setup `standalone` + `instance export-env`).
-3. Suba o primeiro nó como candidato com `SKELETON_CLUSTER_PREFERRED=true` e crie o administrador inicial com `manage.py bootstrap_skeleton` dentro do `web`.
-4. Suba os demais nós; cada um sincroniza automaticamente o release ativo do cluster.
+**Instalação nova.** Comece por [um nó, pelo setup](deployment.md#instalar-em-produção-1520). Não há instalação que nasça com vários nós: eles entram depois, pelo roteiro seguinte, quando houver necessidade.
 
-*Resultado esperado:* `cluster status` e a página **Nós** da plataforma (`/platform/nodes/`) listam o primário e todos os nós vivos (a página põe primeiro o nó com problema), e `/health/release/` retorna a mesma geração em todos. *Se falhar:* inspecione `docker compose logs agent` no nó afetado e os logs da operação em `storage_root/logs/`.
+**Crescer de um nó para vários.** A instância instalada pelo setup vira o primeiro nó do cluster. O banco e o cache saem para o servidor de dados, os anexos vão para um lugar que todos os nós enxergam, e o nó continua com o mesmo release, as mesmas apps, contas e chaves. O setup não é refeito. Reserve uma janela: o site fica fora do ar do passo 4 ao 7.
 
-**Migrar de um host só para HA.** Este é também o caminho de uma instalação fora dos containers, que deixou de ser suportada (#932). Pare o `compose.yaml` antigo (ou o sandbox, ou os serviços da instalação antiga); gere `pg_dump --format=custom` com a role owner e restaure com `pg_restore` no novo PostgreSQL do servidor de dados (já provisionado pelo bootstrap); execute `manage.py instance export-env` na instalação antiga; copie os anexos locais para o bucket S3 (preservando os caminhos de chave) ou para o volume compartilhado; suba o primeiro nó apontado para o novo banco com a configuração exportada.
+O nome do projeto Compose tem de ser **o mesmo** antes e depois, porque é ele que liga o nó aos volumes do agente (`agent_state`, `releases` e os demais). Com outro nome, o nó nasceria vazio, sem as apps instaladas pela tela. No Coolify, isso significa manter o mesmo recurso e trocar só o *Docker Compose Location* para `/compose.yaml`.
+
+1. Faça um [backup do nó](backup-recovery.md#backup-de-um-nó) e confirme em `/platform/updates/` que não há operação em andamento.
+2. Emita o [certificado do servidor de dados](deployment.md#certificado-do-servidor-de-dados) e suba-o ([servidor de dados](deployment.md#provisionamento-postgresql)), com as mesmas senhas de `skeleton_owner` e `skeleton_runtime` da instância e uma senha nova em `SKELETON_AGENT_DB_PASSWORD`, usada pelos seguidores:
+
+   ```sh
+   docker compose -p <instância>-dados --env-file /srv/data/<instância>.env -f deploy/data-server/compose.yaml up -d --build --wait
+   ```
+
+3. Com o nó ainda no ar, [exporte a configuração](backup-recovery.md#configuração-da-instância) para `instancia.env` (`0600`) e ajuste nela três linhas. O resto, inclusive todas as chaves, fica como saiu:
+
+   ```sh
+   DATABASE_URL="postgres://skeleton_runtime:<senha>@<dados>:<porta>/skeleton?sslmode=verify-full&sslrootcert=/etc/skeleton/ca.crt"
+   CACHE_URL="rediss://:<senha>@<dados>:<porta>/0?ssl_ca_certs=/etc/skeleton/ca.crt"
+   SKELETON_FILES_SHARED="true"
+   ```
+
+4. Pare quem escreve e gere o dump; o PostgreSQL do nó continua no ar:
+
+   ```sh
+   um() { docker compose -p <instância> --env-file /srv/skeleton/<instância>.env -f compose.standalone.yaml "$@"; }
+   um stop web worker scheduler agent
+   um exec -T postgres pg_dump -U postgres -d skeleton --schema=skeleton --schema=skeleton_deploy --format=custom > skeleton.dump
+   ```
+
+5. Restaure no servidor de dados:
+
+   ```sh
+   dados() { docker compose -p <instância>-dados --env-file /srv/data/<instância>.env -f deploy/data-server/compose.yaml "$@"; }
+   dados exec -T postgres psql -U postgres -d skeleton -v ON_ERROR_STOP=1 \
+     -c 'DROP SCHEMA IF EXISTS skeleton CASCADE' -c 'DROP SCHEMA IF EXISTS skeleton_deploy CASCADE'
+   dados exec -T postgres pg_restore -U postgres -d skeleton --exit-on-error < skeleton.dump
+   ```
+
+6. Copie os anexos do volume `files` para a pasta compartilhada (NFS, EFS ou CephFS) que todos os nós montam, preservando os donos (o processo é o uid 10001):
+
+   ```sh
+   docker run --rm -v <instância>_files:/from:ro -v /srv/shared/<instância>/files:/to alpine cp -a /from/. /to/
+   chown 10001:10001 /srv/shared/<instância>/files
+   ```
+
+   Quem usa um release com o extra `[s3]` pode levá-los a um bucket, preservando os caminhos, e pôr as variáveis do [S3](files.md) no lugar de `SKELETON_FILES_SHARED`.
+
+7. Escreva as variáveis do nó (`0600`) e suba-o com o `compose.yaml`, **no mesmo projeto**. O PostgreSQL e o Redis antigos deixam de rodar, mas os volumes deles ficam:
+
+   ```sh
+   # /srv/skeleton/no-a.env; as variáveis de aplicativos (SKELETON_BUNDLED_APPS e as outras) iguais às de antes
+   SKELETON_NODE_ID=no-a
+   SKELETON_CLUSTER_PREFERRED=true
+   SKELETON_PUBLIC_HOST=app.example.com
+   SKELETON_INSTANCE_ENV_FILE=/srv/skeleton/instancia.env
+   SKELETON_CA_FILE=/srv/skeleton/ca.crt
+   SKELETON_FILES_SOURCE=/srv/shared/<instância>/files
+   SKELETON_RUNTIME_DATABASE_URL=postgres://skeleton_runtime:<senha>@<dados>:<porta>/skeleton?sslmode=verify-full&sslrootcert=/etc/skeleton/ca.crt
+   SKELETON_MIGRATION_DATABASE_URL=postgres://skeleton_owner:<senha>@<dados>:<porta>/skeleton?sslmode=verify-full&sslrootcert=/etc/skeleton/ca.crt
+   ```
+
+   ```sh
+   docker compose -p <instância> --env-file /srv/skeleton/no-a.env -f compose.yaml up -d --build --remove-orphans
+   ```
+
+   Num servidor sem painel, acrescente `-f compose.proxy.yaml` para continuar atendendo pelo mesmo endereço até o balanceador assumir.
+8. Confira o login, um anexo antigo e a página de atualizações. A partir daqui, o nó está pronto para receber outros: siga **Adicionar um nó** e ponha o [balanceador](#nós-de-app) na frente.
+
+*Resultado esperado:* `/health/release/` mostra a mesma geração e a mesma versão de antes, as contas entram com a mesma senha e o mesmo segundo fator, e `cluster status` mostra o nó como primário. *Se falhar:* os volumes `postgres_data`, `instance` e `files` da instalação continuam como estavam no passo 4. Para voltar, repita o `up` com o `compose.standalone.yaml` e o arquivo de variáveis de antes; o que foi gravado depois do passo 7 não volta junto. Apague esses volumes só depois de um backup completo do cluster.
+
+**Trazer uma instalação de fora dos containers.** Essa forma de instalar deixou de ser suportada (#932). Pare os serviços antigos; gere `pg_dump --format=custom` com a role owner e restaure com `pg_restore` no PostgreSQL do servidor de dados (já provisionado pelo bootstrap); execute `manage.py instance export-env` na instalação antiga; copie os anexos para o volume compartilhado (ou o bucket S3, preservando os caminhos de chave); suba o primeiro nó apontado para o novo banco com a configuração exportada. Os volumes do agente nascem vazios: ele instala o release publicado, e as apps precisam ser reinstaladas na mesma versão antes de reabrir o site.
 
 *Resultado esperado:* login e anexos antigos funcionam normalmente no novo nó. *Se falhar:* a instalação original permanece intacta e pode ser retomada.
 
-**Adicionar um nó.** Entregue o arquivo de configuração e as variáveis do nó (com a URL do banco da role do papel dele) e suba o `compose.yaml`. O agente instala o release ativo do cluster e somente então inicia os serviços. Inclua o nó no balanceador apenas depois que `/health/ready/` responder `200`.
+**Adicionar um nó.** Entregue o arquivo de configuração, o `ca.crt` do servidor de dados (`SKELETON_CA_FILE`), a pasta compartilhada dos anexos e as variáveis do nó, com um `SKELETON_NODE_ID` próprio e a URL do banco da role do papel dele: num seguidor, `SKELETON_AGENT_ROLE=follower` e `SKELETON_COORDINATION_DATABASE_URL` com a role `skeleton_agent`, nunca a owner. Suba o `compose.yaml`. O agente instala o release ativo do cluster e somente então inicia os serviços. Inclua o nó no balanceador apenas depois que `/health/ready/` responder `200`.
 
 *Resultado esperado:* `cluster status` e a página **Nós** mostram o nó vivo, com web, worker e scheduler no ar, e `/health/release/` exibe a mesma geração dos demais. *Se falhar:* o nó não sobe código antigo graças a `--wait-for-agent`; inspecione `docker compose logs agent` (verificando a conexão ao banco, `primary_unreachable` ou `follower_release_mismatch`) e corrija antes de colocá-lo em rotação.
 
