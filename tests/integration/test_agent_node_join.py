@@ -650,6 +650,32 @@ def test_the_key_rotates_on_every_node_without_a_restart(prepared, joined):
     assert prepared.coordinator.query_all("SELECT DISTINCT sealed_key FROM skeleton_deploy.node_admitted") == [("",)]
 
 
+def test_another_primary_ends_the_rotation_the_first_one_started(prepared, joined, tmp_path):
+    """The primary stops with the new key given out and the configuration still under the old one."""
+    turn(joined)
+    other = Service(tmp_path / "other", "node-b", url=OWNER, key=prepared.copy.key_path)
+    try:
+        turn(other)
+        rotation.start(prepared, {"actor_id": ACTOR})
+        prepared.coordinator.close()
+        for service in (joined, other):
+            turn(service)  # Each one opens the key sealed to it, and keeps the old one.
+            assert len(service.copy.keys()) == 2
+        assert other.coordinator.try_acquire()
+        for _ in range(3):
+            turn(other)
+        seen = instance_config.overview(other)
+        assert seen["rotation"] and seen["rotation_waiting"] == ["node-a"]  # Down, so the old key stays.
+        for _ in range(6):
+            for service in (prepared, joined, other):
+                turn(service)
+        assert instance_config.overview(other)["rotation"] == ""
+        assert prepared.copy.keys() == joined.copy.keys() == other.copy.keys() and len(other.copy.keys()) == 1
+        assert prepared.copy.plain(prepared.copy.store.settings())["email_url"] == SECRET
+    finally:
+        other.coordinator.close()
+
+
 def test_forgetting_the_silent_node_lets_the_rotation_end(prepared, joined):
     turn(joined)
     rotation.start(prepared, {"actor_id": ACTOR})

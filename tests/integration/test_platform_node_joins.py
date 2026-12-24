@@ -111,6 +111,17 @@ def test_the_page_names_what_is_missing_and_offers_the_inclusion_only_when_ready
     assert reverse("platform:nodes-join") in html and "Para receber outro nó" not in html
 
 
+def test_an_agent_from_before_the_inclusion_leaves_the_page_as_it_was(admin, agent, monkeypatch):
+    def unknown(*_):
+        raise AgentError("not_found", 404)
+
+    monkeypatch.setattr(Agent, "node_preparation", unknown)
+    monkeypatch.setattr(Agent, "node_joins", unknown)
+    html = panel(admin)
+    assert "node-a" in html and "Para receber outro nó" not in html
+    assert reverse("platform:nodes-join") not in html
+
+
 def test_the_password_goes_once_to_the_agent_and_never_comes_back(admin, agent, caplog):
     url = reverse("platform:nodes-credential")
     assert "skeleton_agent" in admin.get(url).content.decode()

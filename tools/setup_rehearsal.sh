@@ -19,11 +19,11 @@ node() {
   docker compose -p "$node_name" --env-file "$RUNNER_TEMP/node-$node_name.env" -f compose.node.yaml "$@"
 }
 
-# both_nodes: the accounts and the old attachment open on each node, whose configuration passes the checks.
+# both_nodes: the accounts, each one's sessions on the other and the old attachment open on both nodes, whose
+# configuration passes the checks.
 both_nodes() {
-  for port in 8000 8001; do
-    python tools/setup_rehearsal.py login --url "http://127.0.0.1:$port" --host "$HOST"
-  done
+  python tools/setup_rehearsal.py login --url http://127.0.0.1:8000 --host "$HOST" --also-at http://127.0.0.1:8001
+  python tools/setup_rehearsal.py login --url http://127.0.0.1:8001 --host "$HOST" --also-at http://127.0.0.1:8000
   for project in one two; do
     [ "$(node "$project" exec -T web cat /files/ci-probe)" = kept ]
     node "$project" exec -T web sh -c "$in_release" sh manage.py check --deploy --fail-level ERROR

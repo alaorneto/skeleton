@@ -1,6 +1,10 @@
 """One configuration on several nodes (#1528): the web reads its copy and writes only through the agent."""
 
+import os
+import subprocess
+import sys
 from io import StringIO
+from pathlib import Path
 
 import pytest
 from cryptography.fernet import Fernet
@@ -111,6 +115,48 @@ def test_production_without_the_copy_says_what_is_missing(tmp_path, monkeypatch,
     }
     with pytest.raises(ImproperlyConfigured, match="Modo replicated.*database_url"):
         production_settings(base)
+
+
+def test_a_node_starts_from_its_copy_with_the_database_down(tmp_path):
+    """Production settings of a real process: it lives, and the balancer reads 503 (#1528)."""
+    database, key = tmp_path / "instance.sqlite3", tmp_path / "keys" / "master.key"
+    write_keys(key, [Fernet.generate_key()])
+    values = {
+        "DJANGO_SECRET_KEY": "k" * 60,
+        "DJANGO_ALLOWED_HOSTS": "node.example.test",
+        "DATABASE_URL": "postgres://skeleton_runtime:x@127.0.0.1:1/x",
+        "CACHE_URL": "rediscache://127.0.0.1:1/0",
+        "SKELETON_CACHE_KEY_PREFIX": "node",
+        "EMAIL_URL": "smtp://127.0.0.1:1",
+        "DEFAULT_FROM_EMAIL": "a@example.test",
+        "SKELETON_PUBLIC_URL": "https://node.example.test",
+        "MFA_ENCRYPTION_KEYS": Fernet.generate_key().decode(),
+    }
+    fernet = load_key(key)
+    InstanceStore(database).replace_all(
+        {BY_ENV[name].key: (encrypt(fernet, value), True) for name, value in values.items()},
+        revision=3,
+        source="agent:replicated",
+    )
+    code = (
+        "import django; django.setup()\n"
+        "from django.test import Client\n"
+        "ask = lambda path: Client(raise_request_exception=False).get(path, secure=True, HTTP_HOST='node.example.test')\n"
+        "print(ask('/health/live/').status_code, ask('/health/ready/').status_code)"
+    )
+    kept = {name: value for name, value in os.environ.items() if name in ("PATH", "HOME", "SYSTEMROOT", "TEMP", "TMP")}
+    environ = {
+        **kept,
+        "DJANGO_SETTINGS_MODULE": "config.settings.production",
+        "SKELETON_INSTANCE_MODE": "replicated",
+        "SKELETON_INSTANCE_DB": str(database),
+        "SKELETON_INSTANCE_KEY_FILE": str(key),
+    }
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(  # noqa: S603 - this interpreter and a fixed program
+        [sys.executable, "-c", code], cwd=root, env=environ, capture_output=True, text=True, timeout=120, check=False
+    )
+    assert result.stdout.split() == ["200", "503"], result.stderr[-2000:]
 
 
 def test_attachments_on_a_local_disk_only_warn(settings):

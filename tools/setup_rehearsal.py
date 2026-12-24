@@ -313,6 +313,7 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--host", required=True)
         command.add_argument("--cafile", help="The authority of the proxy's certificate")
         command.add_argument("--timeout", type=float, default=300.0)
+    commands.choices["login"].add_argument("--also-at", help="Another node, which must take the same session")
     commands.choices["update"].add_argument("package", type=Path)
     commands.choices["setting"].add_argument("key")
     commands.choices["setting"].add_argument("value")
@@ -334,6 +335,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         browser.login(OPERATOR, os.environ["REHEARSAL_PASSWORD"], os.environ["REHEARSAL_TOTP_SECRET"])
     signed_in(browser)
+    if options.command == "login" and options.also_at:
+        other = Browser(options.also_at, host=options.host)
+        other.cookies.update(browser.cookies)
+        signed_in(other)
+        print("login: the same session opens on the other node")
     if options.command == "update":
         print(json.dumps(operator_update(browser, options.package, timeout=options.timeout)))
     elif options.command == "setting":
