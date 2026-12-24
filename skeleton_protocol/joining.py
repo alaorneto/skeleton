@@ -1,8 +1,8 @@
 """The code and the fingerprint of a node that joins an instance (#1530, ADR 0002).
 
 The web that shows the code, the web that receives it and both agents read them here. The code never
-leaves the web process that made it, nor the one that received it: the agents only see the *proof*
-(a digest of the code) and store a digest of the proof. Standard library only.
+leaves the web process that made it, nor the new server where it is typed: the instance's agents only see
+the *proof* (a digest of the code) and store a digest of the proof. Standard library only.
 
 - The **code** has five groups of four characters (Crockford's alphabet, no I, L, O or U). The first
   group names the inclusion (the selector); the other sixteen are 80 random bits. A wrong attempt

@@ -148,6 +148,7 @@ def test_the_client_keeps_only_the_closed_shape():
         "failure": None,
         "applying": {"revision": 3, "node": "node-b"},
         "rotation": None,
+        "rotation_waiting": [],
         "rotated_at": None,
         "nodes": [{"node_id": "node-a", "revision": 3, "alive": False}],
     }

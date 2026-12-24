@@ -101,7 +101,7 @@ def registered_private(service: "DeploymentService", source: JSON) -> bool:
 # ---------------------------------------------------------------------------- the bus
 
 
-def _transport_private(root: Any, *, create: bool) -> Any:
+def transport_private(root: Any, *, create: bool) -> Any:
     from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
     path = Path(root) / TRANSPORT_KEY
@@ -156,7 +156,7 @@ def unseal(root: Any, value: Any, source_id: str) -> str:
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
 
-    key = _transport_private(root, create=False)
+    key = transport_private(root, create=False)
     try:
         if not isinstance(value, str) or len(value) > 4096:
             raise ValueError
@@ -179,7 +179,7 @@ def publish_transport_key(service: Any) -> None:
     if coordinator is None or not coordinator.is_primary:
         return
     try:
-        key = _transport_private(service.store.root, create=True)
+        key = transport_private(service.store.root, create=True)
         coordinator.set_transport_key(base64.b64encode(_public_raw(key)).decode("ascii"))
     except Exception as error:  # noqa: BLE001 - the next acquisition tries again; a follower then refuses
         if not isinstance(error, AgentError):
@@ -187,13 +187,27 @@ def publish_transport_key(service: Any) -> None:
 
 
 def seal_forwarded(service: Any, path: str, body: Any) -> Any:
-    """A follower seals the token of ``POST /sources/set`` before the request goes on the bus."""
+    """A follower seals what the web wrote once before the request goes on the bus.
+
+    The token of ``POST /sources/set`` (#1043) and the password of ``POST /nodes/credential`` (#1529).
+    """
+    if path == "/nodes/credential" and isinstance(body, dict) and isinstance(body.get("password"), str):
+        from . import sealing
+        from .prepare import CREDENTIAL_CONTEXT
+
+        sealed = sealing.seal(_primary_key(service), body["password"].encode("utf-8"), CREDENTIAL_CONTEXT)
+        return {**body, "password": {"sealed": sealed}}
     if path != "/sources/set" or not isinstance(body, dict) or body.get("token") is None:
         return body
     token, source_id = body["token"], body.get("id")
     if not isinstance(token, str) or not isinstance(source_id, str) or not source_id.isascii():
         raise AgentError("invalid_source")
     token = valid_token(token)
+    return {**body, "token": {"sealed": seal(_primary_key(service), token, source_id)}}
+
+
+def _primary_key(service: Any) -> bytes:
+    """The public key the primary published; without it nothing secret is sent."""
     try:
         published = service.coordinator.transport_key()
     except Exception:  # noqa: BLE001 - never send the token without the primary's key
@@ -204,7 +218,7 @@ def seal_forwarded(service: Any, path: str, body: Any) -> Any:
         recipient = b""
     if len(recipient) != 32:
         raise AgentError("token_transport_unavailable", 503)
-    return {**body, "token": {"sealed": seal(recipient, token, source_id)}}
+    return recipient
 
 
 def received_token(service: Any, body: JSON) -> str | None:

@@ -110,6 +110,7 @@ def test_the_core_reaches_the_protocol_library_only_through_its_packaging_seams(
         "skeleton/system/dependencies.py",
         "skeleton/common/stroke_icons.py",
         "skeleton/system/deployment_client.py",
+        "skeleton/system/joining.py",
     }
     found = sorted(
         {

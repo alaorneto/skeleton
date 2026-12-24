@@ -158,7 +158,16 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS("Importadas: " + (", ".join(imported) if imported else "nenhuma") + "."))
 
     def _rotate_key(self, store, key, options):
-        """Two steps (#342): add a new first key and re-encrypt; later, ``--drop-old`` forgets the others."""
+        """Two steps (#342), which the agents take on every node by themselves with several nodes (#1531): add a new first key and re-encrypt; later, ``--drop-old`` forgets the others."""
+        if is_replicated():
+            from skeleton.instance.writer import agent_client
+
+            if options["drop_old"]:
+                raise CommandError("Com vários nós, a chave antiga sai sozinha quando todos usam a nova.")
+            agent_client().rotate_instance_key(actor_id="cli:rotate-key")
+            self.stdout.write(self.style.SUCCESS("A chave nova está sendo entregue aos nós."))
+            self.stdout.write("Acompanhe em Plataforma > Configuração e faça backup do arquivo de chave ao terminar.")
+            return
         if not key.is_file():
             raise CommandError("Não há chave mestra para rotacionar.")
         old = crypto.read_keys(key)

@@ -222,6 +222,8 @@ def changed_keys(old: Values, new: Values) -> list[str]:
 
 def overview(service: Any) -> JSON:
     """``GET /instance/config``: what the page shows. A secret is only ``set``; never a token."""
+    from .rotation import waiting
+
     _copy(service)
     coordinator = service.coordinator
     state = pointers(coordinator)
@@ -246,6 +248,7 @@ def overview(service: Any) -> JSON:
         if running is None
         else {"revision": int(running[2]), "node": running[1] or coordinator.settings.node_id},
         "rotation": state["rotation"],
+        "rotation_waiting": waiting(coordinator, state) if state["rotation"] else [],
         "rotated_at": state["rotated_at"],
         "nodes": [
             {"node_id": node["node_id"], "revision": node["config_revision"], "alive": node["alive"]}

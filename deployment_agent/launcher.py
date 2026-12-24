@@ -105,8 +105,8 @@ class MaintenanceServer:
 
     ``/deployment-status/`` is the public status as JSON (stage, state, rollback and when), never an
     error code, a path or a secret. ``/deployment-rescue/`` is handed to the agent's rescue console
-    (#1229): the only place a ``POST`` goes anywhere; every other request gets the page. No request
-    is logged.
+    (#1229) and ``/node-entry/`` to its entry of a new server (#1530): the only places a ``POST`` goes
+    anywhere; every other request gets the page. No request is logged.
     """
 
     def __init__(self, bind: str, status_path: Path):
@@ -129,9 +129,9 @@ class MaintenanceServer:
                 return  # Never a path, a query or an address in the logs.
 
             def _rescue(self, body: bool) -> bool:
-                """Answer a request of the rescue console through the agent; False for any other path."""
+                """Answer a request of the agent's own pages through it; False for any other path."""
                 relay = rescue_relay()
-                if relay is None or not relay.is_rescue(self.path):
+                if relay is None or relay.relay_for(self.path) is None:
                     return False
                 method = "GET" if self.command == "HEAD" else self.command
                 code, headers, payload = relay.handle(method, self.path, self.headers, self.rfile.read)

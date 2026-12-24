@@ -62,8 +62,12 @@ LOCAL_POSTS = frozenset(
         "/rescue/codes/add",
         "/rescue/codes/revoke",
         "/rescue/sessions/revoke",
+        "/node-entry/exchange",  # The page a joined server still shows while it installs the release (#1530).
     }
 )
+# Requests whose body or answer is a proof or a sealed value (#1529, #1530): erased once answered.
+SCRUBBED = ("/nodes/credential", "/nodes/join/exchange")
+SCRUB_S = 60
 FORWARD_TIMEOUT_S = 30.0
 POLL_S = 0.25  # The ceiling of a follower's wait for its answer when a notice is lost.
 MAX_CONCURRENT_FORWARDS = 4
@@ -162,7 +166,15 @@ class Bus:
                 (request_id, self.node_id, method, path, json.dumps(body) if body is not None else None, upload),
             )
             self.notify("request")
-            return self._answer(request_id)
+            try:
+                return self._answer(request_id)
+            finally:
+                if path in SCRUBBED:
+                    self.coordinator._execute(
+                        "UPDATE skeleton_deploy.request SET body = NULL, response = NULL"
+                        " WHERE id = %s AND state = 'done'",
+                        (request_id,),
+                    )
         finally:
             self._forwards.release()
 
@@ -356,6 +368,11 @@ class Bus:
         from .routes import Routes
 
         try:
+            if getattr(self.coordinator, "copy", None) is not None:
+                from .joins import admission
+
+                if admission(self.coordinator, node_id) != "admitted":
+                    raise AgentError("node_not_admitted", 403)  # Forgotten, and its agent still asks (#1531).
             if method == "POST" and path == "/uploads":
                 data = self.read_blob(upload)
                 try:
@@ -385,6 +402,11 @@ class Bus:
             "DELETE FROM skeleton_deploy.request WHERE state = 'done'"
             " AND coalesce(answered_at, created_at) < now() - make_interval(secs => %s)",
             (RETENTION_S,),
+        )
+        self.coordinator._execute(  # A follower that stopped before it read the answer.
+            "UPDATE skeleton_deploy.request SET body = NULL, response = NULL WHERE path = ANY(%s) AND state = 'done'"
+            " AND (body IS NOT NULL OR response IS NOT NULL) AND answered_at < now() - make_interval(secs => %s)",
+            (list(SCRUBBED), SCRUB_S),
         )
         self.coordinator._execute(
             "DELETE FROM skeleton_deploy.blob_meta AS meta WHERE meta.created_at < now() - make_interval(secs => %s)"

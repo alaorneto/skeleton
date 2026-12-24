@@ -135,12 +135,13 @@ class DeploymentService:
 
     def cluster_forget(self, node_id: Any, *, actor_id: Any = None) -> JSON:
         """Take a node that left off the list (#1239): only one without a heartbeat for FORGET_AFTER_S."""
+        from . import joins
         from .coordination import FORGET_AFTER_S
 
         coordinator, node, _nodes = self._cluster_nodes(node_id)
         if node["heartbeat_age_s"] < FORGET_AFTER_S:
             raise AgentError("node_recently_seen", 409)
-        coordinator.forget(node_id)
+        joins.forget(coordinator, node_id)
         _cluster_event("agent.cluster_node_forgotten", node_id, actor_id)
         return {"state": "forgotten", "node_id": node_id}
 

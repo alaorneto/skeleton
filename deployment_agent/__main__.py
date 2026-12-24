@@ -118,6 +118,10 @@ def build_parser() -> argparse.ArgumentParser:
     handover.add_argument("--to", required=True, dest="target")
     forget = cluster_actions.add_parser("forget", help="Remove a node that left the cluster (never the primary)")
     forget.add_argument("node_id")
+    admit = cluster_actions.add_parser(
+        "admit", help="Take a forgotten candidate back, with SKELETON_INSTANCE_MODE=replicated (#1531)"
+    )
+    admit.add_argument("node_id")
     cluster_actions.add_parser("restart", help="Restart every node with the same release, one at a time (#682)")
     prune = commands.add_parser(
         "prune", help="Offline: list, and with --apply remove, releases, plans, images and backups no operation needs"
@@ -254,7 +258,8 @@ def control_services(config: Config, options: argparse.Namespace) -> JSON:
 
 
 def cluster_command(config: Config, options: argparse.Namespace) -> JSON:
-    """``cluster status|handover|forget``: straight to the coordination state, without the daemon."""
+    """``cluster status|handover|forget|admit``: straight to the coordination state, without the daemon."""
+    from . import joins
     from .coordination import coordinator_for
     from .storage import AgentError, Store
 
@@ -270,8 +275,11 @@ def cluster_command(config: Config, options: argparse.Namespace) -> JSON:
         if options.cluster_action == "status":
             return coordinator.status()
         if options.cluster_action == "forget":
-            coordinator.forget(options.node_id)
+            joins.forget(coordinator, options.node_id)
             return {"state": "forgotten", "node_id": options.node_id}
+        if options.cluster_action == "admit":
+            joins.readmit(coordinator, options.node_id)
+            return {"state": "admitted", "node_id": options.node_id}
         states = Store(config["storage_root"]).operation_states().values()
         busy = any(state in ("queued", "running", "interrupted") for state in states)
         return coordinator.request_handover(options.target, busy=busy)

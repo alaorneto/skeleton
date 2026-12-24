@@ -7,7 +7,7 @@ from django.test import Client
 from django.urls import reverse
 
 from skeleton.accounts.services import bootstrap_identity
-from skeleton.system.deployment_client import sanitize_cluster
+from skeleton.system.deployment_client import sanitize_cluster, sanitize_preparation
 from skeleton.web.platform import updates
 from tests import support
 
@@ -97,7 +97,10 @@ def agent(monkeypatch, cluster=CLUSTER, inventory=INVENTORY, fail=False):
         return call
 
     double = SimpleNamespace(
-        cluster=answer(sanitize_cluster(cluster)), inventory=answer(inventory), update_status=lambda: {}
+        cluster=answer(sanitize_cluster(cluster)),
+        inventory=answer(inventory),
+        update_status=lambda: {},
+        node_preparation=lambda: sanitize_preparation({}),  # What an agent from before #1529 amounts to.
     )
     monkeypatch.setattr(updates, "agent_client", lambda: double)
 

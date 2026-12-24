@@ -15,6 +15,7 @@ from django.utils.translation import gettext
 from django.views.decorators.http import require_http_methods, require_safe
 
 from skeleton.accounts.reauthentication import recent_authentication_required
+from skeleton.instance.resolve import is_replicated
 from skeleton.system.deployment_client import SERVICE_NAMES, sanitize_services
 from skeleton.system.releases import FORGET_AFTER_S, NODE_ID, forget_cluster_node, hand_over_primary
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
@@ -22,6 +23,7 @@ from skeleton.web.fragments import render_fragment
 
 from . import updates
 from .guards import platform_page
+from .node_joins import join_cards, preparation_card
 
 
 @platform_page(capability="inventory.read")
@@ -43,13 +45,24 @@ def nodes_panel(request):
 
     overview = node_overview()
     operate = overview["mode"] == "cluster" and has_platform_capability(request.user, "updates.operate")
+    # What another node needs and who is joining (#1529, #1530): only for whoever may include one.
+    including = overview["reachable"] and has_platform_capability(request.user, "updates.operate")
+    preparation = preparation_card() if including else None
+    requests, joins = join_cards() if including and is_replicated() else ([], [])
     for row in overview["rows"]:
         row["can_forget"] = operate and row["forgettable"]
         row["can_handover"] = operate and row["handover_ready"]
     return render_fragment(
         request,
         "skeleton/web/platform/nodes-panel.html",
-        {"platform_section": "nodes", "can_operate": operate, **overview},
+        {
+            "platform_section": "nodes",
+            "can_operate": operate,
+            "preparation": preparation,
+            "requests": requests,
+            "joins": joins,
+            **overview,
+        },
         title=gettext("Nós da instância"),
         base_template="skeleton/web/platform/base.html",
         back_url=reverse("platform:nodes"),
@@ -189,6 +202,8 @@ def _node(node_id):
 
 
 def _describe_forget(request, node_id):
+    if is_replicated():
+        return _describe_removal(node_id)
     return Confirmation(
         title=gettext("Esquecer o nó"),
         subject=_node(node_id),
@@ -199,6 +214,32 @@ def _describe_forget(request, node_id):
         submit_label=gettext("Esquecer o nó"),
         cancel_url=reverse("platform:nodes"),
         eyebrow=gettext("Nós da instância"),
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "nodes"},
+    )
+
+
+def _describe_removal(node_id):
+    """With one configuration for every node (#1531), forgetting blocks the return, and says what it does not undo."""
+    return Confirmation(
+        title=gettext("Esquecer o nó %(node)s?") % {"node": _node(node_id)},
+        message=gettext("Só um nó sem sinal há mais de 5 minutos pode ser esquecido."),
+        consequences=(
+            gettext("O nó sai da lista e para de servir, mesmo se o servidor voltar a ligar"),
+            gettext("Para voltar, ele precisa de um código novo e de outra aprovação"),
+            gettext("As senhas e a chave mestra continuam conhecidas pelo servidor"),
+        ),
+        reversible=True,
+        submit_label=gettext("Esquecer nó"),
+        cancel_url=reverse("platform:nodes"),
+        eyebrow=gettext("Nós da instância"),
+        aside_title=gettext("Se o servidor foi invadido ou perdido"),
+        aside_lines=(
+            gettext(
+                "Esquecer não basta. Troque as senhas das roles do banco e do Redis, gire a chave mestra e troque os "
+                "segredos da configuração."
+            ),
+        ),
         template=PLATFORM_TEMPLATE,
         context={"platform_section": "nodes"},
     )

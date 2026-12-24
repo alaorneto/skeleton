@@ -914,8 +914,15 @@ class Follower:
         if cluster is not None and (active is None or active.name != cluster["release"]):
             from .assembly import joined_release
 
-            release = joined_release(self.service, cluster["release"], cluster["release_digest"])
-            self._switch(release, "cluster-join")
+            try:
+                release = joined_release(self.service, cluster["release"], cluster["release_digest"])
+                self._switch(release, "cluster-join")
+            except Exception as error:
+                # On the node's row (#1530): the Nós page is where whoever included the node looks.
+                code = error.code if isinstance(error, AgentError) else "release_not_installed"
+                self.coordinator.agent_problem = (code, cluster["release"])
+                raise
+            self.coordinator.agent_problem = None
             self.started_services = True
             return
         self.ensure_started()  # The launcher waits for the agent (--wait-for-agent).

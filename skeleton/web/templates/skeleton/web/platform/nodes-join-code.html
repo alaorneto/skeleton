@@ -1,0 +1,21 @@
+{% extends "skeleton/web/platform/base.html" %}
+{% load i18n %}{% block page_title %}{{ title }}{% endblock %}
+{% comment %}O código de inclusão (#1530), mostrado uma única vez, com os passos do servidor novo.{% endcomment %}
+{% block content %}
+<div>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{{ title }}</h1>
+  <p class="page-description">{% blocktranslate %}Vale até {{ expires }}. Copie agora: o código não será mostrado de novo.{% endblocktranslate %}</p></div></div>
+<div class="grid gap-4">
+  {% include "skeleton/web/components/copy-value.html" with value=code label=_("Código de inclusão") id="node-join-code" %}
+  {% include "skeleton/web/components/copy-value.html" with value=address label=_("Endereço desta instância") id="node-join-address" %}
+</div>
+<section class="card mt-5" aria-labelledby="node-join-steps"><h2 id="node-join-steps">{% translate "No servidor novo" %}</h2>
+  <ol class="mt-3 grid list-decimal gap-3 ps-5">
+    <li><strong class="text-heading">{% translate "Suba o arquivo compose.node.yaml" %}</strong><span class="block text-sm text-body-subtle">{% translate "Sem senha nem arquivo de configuração." %}</span></li>
+    <li><strong class="text-heading">{% translate "Abra /node-entry/ no endereço dele" %}</strong><span class="block text-sm text-body-subtle">{% translate "Por HTTPS ou por um túnel SSH." %}</span></li>
+    <li><strong class="text-heading">{% translate "Informe o endereço e o código" %}</strong><span class="block text-sm text-body-subtle">{% translate "Depois volte aqui para comparar a impressão e aprovar." %}</span></li>
+  </ol>
+</section>
+<div class="form-actions"><a class="btn btn-primary" href="{% url 'platform:nodes' %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Acompanhar em Nós" %}</a></div>
+</div>
+{% endblock %}

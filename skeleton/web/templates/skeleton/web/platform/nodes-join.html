@@ -1,0 +1,14 @@
+{% extends "skeleton/web/platform/base.html" %}
+{% load i18n %}{% block page_title %}{% translate "Incluir nó" %}{% endblock %}
+{% comment %}O nome do nó novo (#1530): a resposta traz o código, mostrado uma vez.{% endcomment %}
+{% block content %}
+<div>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{% translate "Incluir nó" %}</h1>
+  <p class="page-description">{% translate "O código que você vai receber vale por 15 minutos e serve uma vez." %}</p></div></div>
+<form method="post" action="{% url 'platform:nodes-join' %}" class="card">{% csrf_token %}
+  {% include "skeleton/web/components/form-errors.html" %}
+  {% include "skeleton/web/components/form-fields.html" %}
+  <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Gerar código" %}</button><a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a></div>
+</form>
+</div>
+{% endblock %}

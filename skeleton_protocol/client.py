@@ -128,6 +128,11 @@ def sanitize_instance_config(raw):
         "failure": None,
         "applying": None,
         "rotation": raw.get("rotation") if raw.get("rotation") in ROTATION_STEPS else None,
+        "rotation_waiting": [
+            node
+            for node in (raw.get("rotation_waiting") if isinstance(raw.get("rotation_waiting"), list) else [])[:64]
+            if _bounded_text(node, 40)
+        ],
         "rotated_at": _bounded_text(raw.get("rotated_at"), 40),
         "nodes": [
             {
@@ -153,6 +158,60 @@ def sanitize_instance_config(raw):
             "revision": _number(applying.get("revision")),
             "node": _bounded_text(applying.get("node"), 40) or "",
         }
+    return result
+
+
+PREPARATION_ITEMS = ("mode", "database", "cache", "files", "agents", "key", "credential")
+JOIN_STATES = ("open", "requested", "approved", "delivered", "joined", "failed", "cancelled", "expired")
+_FINGERPRINT = re.compile(r"[0-9A-Z]{4}(-[0-9A-Z]{4}){2}")
+
+
+def _code(value):
+    return value if isinstance(value, str) and PROBLEM_CODE.fullmatch(value) else None
+
+
+def sanitize_preparation(raw):
+    """The closed shape of ``GET /nodes/preparation`` (#1529): known items and a code each, or None in order."""
+    raw = raw if isinstance(raw, dict) else {}
+    checks = [
+        {"name": item["name"], "code": None if item.get("code") is None else _code(item["code"]) or "invalid_state"}
+        for item in (raw.get("checks") if isinstance(raw.get("checks"), list) else [])
+        if isinstance(item, dict) and item.get("name") in PREPARATION_ITEMS
+    ]
+    ready = raw.get("ready") is True and bool(checks) and all(item["code"] is None for item in checks)
+    return {"ready": ready, "checks": checks}
+
+
+def sanitize_joins(raw):
+    """The closed shape of ``GET /nodes/joins`` (#1530): never a proof, a digest or a sealed package."""
+    from skeleton_protocol.joining import SELECTOR, STAGES
+
+    raw = raw if isinstance(raw, dict) else {}
+    result = []
+    for item in (raw.get("joins") if isinstance(raw.get("joins"), list) else [])[:20]:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("selector"), str)
+            or not SELECTOR.fullmatch(item["selector"])
+            or not _bounded_text(item.get("node_id"), 40)
+            or item.get("state") not in JOIN_STATES
+        ):
+            continue
+        fingerprint = item.get("fingerprint")
+        result.append(
+            {
+                "selector": item["selector"],
+                "node_id": item["node_id"],
+                "state": item["state"],
+                "fingerprint": fingerprint
+                if isinstance(fingerprint, str) and _FINGERPRINT.fullmatch(fingerprint)
+                else None,
+                "agent_version": _bounded_text(item.get("agent_version"), 32) or "",
+                "stage": item.get("stage") if item.get("stage") in STAGES else "",
+                "error": _code(item.get("error")),
+                **{name: _bounded_text(item.get(name), 40) for name in ("created_at", "expires_at", "changed_at")},
+            }
+        )
     return result
 
 
@@ -563,6 +622,40 @@ class AgentClient:
     def discard_instance_config(self, *, expected_revision, actor_id):
         body = {"expected_revision": expected_revision, "actor_id": str(actor_id)}
         return self._request("POST", "/instance/config/discard", body, timeout=STATUS_TIMEOUT)
+
+    def rotate_instance_key(self, *, actor_id):
+        """Start the rotation of the master key on every node (#1531); ``instance_config`` says how it goes."""
+        return self._request("POST", "/instance/key/rotate", {"actor_id": str(actor_id)}, timeout=STATUS_TIMEOUT)
+
+    def node_preparation(self):
+        """What the instance still needs to take another node (#1529): ``{ready, checks: [{name, code}]}``."""
+        return sanitize_preparation(self._request("GET", "/nodes/preparation", timeout=STATUS_TIMEOUT))
+
+    def set_node_credential(self, password, *, actor_id):
+        """The password of ``skeleton_agent`` (#1529): goes once, write-only, and never comes back."""
+        body = {"password": password, "actor_id": str(actor_id)}
+        return self._request("POST", "/nodes/credential", body, timeout=WEB_TIMEOUT)
+
+    def node_joins(self):
+        """The inclusions in progress and of the last day (#1530), newest first."""
+        return sanitize_joins(self._request("GET", "/nodes/joins", timeout=STATUS_TIMEOUT))
+
+    def issue_node_join(self, *, node_id, selector, digest, actor_id):
+        """Open an inclusion for a code this process made: the agent never sees the code."""
+        body = {"node_id": node_id, "selector": selector, "digest": digest, "actor_id": str(actor_id)}
+        return self._request("POST", "/nodes/join/issue", body, timeout=WEB_TIMEOUT)
+
+    def approve_node_join(self, *, selector, fingerprint, actor_id):
+        body = {"selector": selector, "fingerprint": fingerprint, "actor_id": str(actor_id)}
+        return self._request("POST", "/nodes/join/approve", body, timeout=WEB_TIMEOUT)
+
+    def cancel_node_join(self, *, selector, actor_id):
+        body = {"selector": selector, "actor_id": str(actor_id)}
+        return self._request("POST", "/nodes/join/cancel", body, timeout=STATUS_TIMEOUT)
+
+    def node_join_exchange(self, body):
+        """One step of a new server, relayed: the agent checks its proof and every field."""
+        return self._request("POST", "/nodes/join/exchange", body, timeout=WEB_TIMEOUT)
 
     def cluster_restart(self):
         """Restart every node with the same release, one at a time (#682)."""

@@ -113,6 +113,7 @@ STATUS = {
     # A saved key of the instance the nodes do not use yet, and a node that waits for its turn (#1528).
     "unapplied": (_("Ainda não aplicada"), "warning"),
     "nodes:waiting": (_("À espera"), "neutral"),
+    "nodes:missing": (_("Falta"), "warning"),
     "applied": (_("Aplicado"), "success"),
     "suspended": (_("Suspensa"), "danger"),
     "active": (_("Ativo"), "success"),

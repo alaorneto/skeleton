@@ -44,7 +44,11 @@ def node_private(directory: Path, *, renew: bool = False) -> Any:
 
 
 def node_public(directory: Path) -> str:
-    return base64.b64encode(_raw_public(node_private(directory))).decode("ascii")
+    return node_public_of(node_private(directory))
+
+
+def node_public_of(private: Any) -> str:
+    return base64.b64encode(_raw_public(private)).decode("ascii")
 
 
 def public_bytes(value: Any) -> bytes:

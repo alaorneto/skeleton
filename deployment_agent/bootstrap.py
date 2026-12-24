@@ -186,6 +186,8 @@ def container_config(environ: Mapping[str, str]) -> tuple[JSON, dict[str, str]]:
         if environ.get(name)
     )
     cluster_mode = _instance_lines(environ)
+    if replicated and environ.get("SKELETON_FILES_ROOT"):
+        instance += _env_line("SKELETON_FILES_ROOT", environ["SKELETON_FILES_ROOT"])  # The marker's place (#1529).
     files = {
         "runtime.env": _env_line("DJANGO_SETTINGS_MODULE", "config.settings.production")
         + (_env_line("DATABASE_URL", runtime_url) if runtime_url else "")
@@ -281,6 +283,21 @@ def _add_agent_root(config_path: Path, agent_root: str | None) -> None:
     atomic_write(config_path, json.dumps(values, indent=2, sort_keys=True), 0o600)
 
 
+def control_token(path: Path) -> None:
+    """The token of the control socket, made once: the web of this node reads it from the same volume."""
+    if path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(descriptor, 0o640)
+        os.write(descriptor, secrets.token_hex(32).encode("ascii"))
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def write_container_config(environ: Mapping[str, str]) -> Path:
     """Write the private configuration; on later starts, reconcile it with the variables (#1237).
 
@@ -308,17 +325,7 @@ def write_container_config(environ: Mapping[str, str]) -> Path:
         os.chmod(directory, 0o700)
     for directory in (Path(values["releases_root"]), Path(values["service_control"]["control_root"])):
         directory.mkdir(parents=True, exist_ok=True)
-    token = Path(values["token_file"])
-    if not token.exists():
-        token.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(token, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
-        try:
-            if hasattr(os, "fchmod"):
-                os.fchmod(descriptor, 0o640)
-            os.write(descriptor, secrets.token_hex(32).encode("ascii"))
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+    control_token(Path(values["token_file"]))
     if config_path.exists():
         _add_agent_root(config_path, values.get("agent_root"))
         reconcile.reconcile(config_path, values, files)
@@ -563,8 +570,12 @@ def _container_main(environ: Mapping[str, Any]) -> int:
     config: Any = None
     try:
         if _instance_mode(environ) == "replicated":
+            from . import node_entry
             from .instance_config import prepare_local
 
+            if node_entry.pending(environ):
+                return node_entry.serve_entry(environ)  # A new server: it first joins the instance (#1530).
+            environ = node_entry.node_environment(environ)
             prepare_local(environ)  # Before the configuration loads: it reads the node's copy (#1528).
         config = Config.load(write_container_config(environ))
         write_node_env(environ)

@@ -9,7 +9,7 @@ from __future__ import annotations
 from django.contrib import messages
 from django.shortcuts import redirect
 from django.urls import reverse
-from django.utils.translation import gettext, ngettext
+from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.http import require_http_methods, require_safe
 
 from skeleton.accounts.reauthentication import recent_authentication_required
@@ -43,6 +43,8 @@ def _card(state):
     """The highlight of the page: one situation, what it means and what the person can do."""
     if state is None:
         return None
+    if state["rotation"]:
+        return _rotation_card(state)
     restart = {"label": gettext("Aplicar nos nós"), "url": reverse("platform:instance-restart"), "icon": "refresh"}
     discard = {"label": gettext("Descartar mudança"), "url": reverse("platform:instance-discard"), "icon": "close"}
     if state["applying"]:
@@ -82,6 +84,35 @@ def _card(state):
         "detail": gettext("Os nós serão reiniciados um por vez, sem tirar o site do ar."),
         "primary": restart,
         "secondary": discard,
+    }
+
+
+ROTATION = {
+    "distribute": gettext_lazy("Os nós recebem a chave nova. A antiga ainda vale."),
+    "reencrypt": gettext_lazy("Os segredos foram cifrados com a chave nova, e os nós a passam a usar."),
+    "retire": gettext_lazy("Os nós retiram a chave antiga."),
+}
+
+
+def _rotation_card(state):
+    """The new master key on its way to every node (#1531), with the node it waits for."""
+    waiting = state["rotation_waiting"]
+    alive = {node["node_id"] for node in state["nodes"] if node["alive"]}
+    silent = [node for node in waiting if node not in alive]
+    detail = str(ROTATION[state["rotation"]])
+    if silent:
+        detail += " " + gettext(
+            "Falta %(nodes)s, sem sinal: a chave antiga espera por ele. Se o nó não vai voltar, esqueça-o na página Nós."
+        ) % {"nodes": ", ".join(silent)}
+    elif waiting:
+        detail += " " + gettext("Falta: %(nodes)s.") % {"nodes": ", ".join(waiting)}
+    return {
+        "eyebrow": gettext("Agora"),
+        "title": gettext("Girando a chave mestra"),
+        "detail": detail + " " + gettext("O site continua no ar."),
+        "secondary": {"label": gettext("Ver os nós"), "url": reverse("platform:nodes"), "icon": "arrow-right"}
+        if silent
+        else None,
     }
 
 
@@ -145,6 +176,47 @@ def _describe_discard(request):
         template=PLATFORM_TEMPLATE,
         context={"platform_section": "instance"},
     )
+
+
+def _describe_rotation(request):
+    state = replicated_state() if is_replicated() else None
+    if state is None or state["rotation"]:
+        return None
+    count = sum(1 for node in state["nodes"] if node["alive"])
+    return Confirmation(
+        title=gettext("Girar a chave mestra?"),
+        subject=ngettext("Em uso em %(count)s nó", "Em uso em %(count)s nós", count) % {"count": count},
+        message=gettext("Depois, guarde uma cópia da chave nova separada do backup do banco."),
+        consequences=(
+            gettext("Cada nó recebe a chave nova, e os segredos são cifrados com ela"),
+            gettext("A chave antiga só sai quando todos os nós confirmarem"),
+            gettext("O site continua no ar"),
+            gettext("A configuração não pode ser alterada até terminar"),
+        ),
+        reversible=True,
+        submit_label=gettext("Girar chave"),
+        cancel_url=reverse("platform:instance"),
+        eyebrow=gettext("Configuração da instância"),
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "instance"},
+    )
+
+
+@platform_page
+@confirmation_step(_describe_rotation)
+@require_http_methods(["GET", "HEAD", "POST"])
+@recent_authentication_required(allow_get=True)
+def instance_rotate_key(request):
+    if request.method != "POST":
+        messages.info(request, gettext("A chave mestra não pode ser girada agora."))
+        return redirect("platform:instance")
+    try:
+        updates.agent_client().rotate_instance_key(actor_id=f"platform:{request.user.pk}")
+        security_event("instance.key_rotation_requested", source=f"platform:{request.user.pk}")
+        messages.success(request, gettext("A chave nova está sendo entregue aos nós."))
+    except (ValueError, RuntimeError, OSError) as exc:
+        updates._error(request, exc)
+    return redirect("platform:instance")
 
 
 @platform_page
