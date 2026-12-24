@@ -1,0 +1,32 @@
+# The TLS proxy of a server without a panel (#1520): Caddy in front of web, with the certificate of
+# SKELETON_PUBLIC_HOST issued and renewed by itself. See docs/deployment.md, "Instalar em produção".
+# Always together with the file of the instance:
+#
+#   docker compose -p <instance> --env-file /srv/skeleton/<instance>.env \
+#     -f compose.standalone.yaml -f compose.proxy.yaml up -d --build
+#
+# A separate file, not a profile: under a panel (Coolify) the panel's proxy already holds 80 and 443.
+# SKELETON_PUBLIC_HOST must resolve to this server, with 80 and 443 reachable from the internet for the
+# certificate. Caddy trusts no client's X-Forwarded-*: it replaces them, which is what "Há um proxy
+# reverso na frente" of the setup relies on. More hosts (organization subdomains, custom domains) need
+# a proxy configured for them; this one serves only SKELETON_PUBLIC_HOST.
+services:
+  proxy:
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    restart: unless-stopped
+    command: ["caddy", "reverse-proxy", "--from", "${SKELETON_PUBLIC_HOST:?Define the public host of the instance}", "--to", "web:8000"]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    read_only: true
+    cap_drop: ["ALL"]
+    cap_add: ["NET_BIND_SERVICE"]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      # The certificates and the ACME account: without this volume every new container asks for new ones.
+      - proxy_data:/data
+      - proxy_config:/config
+    depends_on:
+      web: {condition: service_started}  # Never its health (#1003): it serves the maintenance page too.
+
+volumes:
+  proxy_data:
+  proxy_config:

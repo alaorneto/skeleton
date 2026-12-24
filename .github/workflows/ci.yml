@@ -439,6 +439,40 @@ jobs:
             echo "compose.sandbox.yaml aceitou REDIS_PASSWORD ausente" >&2
             exit 1
           fi
+      - name: Validar o compose de um nó e o proxy opcional (#1520)
+        env:
+          SKELETON_PUBLIC_HOST: app.example.test
+          POSTGRES_PASSWORD: ci
+          SKELETON_OWNER_DB_PASSWORD: ci
+          SKELETON_RUNTIME_DB_PASSWORD: ci
+          REDIS_PASSWORD: ci
+        run: |
+          config=$(docker compose -f compose.standalone.yaml config --format json)
+          # Nenhuma porta no host, a owner só no agente e no init do PostgreSQL, ninguém com o socket Docker.
+          echo "$config" | jq -e '[.services[] | select(.ports)] == []'
+          echo "$config" | jq -e '[.services | to_entries[] | select(.value.environment | tostring | test("skeleton_owner")) | .key] == ["agent"]'
+          echo "$config" | jq -e '[.services | to_entries[] | select(.value.environment.SKELETON_OWNER_DB_PASSWORD) | .key] == ["postgres"]'
+          echo "$config" | jq -e '[.services[] | .volumes[]? | .source // "" | select(test("docker.sock"))] == []'
+          # O modo cluster fecharia o setup.
+          echo "$config" | jq -e '[.services[] | select(.environment.SKELETON_INSTANCE_MODE)] == []'
+          echo "$config" | jq -e '.services.web.environment.SKELETON_SETUP_ALLOWED_HOSTS == "app.example.test,localhost"'
+          # Ligadas por padrão; cada uma se desliga pela variável, no agente e nos serviços.
+          echo "$config" | jq -e '.services.web.environment.SKELETON_BUNDLED_APPS == "calendar,ledger,helpcenter"'
+          off=$(SKELETON_BUNDLED_APPS='' SKELETON_ENABLE_EXAMPLE_APP=false SKELETON_BILLING_ENABLED=false docker compose -f compose.standalone.yaml config --format json)
+          for service in agent web worker scheduler; do
+            echo "$off" | jq -e --arg service "$service" '.services[$service].environment | .SKELETON_BUNDLED_APPS == "" and .SKELETON_ENABLE_EXAMPLE_APP == "false" and .SKELETON_BILLING_ENABLED == "false"'
+          done
+          # Com o proxy, só ele publica porta.
+          proxied=$(docker compose -f compose.standalone.yaml -f compose.proxy.yaml config --format json)
+          echo "$proxied" | jq -e '[.services | to_entries[] | select(.value.ports) | .key] == ["proxy"]'
+          echo "$proxied" | jq -e '[.services.proxy.ports[] | .published] | unique == ["443", "80"]'
+          # Sem uma variável obrigatória, o compose recusa em vez de subir com valor vazio.
+          for name in SKELETON_PUBLIC_HOST POSTGRES_PASSWORD SKELETON_OWNER_DB_PASSWORD SKELETON_RUNTIME_DB_PASSWORD REDIS_PASSWORD; do
+            if env -u "$name" docker compose -f compose.standalone.yaml config --quiet 2>/dev/null; then
+              echo "compose.standalone.yaml aceitou $name ausente" >&2
+              exit 1
+            fi
+          done
       - name: Validar o compose do servidor de dados (#679)
         env:
           DATA_BIND_ADDRESS: 10.0.0.5
@@ -737,6 +771,240 @@ jobs:
             find "$RUNNER_TEMP/agent-logs-$project" -name '*.log' -exec sh -c 'echo "== $1"; tail -n 60 "$1"' sh {} \; || true
           done
 
+  setup-stack:
+    name: Stack de um nó pelo setup
+    # #1520: a instalação padrão de produção num servidor vazio. O compose.standalone.yaml sobe com o proxy
+    # de TLS do compose.proxy.yaml, o setup é percorrido pelo endereço público (tools/setup_rehearsal.py,
+    # sem `manage.py` nem `docker exec`), a configuração sobrevive a recriar os containers e a mesma
+    # instância vira o primeiro nó de um cluster e recebe o segundo, com as contas, as chaves e os anexos,
+    # pelos comandos do roteiro "Crescer de um nó para vários" (docs/high-availability.md).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      HOST: skeleton.example.test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+      - name: Instalar dependências do sistema
+        timeout-minutes: 10
+        run: |
+          # The runner image's Microsoft repository is not used here and sometimes refuses (403) (#1291).
+          sudo find /etc/apt/sources.list.d -name '*microsoft*' -delete
+          apt_install() { sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y --no-install-recommends $SYSTEM_PACKAGES; }
+          apt_install || { echo "::warning::apt-get falhou; nova tentativa em 15 s"; sleep 15; apt_install; }
+      - name: Pacote de release de ensaio
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.txt
+          python -m pip wheel --no-deps --no-build-isolation --wheel-dir dist .
+          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          python tools/release_artifacts.py build --ephemeral-key --version "$version" --tag "v$version" \
+            --core-wheel "dist/django_skeleton-$version-py3-none-any.whl" \
+            --out "$RUNNER_TEMP/release"
+          mkdir -p "$RUNNER_TEMP/stack"
+          cp "$RUNNER_TEMP"/release/*.release.skapp "$RUNNER_TEMP/stack/release.skapp"
+          jq -r '.ephemeral' "$RUNNER_TEMP/release/trust.json" > "$RUNNER_TEMP/stack/publisher.pub.pem"
+          chmod -R a+rX "$RUNNER_TEMP/stack"
+      - name: Variáveis da instância, só as do guia
+        run: |
+          set -eu
+          echo "127.0.0.1 $HOST" | sudo tee -a /etc/hosts
+          password=$(python -c 'import secrets; print(secrets.token_urlsafe(24))')
+          echo "::add-mask::$password"
+          echo "REHEARSAL_PASSWORD=$password" >> "$GITHUB_ENV"
+          for name in POSTGRES_PASSWORD SKELETON_OWNER_DB_PASSWORD SKELETON_RUNTIME_DB_PASSWORD REDIS_PASSWORD; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            echo "$name=$value" | tee -a "$RUNNER_TEMP/secrets.env" >> "$GITHUB_ENV"
+          done
+          # O pacote de ensaio no lugar do release publicado, nos dois arquivos de produção.
+          cat > "$RUNNER_TEMP/rehearsal.env" <<EOF
+          SKELETON_AGENT_RELEASE_FILE=/rehearsal/release.skapp
+          SKELETON_AGENT_PUBLISHER=ephemeral
+          SKELETON_AGENT_PUBLISHER_KEY=/rehearsal/publisher.pub.pem
+          SKELETON_AGENT_SOURCE=none
+          EOF
+          echo "SKELETON_PUBLIC_HOST=$HOST" | cat - "$RUNNER_TEMP/secrets.env" "$RUNNER_TEMP/rehearsal.env" > "$RUNNER_TEMP/one.env"
+          printf 'services:\n  agent:\n    volumes:\n      - %s:/rehearsal:ro\n' "$RUNNER_TEMP/stack" > "$RUNNER_TEMP/compose.ci.yaml"
+          # O servidor SMTP que o setup exige, e o proxy com a própria autoridade: sem internet não há ACME.
+          cat > "$RUNNER_TEMP/compose.one.yaml" <<EOF
+          services:
+            smtp:
+              build: .
+              command: ["python", "/rehearsal/tools/setup_rehearsal.py", "smtp"]
+              volumes: ["$GITHUB_WORKSPACE/tools:/rehearsal/tools:ro"]
+            proxy:
+              command: ["caddy", "reverse-proxy", "--from", "$HOST", "--to", "web:8000", "--internal-certs"]
+          EOF
+      - name: Servidor vazio, o setup abre no endereço público
+        run: |
+          set -eu
+          . tools/setup_rehearsal.sh
+          one up -d --build
+          healthy agent one
+          healthy web one
+          for _ in $(seq 1 30); do
+            one cp proxy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/proxy-ca.crt" 2>/dev/null && break
+            sleep 2
+          done
+          curl -fsS --cacert "$RUNNER_TEMP/proxy-ca.crt" "https://$HOST/setup/" | grep -q 'name="token"'
+          # Só o proxy publica porta no host: o PostgreSQL, o Redis, o agente e o web não.
+          [ "$(docker ps --format '{{.Names}} {{.Ports}}' | grep -- '->' | cut -d ' ' -f 1)" = one-proxy-1 ]
+      - name: O setup inteiro e o primeiro acesso, pelas telas
+        run: |
+          set -eu
+          . tools/setup_rehearsal.sh
+          SETUP_TOKEN=$(one logs --no-color web | sed -n 's/.*uso único, vale 24 h): \([A-Za-z0-9_-]*\).*/\1/p' | tail -n 1)
+          [ -n "$SETUP_TOKEN" ]
+          echo "::add-mask::$SETUP_TOKEN"
+          export SETUP_TOKEN
+          public setup
+          totp=$(public enroll)
+          echo "::add-mask::$totp"
+          echo "REHEARSAL_TOTP_SECRET=$totp" >> "$GITHUB_ENV"
+      - name: No ar, sem erro de deploy e com a owner só no agente
+        run: |
+          set -eu
+          . tools/setup_rehearsal.sh
+          healthy web one
+          healthy worker one
+          curl -fsS --cacert "$RUNNER_TEMP/proxy-ca.crt" "https://$HOST/health/ready/"
+          one exec -T web sh -c "$in_release" sh manage.py check --deploy --fail-level ERROR
+          one exec -T web sh -c "$in_release" sh manage.py check_skeleton_schema
+          no_owner one
+          if docker inspect $(docker ps -q) --format '{{range .Mounts}}{{.Source}} {{end}}' | grep -q docker.sock; then
+            echo "socket Docker montado" >&2
+            exit 1
+          fi
+      - name: A configuração sobrevive a recriar todos os containers
+        run: |
+          set -eu
+          . tools/setup_rehearsal.sh
+          one exec -T web sh -c 'echo kept > /files/ci-probe'
+          one down
+          one up -d
+          healthy web one
+          public login
+      - name: Autoridade privada e servidor de dados
+        run: |
+          set -eu
+          . tools/setup_rehearsal.sh
+          gateway=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+          tls="$RUNNER_TEMP/tls" && mkdir -p "$tls" && cd "$tls"
+          # Os comandos do guia (docs/deployment.md, "Certificado do servidor de dados").
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+            -subj "/CN=CA dos dados" -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout ca.key -out ca.crt
+          openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+            -subj "/CN=host.docker.internal" -keyout server.key -out server.csr
+          printf '%s\n' "subjectAltName=DNS:host.docker.internal" "basicConstraints=critical,CA:FALSE" \
+            "keyUsage=critical,digitalSignature" "extendedKeyUsage=serverAuth" \
+            "subjectKeyIdentifier=hash" "authorityKeyIdentifier=keyid" > server.ext
+          openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 825 \
+            -extfile server.ext -out server.crt
+          chmod 0644 ca.crt && cd "$GITHUB_WORKSPACE"
+          agent_password=$(openssl rand -hex 32)
+          echo "::add-mask::$agent_password"
+          echo "SKELETON_AGENT_DB_PASSWORD=$agent_password" >> "$GITHUB_ENV"
+          cat - "$RUNNER_TEMP/secrets.env" > "$RUNNER_TEMP/data.env" <<EOF
+          DATA_BIND_ADDRESS=$gateway
+          DATA_CLIENT_CIDR=172.16.0.0/12
+          DATA_TLS_DIR=$tls
+          POSTGRES_PORT=55432
+          REDIS_PORT=56379
+          SKELETON_AGENT_DB_PASSWORD=$agent_password
+          EOF
+          data up -d --build --wait
+      - name: O nó instalado pelo setup vira o primeiro nó do cluster
+        run: |
+          set -eu
+          . tools/setup_rehearsal.sh
+          before=$(one exec -T web readlink /releases/current)
+          # A configuração sai da própria instância, sem refazer o setup.
+          one exec -T web sh -c "$in_release" sh manage.py instance export-env --output /instance/instance-export.env
+          one cp web:/instance/instance-export.env "$RUNNER_TEMP/instance.env"
+          one exec -T web rm /instance/instance-export.env
+          chmod 0600 "$RUNNER_TEMP/instance.env"
+          one stop web worker scheduler agent
+          one exec -T postgres pg_dump -U postgres -d skeleton --schema=skeleton --schema=skeleton_deploy \
+            --format=custom > "$RUNNER_TEMP/skeleton.dump"
+          data exec -T postgres psql -U postgres -d skeleton -v ON_ERROR_STOP=1 \
+            -c 'DROP SCHEMA IF EXISTS skeleton CASCADE' -c 'DROP SCHEMA IF EXISTS skeleton_deploy CASCADE'
+          data exec -T postgres pg_restore -U postgres -d skeleton --exit-on-error < "$RUNNER_TEMP/skeleton.dump"
+          # Os anexos vão para a pasta que os dois nós montam.
+          mkdir -p "$RUNNER_TEMP/files"
+          docker run --rm -v one_files:/from:ro -v "$RUNNER_TEMP/files:/to" alpine cp -a /from/. /to/
+          sudo chown 10001:10001 "$RUNNER_TEMP/files"
+          db="host.docker.internal:55432/skeleton?sslmode=verify-full&sslrootcert=/etc/skeleton/ca.crt"
+          sed -i -E '/^(DATABASE_URL|CACHE_URL|SKELETON_FILES_SHARED)=/d' "$RUNNER_TEMP/instance.env"
+          cat >> "$RUNNER_TEMP/instance.env" <<EOF
+          DATABASE_URL="postgres://skeleton_runtime:$SKELETON_RUNTIME_DB_PASSWORD@$db"
+          CACHE_URL="rediss://:$REDIS_PASSWORD@host.docker.internal:56379/0?ssl_ca_certs=/etc/skeleton/ca.crt"
+          SKELETON_FILES_SHARED="true"
+          EOF
+          cat - "$RUNNER_TEMP/rehearsal.env" > "$RUNNER_TEMP/node-common.env" <<EOF
+          SKELETON_INSTANCE_ENV_FILE=$RUNNER_TEMP/instance.env
+          SKELETON_CA_FILE=$RUNNER_TEMP/tls/ca.crt
+          SKELETON_PUBLIC_HOST=$HOST
+          SKELETON_RUNTIME_DATABASE_URL=postgres://skeleton_runtime:$SKELETON_RUNTIME_DB_PASSWORD@$db
+          SKELETON_FILES_SOURCE=$RUNNER_TEMP/files
+          KEYCLOAK_ADMIN_PASSWORD=unused
+          EOF
+          cat - "$RUNNER_TEMP/node-common.env" > "$RUNNER_TEMP/node-one.env" <<EOF
+          SKELETON_NODE_ID=node-one
+          SKELETON_CLUSTER_PREFERRED=true
+          SKELETON_MIGRATION_DATABASE_URL=postgres://skeleton_owner:$SKELETON_OWNER_DB_PASSWORD@$db
+          SKELETON_WEB_PORT=8000
+          EOF
+          # O mesmo nome de projeto: os volumes do agente, com o release e as apps, continuam.
+          node one up -d --build --remove-orphans
+          healthy agent node one
+          healthy web node one
+          # O mesmo release de antes, sem reinstalar nada.
+          [ "$(node one exec -T web readlink /releases/current)" = "$before" ]
+          curl -fsS -H "Host: $HOST" http://127.0.0.1:8000/health/ready/
+      - name: O segundo nó entra, com as mesmas contas, chaves e anexos
+        run: |
+          set -eu
+          . tools/setup_rehearsal.sh
+          db="host.docker.internal:55432/skeleton?sslmode=verify-full&sslrootcert=/etc/skeleton/ca.crt"
+          cat - "$RUNNER_TEMP/node-common.env" > "$RUNNER_TEMP/node-two.env" <<EOF
+          SKELETON_NODE_ID=node-two
+          SKELETON_AGENT_ROLE=follower
+          SKELETON_COORDINATION_DATABASE_URL=postgres://skeleton_agent:$SKELETON_AGENT_DB_PASSWORD@$db
+          SKELETON_WEB_PORT=8001
+          EOF
+          node two up -d
+          healthy web node two
+          a=$(curl -fsS -H "Host: $HOST" http://127.0.0.1:8000/health/release/)
+          b=$(curl -fsS -H "Host: $HOST" http://127.0.0.1:8001/health/release/)
+          echo "$a" && echo "$b"
+          [ "$(echo "$a" | jq -c '{generation, core}')" = "$(echo "$b" | jq -c '{generation, core}')" ]
+          status=$(node one exec -T agent python -m deployment_agent --config /agent/private/agent.json cluster status)
+          echo "$status"
+          [ "$(echo "$status" | jq -r .primary.node_id)" = node-one ]
+          [ "$(echo "$status" | jq '[.nodes[] | select(.alive)] | length')" = 2 ]
+          for port in 8000 8001; do
+            python tools/setup_rehearsal.py login --url "http://127.0.0.1:$port" --host "$HOST"
+          done
+          for name in one two; do
+            [ "$(node "$name" exec -T web cat /files/ci-probe)" = kept ]
+            node "$name" exec -T web sh -c "$in_release" sh manage.py check --deploy --fail-level ERROR
+            no_owner node "$name"
+          done
+      - name: Logs da stack
+        if: failure()
+        run: |
+          . tools/setup_rehearsal.sh
+          docker ps -a
+          one logs --no-color | tail -300 || true
+          data logs --no-color | tail -60 || true
+          for name in one two; do
+            node "$name" logs --no-color | tail -300 || true
+          done
+          one cp agent:/agent/state/logs "$RUNNER_TEMP/agent-logs" || true
+          find "$RUNNER_TEMP/agent-logs" -name '*.log' -exec sh -c 'echo "== $1"; tail -n 60 "$1"' sh {} \; || true
+
   rehearsal-bases:
     name: Versões de partida do ensaio de atualização
     # #1244: a última versão publicada; num PR de release, as três últimas, cada uma num ensaio.
@@ -1010,7 +1278,7 @@ jobs:
     name: CI
     # Um nome estável para exigir na proteção de branch, qualquer que seja a matriz acima.
     if: always()
-    needs: [lint, assets, locks, tests, coverage, typecheck, deploy-check, agent-version, build, compose-stack, rehearsal-bases, upgrade-rehearsal]
+    needs: [lint, assets, locks, tests, coverage, typecheck, deploy-check, agent-version, build, compose-stack, setup-stack, rehearsal-bases, upgrade-rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

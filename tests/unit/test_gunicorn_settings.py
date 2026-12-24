@@ -67,7 +67,7 @@ def test_the_launcher_passes_the_same_values_to_any_release(subtests):
     """
     workers = f'"--workers", "${{SKELETON_WEB_WORKERS:-{DEFAULT_WORKERS}}}"'
     threads = f'"--threads", "${{SKELETON_WEB_THREADS:-{DEFAULT_THREADS}}}"'
-    for path in ("compose.yaml", "compose.sandbox.yaml"):
+    for path in ("compose.yaml", "compose.sandbox.yaml", "compose.standalone.yaml"):
         with subtests.test(path):
             for line in web_commands(path):
                 assert "skeleton.conf.gunicorn" not in line

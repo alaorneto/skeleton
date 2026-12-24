@@ -44,6 +44,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import time
@@ -61,6 +62,7 @@ RELEVANT = (
     "deployment_agent/",
     "compose.yaml",
     "compose.sandbox.yaml",
+    "compose.standalone.yaml",
     "Dockerfile",
     "deploy/",
     "requirements.lock",
@@ -448,21 +450,34 @@ class Forms(HTMLParser):
 class Browser:
     """A browser at the web's port, over plain HTTP behind a trusted proxy that says https.
 
+    With an ``https://`` address and a ``context`` it goes through the real proxy instead (#1520), and
+    then says nothing about the scheme: that is the proxy's part.
+
     Cookies are kept by name (the ``Secure`` flag is the proxy's business, as for a browser behind
     TLS), each ``POST`` carries the ``Origin`` of the site, and redirects are followed.
     """
 
-    def __init__(self, base_url: str, *, host: str, timeout: float = 120.0) -> None:
+    def __init__(
+        self, base_url: str, *, host: str, timeout: float = 120.0, context: ssl.SSLContext | None = None
+    ) -> None:
         split = urlsplit(base_url)
-        self.address, self.port = split.hostname or "127.0.0.1", split.port or 80
+        self.context = (context or ssl.create_default_context()) if split.scheme == "https" else None
+        self.address, self.port = split.hostname or "127.0.0.1", split.port or (443 if self.context else 80)
         self.host, self.timeout = host, timeout
         self.origin = f"https://{host}"
         self.cookies: dict[str, str] = {}
         self.path, self.status, self.body = "/", 0, ""
 
     def _send(self, method: str, path: str, body: bytes | None, content_type: str | None) -> tuple[int, str, str]:
-        connection = http.client.HTTPConnection(self.address, self.port, timeout=self.timeout)
-        headers = {"Host": self.host, "X-Forwarded-Proto": "https", "Accept": "text/html"}
+        connection: http.client.HTTPConnection
+        headers = {"Host": self.host, "Accept": "text/html"}
+        if self.context is not None:
+            connection = http.client.HTTPSConnection(
+                self.address, self.port, timeout=self.timeout, context=self.context
+            )
+        else:
+            connection = http.client.HTTPConnection(self.address, self.port, timeout=self.timeout)
+            headers["X-Forwarded-Proto"] = "https"
         if self.cookies:
             headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
         if method == "POST":

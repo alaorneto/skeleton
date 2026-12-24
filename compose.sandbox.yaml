@@ -1,4 +1,5 @@
 # Sandbox and test environment on Coolify (#369, #654); see docs/deployment.md, "Sandbox no Coolify".
+# Only for evaluation and test data: production on one server is compose.standalone.yaml (#1520).
 # Like every deployment, it runs the deployment agent (#649): the agent installs a published core
 # release on its first start and every update after that; web, worker and scheduler run the
 # agent's active release through the launcher (#651). No service mounts the Docker socket. This
