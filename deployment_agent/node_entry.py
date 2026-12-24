@@ -69,6 +69,10 @@ SENTENCES = {
         "O certificado da instância não foi reconhecido por este servidor. Se ele é de uma CA privada, informe o "
         "arquivo dela em SKELETON_NODE_ENTRY_CA_FILE."
     ),
+    "join_ca_file": (
+        "O arquivo de SKELETON_NODE_ENTRY_CA_FILE não pôde ser lido como certificado. Confira se ele está no formato "
+        "PEM e se todos podem lê-lo (chmod 644)."
+    ),
     "join_unreachable": "Este servidor não alcançou a instância. Confira o endereço e a saída HTTPS deste servidor.",
     "join_rate_limited": "Muitas tentativas a partir deste endereço. Aguarde um minuto e tente de novo.",
     "join_code": "O código tem cinco grupos de quatro caracteres. Copie-o de novo da página Nós.",
@@ -134,8 +138,11 @@ class Instance:
         name = f"[{host}]" if ":" in host else host
         self.host = name if port in (None, 443) else f"{name}:{port}"
         context = ssl.create_default_context()
-        if ca_file and Path(ca_file).is_file() and "BEGIN CERTIFICATE" in Path(ca_file).read_text("ascii", "ignore"):
-            context.load_verify_locations(cafile=ca_file)
+        try:
+            if ca_file and Path(ca_file).is_file() and Path(ca_file).read_bytes().strip():
+                context.load_verify_locations(cafile=ca_file)
+        except OSError:  # Not readable by the agent's user, or not a certificate (ssl.SSLError).
+            raise EntryRefused("join_ca_file") from None
         self._open = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context)).open
 
     def call(self, action: str, body: JSON) -> JSON:

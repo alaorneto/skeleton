@@ -169,7 +169,10 @@ def prepare_local(environ: Any) -> None:
     copy = LocalCopy(Path(environ["SKELETON_INSTANCE_DB"]), Path(environ["SKELETON_INSTANCE_KEY_FILE"]))
     ca_file = environ.get("SKELETON_CA_FILE")
     if ca_file and Path(ca_file).is_file():
-        text = Path(ca_file).read_text(encoding="ascii")
+        try:
+            text = Path(ca_file).read_text(encoding="ascii")
+        except (OSError, UnicodeError):
+            raise AgentError("instance_ca_unreadable") from None
         if "PRIVATE KEY" in text:
             raise AgentError("instance_ca_private_key")
         if "BEGIN CERTIFICATE" in text:

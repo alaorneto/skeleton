@@ -34,6 +34,10 @@ NODES_ERROR_TEXT = {
     "instance_ca_private_key": gettext_lazy(
         "O arquivo da CA traz uma chave privada. Deixe nele só o certificado da CA."
     ),
+    "instance_ca_unreadable": gettext_lazy(
+        "O agente não consegue ler o arquivo de SKELETON_CA_FILE. Deixe-o legível para todos (chmod 644) e reinicie o "
+        "agente."
+    ),
     "node_key_unreadable": gettext_lazy("Este nó não lê a própria chave de entrada. Esqueça o nó e inclua-o de novo."),
     "invalid_node_key": gettext_lazy(
         "A chave de entrada deste nó não é válida. Esqueça o nó e inclua-o de novo com outro código."

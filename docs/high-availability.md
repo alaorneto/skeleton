@@ -170,7 +170,7 @@ O nome do projeto Compose tem de ser **o mesmo** antes e depois, porque é ele q
 4. As duas telas mostram a **impressão** da chave do servidor novo. Em **Nós**, compare e use **Aprovar entrada**. Se forem diferentes, recuse: outro servidor está usando o código.
 5. O servidor testa de lá o banco, o Redis e os anexos, grava a configuração, instala a versão da instância e abre o site. Inclua-o no balanceador só depois que `/health/ready/` responder `200`.
 
-O que o servidor recebe vai cifrado para a chave que ele criou: a chave mestra, a configuração, a versão e a credencial `skeleton_agent`. **A credencial owner nunca vai**: um nó que entra pela tela é sempre seguidor. A cópia cifrada é apagada do banco na entrega ou no vencimento. Cinco tentativas erradas cancelam o código. Se o certificado da instância é de uma CA privada, aponte `SKELETON_NODE_ENTRY_CA_FILE` para ela no servidor novo.
+O que o servidor recebe vai cifrado para a chave que ele criou: a chave mestra, a configuração, a versão e a credencial `skeleton_agent`. **A credencial owner nunca vai**: um nó que entra pela tela é sempre seguidor. A cópia cifrada é apagada do banco na entrega ou no vencimento. Cinco tentativas erradas cancelam o código. Se o certificado da instância é de uma CA privada, aponte `SKELETON_NODE_ENTRY_CA_FILE` para o certificado dela no servidor novo, num arquivo que todos possam ler (`chmod 644`).
 
 *Resultado esperado:* **Nós** mostra o nó com sinal, com web, worker e scheduler no ar, e `/health/release/` exibe a mesma geração dos demais. *Se falhar:* o motivo aparece nas duas telas, com o que corrigir, e nada do que foi recebido fica no servidor. Os outros nós não são afetados; corrija e gere outro código.
 

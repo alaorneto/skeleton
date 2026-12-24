@@ -307,6 +307,7 @@ REMEDY_CODES = {
             "agent_already_current",
             # The page of the configuration (#1528) already has the field and the button.
             "instance_ca_private_key",
+            "instance_ca_unreadable",
             "instance_cache_unreachable",
             "instance_database_unreachable",
             "instance_key_required",

@@ -401,6 +401,9 @@ def test_the_ca_file_of_the_server_is_taken_once(tmp_path):
         instance_config.prepare_local(environ)
         assert kept in copy.ca()
         copy.write_ca("-----BEGIN CERTIFICATE-----\nfrom-a-revision\n")
+    Path(environ["SKELETON_CA_FILE"]).write_bytes(b"\xff\xfe")
+    with pytest.raises(AgentError, match="instance_ca_unreadable"):
+        instance_config.prepare_local(environ)
 
 
 def test_the_first_node_takes_the_new_addresses_once(tmp_path):

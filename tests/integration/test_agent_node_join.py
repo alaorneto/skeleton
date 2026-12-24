@@ -6,6 +6,7 @@ Against PostgreSQL, with the two agents of ``test_agent_instance_config``. The n
 
 import dataclasses
 import json
+import os
 import re
 import time
 import uuid
@@ -469,6 +470,15 @@ def test_giving_up_stops_the_request(prepared, server):
     finish(server)
     approve(prepared, selector)
     assert "Pedir entrada" in screen(server) and not node_entry.Place.of(server.environ).copy.key_path.exists()
+
+
+def test_a_ca_file_that_cannot_be_used_is_said_by_its_variable(tmp_path):
+    ca_file = tmp_path / "ca.crt"
+    ca_file.write_text("-----BEGIN CERTIFICATE-----\nnot one\n", encoding="ascii")
+    with pytest.raises(node_entry.EntryRefused, match="join_ca_file"):
+        node_entry.Instance("https://skeleton.example.test", str(ca_file))
+    assert "SKELETON_NODE_ENTRY_CA_FILE" in node_entry.SENTENCES["join_ca_file"]
+    node_entry.Instance("https://skeleton.example.test", os.devnull)  # Compose's default: no private CA.
 
 
 def test_the_entry_screen_asks_for_https_the_token_and_the_form_of_its_page(server):
