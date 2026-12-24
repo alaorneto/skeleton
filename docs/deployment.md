@@ -926,6 +926,13 @@ As apps first-party (`skeleton/contrib`) vêm no wheel do núcleo e não passam 
 | Retirar com dados | Pelo agente, remova a última app que a usa: o inventário passa a listar a biblioteca em `retained_libraries` e o startup a trata como retida. Instalada por opt-in ou por `PROJECT_APPS`: tire o nome de `SKELETON_BUNDLED_APPS` (ou a app de `PROJECT_APPS`), ponha em `SKELETON_BUNDLED_RETAINED`, reinicie e rode `manage.py sync_bundled_apps` | O estado vira `schema_retained`; as tabelas ficam, validadas pelo snapshot congelado do wheel. Nada é apagado |
 | Reinstalar | Instale de novo uma app que dependa dela (ou volte o nome para `SKELETON_BUNDLED_APPS` e tire de `SKELETON_BUNDLED_RETAINED`), reinicie e rode `migrate` | O estado volta a `bundled` com os mesmos UUIDs e registros; a biblioteca fica efetiva de novo onde a app está efetiva |
 
+**Retirar o Suporte ou os Chamados** (`bundled_app`). O procedimento é o mesmo das bibliotecas instaladas por opt-in, também para o `helpcenter`, que não tem tabelas ([#1518](https://github.com/alaorneto/skeleton/issues/1518)):
+
+1. Tire o nome de `SKELETON_BUNDLED_APPS` e ponha em `SKELETON_BUNDLED_RETAINED`, no ambiente ou em `/platform/instance/`.
+2. Reinicie e rode `manage.py sync_bundled_apps` (um `migrate` também sincroniza).
+
+A app fica `schema_retained` e é desativada nas organizações em que estava ativa. Para reinstalar, volte o nome para `SKELETON_BUNDLED_APPS`, tire-o de `SKELETON_BUNDLED_RETAINED`, reinicie e rode `migrate`. A reinstalação não religa a app onde ela foi desativada, nem mesmo uma ativa por padrão como o Suporte: cada organização a ativa de novo na página de apps.
+
 `check_skeleton_schema` aponta `bundled_divergence` quando a app sai de `SKELETON_BUNDLED_APPS` sem entrar em `SKELETON_BUNDLED_RETAINED` (as tabelas ficariam sem classificação), quando volta sem `sync_bundled_apps` ou quando está instalada sem registro (falta `migrate`). Um nome fora do mapa fixo, ou o mesmo nome nas duas listas, para o startup.
 
 **Livro contábil** (#517). É instalado com a app que o usa (ou com `ledger` em `SKELETON_BUNDLED_APPS`), seguido de `migrate`; fica efetivo onde essa app está ativa, sem liberação nem ativação próprias. O job diário `ledger.recurrences` gera os títulos recorrentes e precisa do worker e do agendador. Retirá-lo (pela remoção da última app que o usa, ou com `SKELETON_BUNDLED_RETAINED=ledger` e `sync_bundled_apps`) preserva livros, lançamentos selados, títulos e baixas (os selos e o guard continuam valendo nas tabelas retidas); reinstalar devolve os mesmos registros. Nada do livro é apagado pela retirada.
