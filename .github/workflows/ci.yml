@@ -849,12 +849,14 @@ jobs:
               volumes: ["$GITHUB_WORKSPACE/tools:/rehearsal/tools:ro"]
             proxy:
               command: ["caddy", "reverse-proxy", "--from", "$HOST", "--to", "web:8000", "--internal-certs"]
+              # Só em 127.0.0.1: alguns runners têm um processo próprio em 127.0.0.2:443, e 0.0.0.0 não abriria.
+              ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443"]
           EOF
       - name: Servidor vazio, o setup abre no endereço público
         run: |
           set -eu
           . tools/setup_rehearsal.sh
-          up_with_proxy one up -d --build
+          one up -d --build
           healthy agent one
           healthy web one
           proxy_ca
@@ -893,7 +895,7 @@ jobs:
           . tools/setup_rehearsal.sh
           one exec -T web sh -c 'echo kept > /files/ci-probe'
           one down
-          up_with_proxy one up -d
+          one up -d
           healthy web one
           public login
       - name: Backup, perda do servidor e restauração
@@ -911,7 +913,7 @@ jobs:
           done
           # O servidor perdido: containers e volumes, inclusive o banco.
           one down -v
-          up_with_proxy one up -d
+          one up -d
           healthy agent one
           one stop web worker scheduler agent
           for volume in instance files agent_state agent_private releases; do
@@ -1007,7 +1009,7 @@ jobs:
             printf '  %s:\n    %s\n' "$service" "$hosts" >> "$RUNNER_TEMP/compose.hosts.yaml"
           done
           # O mesmo nome de projeto: os volumes do agente, com o release e as apps, continuam.
-          up_with_proxy node one up -d --build --remove-orphans
+          node one up -d --build --remove-orphans
           healthy agent node one
           healthy web node one
           # O mesmo release de antes, sem reinstalar nada.
