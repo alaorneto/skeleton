@@ -17,10 +17,11 @@ channel between agents (#680) carried, so a node needs no certificate, secret or
   the tables again. A lost notice delays nothing beyond the polling ceiling of each wait.
 
 Every follower connects as the same role ``skeleton_agent``: the database does not stop one follower
-from inserting a request with another node's id. That is the same trust as the shared secret of the
-former channel (any holder signed as any node); the primary still checks every request like one from
-its own socket. The web and the runtime role never see the schema. Standard library and ``psycopg``
-only: no Django here.
+from inserting a request with another node's id. In a cluster configured by files that is the same trust
+as the shared secret of the former channel (any holder signed as any node), and the primary still checks
+every request like one from its own socket. In ``replicated``, where a server can be forgotten, each
+request and each answer carry a proof made with the node's own key (``bus_proof.py``, #1531). The web
+and the runtime role never see the schema. Standard library and ``psycopg`` only: no Django here.
 """
 
 from __future__ import annotations
@@ -100,6 +101,12 @@ class Bus:
         self._forwards = threading.BoundedSemaphore(MAX_CONCURRENT_FORWARDS)
         self._listen_lock = threading.Lock()
         self._listener: Any = None
+        self._ran: dict[str, int] = {}  # The proven requests this primary ran, for as long as one is accepted.
+
+    @property
+    def signed(self) -> bool:
+        """Whether requests and answers carry a proof: only the ``replicated`` mode has a key per node."""
+        return getattr(self.coordinator, "copy", None) is not None
 
     @property
     def node_id(self) -> str:
@@ -160,14 +167,17 @@ class Bus:
             if method == "POST" and path == "/uploads":
                 upload, body = self.put_blob(body, "upload"), None
             request_id = str(uuid.uuid4())
-            self.coordinator._execute(
-                "INSERT INTO skeleton_deploy.request (id, node_id, method, path, body, upload_digest)"
-                " VALUES (%s, %s, %s, %s, %s, %s)",
-                (request_id, self.node_id, method, path, json.dumps(body) if body is not None else None, upload),
-            )
+            row = (request_id, self.node_id, method, path, json.dumps(body) if body is not None else None, upload)
+            key = self._insert_signed(row, body, int(primary["epoch"])) if self.signed else None
+            if key is None:
+                self.coordinator._execute(
+                    "INSERT INTO skeleton_deploy.request (id, node_id, method, path, body, upload_digest)"
+                    " VALUES (%s, %s, %s, %s, %s, %s)",
+                    row,
+                )
             self.notify("request")
             try:
-                return self._answer(request_id)
+                return self._answer(request_id, key)
             finally:
                 if path in SCRUBBED:
                     self.coordinator._execute(
@@ -177,6 +187,27 @@ class Bus:
                     )
         finally:
             self._forwards.release()
+
+    def _insert_signed(self, row: tuple[Any, ...], body: Any, epoch: int) -> bytes:
+        """The request with this node's proof; the key also checks the answer."""
+        from . import bus_proof, sealing
+
+        directory, primary = self.coordinator.private_root, self.coordinator.transport_key()
+        if directory is None or not primary:
+            raise AgentError("token_transport_unavailable", 503)
+        key = bus_proof.node_side(sealing.node_private(directory), primary)
+        stamp = int(self.coordinator.query_one("SELECT extract(epoch FROM now())::bigint")[0])
+        request_id, node_id, method, path, _, upload = row
+        proof = bus_proof.of_request(
+            key, request_id=request_id, epoch=epoch, stamp=stamp, node_id=node_id, method=method, path=path, body=body,
+            upload=upload,
+        )  # fmt: skip
+        self.coordinator._execute(
+            "INSERT INTO skeleton_deploy.request (id, node_id, method, path, body, upload_digest, proof, stamp)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (*row, proof, stamp),
+        )
+        return key
 
     def _primary_is_older(self, primary: JSON) -> bool:
         """True when the primary runs an agent before the bus and older than this one (#938)."""
@@ -192,14 +223,18 @@ class Bus:
             return False  # Unknown: try the bus; the 30 s still answer primary_unreachable.
         return theirs is not None and theirs < Version(BUS_SINCE) and theirs < ours
 
-    def _answer(self, request_id: str) -> Any:
+    def _answer(self, request_id: str, key: bytes | None = None) -> Any:
+        columns = "state, status, response" + (", answer_proof" if key is not None else "")
         deadline = self._clock() + FORWARD_TIMEOUT_S
         while True:
             row = self.coordinator.query_one(
-                "SELECT state, status, response FROM skeleton_deploy.request WHERE id = %s", (request_id,)
+                f"SELECT {columns} FROM skeleton_deploy.request WHERE id = %s",  # noqa: S608 - fixed columns
+                (request_id,),
             )
             if row is not None and row[0] == "done":
                 status, response = int(row[1]), row[2]
+                if key is not None:
+                    self._check_answer(key, request_id, status, response, row[3])
                 if status >= 400:
                     error = response if isinstance(response, dict) else {}
                     code = error.get("error")
@@ -216,6 +251,16 @@ class Bus:
                 )
                 raise AgentError("primary_unreachable", 503)
             self._sleep(POLL_S)
+
+    @staticmethod
+    def _check_answer(key: bytes, request_id: str, status: int, response: Any, proof: Any) -> None:
+        """Only the primary answers. Its refusal of a node it no longer knows has no key to prove it with."""
+        from . import bus_proof
+
+        if bus_proof.same(bus_proof.of_answer(key, request_id=request_id, status=status, response=response), proof):
+            return
+        if (status, response) != (403, {"error": "node_not_admitted"}):
+            raise AgentError("primary_unreachable", 503)
 
     # ------------------------------------------------------------------ blobs
 
@@ -350,29 +395,67 @@ class Bus:
         row = self.coordinator.query_one(
             "UPDATE skeleton_deploy.request SET state = 'running' WHERE id = ("
             " SELECT id FROM skeleton_deploy.request WHERE state = 'queued' ORDER BY created_at"
-            " FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id, node_id, method, path, body, upload_digest"
+            " FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id, node_id, method, path, body, upload_digest, proof, stamp,"
+            " extract(epoch FROM now())::bigint"
         )
         if row is None:
             return False
-        request_id, node_id, method, path, body, upload = row
-        status, response = self._run(service, tickets, node_id, method, path, body, upload)
+        request_id, node_id, method, path, body, upload = row[:6]
+        public, key = self._admitted(node_id) if self.signed else None, None
+        if self.signed:
+            key = self._proven(row, public)
+        if self.signed and not public:  # Forgotten, and its agent still asks (#1531).
+            status, response = 403, {"error": "node_not_admitted"}
+        elif self.signed and key is None:  # Not the node it says, a copy, or signed for another primary.
+            status, response = 503, {"error": "primary_unreachable"}
+        else:
+            status, response = self._run(service, tickets, node_id, method, path, body, upload)
+        proof = ""
+        if key is not None:
+            from . import bus_proof
+
+            proof = bus_proof.of_answer(key, request_id=str(request_id), status=status, response=response)
         self.coordinator._execute(
-            "UPDATE skeleton_deploy.request SET state = 'done', status = %s, response = %s, answered_at = now()"
-            " WHERE id = %s",
-            (status, json.dumps(response), str(request_id)),
+            "UPDATE skeleton_deploy.request SET state = 'done', status = %s, response = %s, answer_proof = %s,"
+            " answered_at = now() WHERE id = %s",
+            (status, json.dumps(response), proof, str(request_id)),
         )
         self.notify(f"response:{request_id}")
         return True
+
+    def _admitted(self, node_id: str) -> str | None:
+        from .joins import admitted_key
+
+        return admitted_key(self.coordinator, node_id)
+
+    def _proven(self, row: Any, public: str | None) -> bytes | None:
+        """The key shared with the admitted node that made this request, or None when nobody proved it."""
+        from . import bus_proof
+        from .source_tokens import transport_private
+
+        request_id, node_id, method, path, body, upload, proof, stamp, now = row
+        request_id, stamp, now = str(request_id), int(stamp), int(now)
+        self._ran = {ran: at for ran, at in self._ran.items() if at >= now - bus_proof.WINDOW_S}
+        if not public or not now - bus_proof.WINDOW_S <= stamp <= now or request_id in self._ran:
+            return None
+        try:
+            key = bus_proof.primary_side(transport_private(self.coordinator.storage_root, create=False), public)
+        except (AgentError, ValueError) as error:
+            log_internal_error(error)
+            return None
+        expected = bus_proof.of_request(
+            key, request_id=request_id, epoch=int(self.coordinator.epoch or 0), stamp=stamp, node_id=node_id,
+            method=method, path=path, body=body, upload=upload,
+        )  # fmt: skip
+        if not bus_proof.same(expected, proof):
+            return None
+        self._ran[request_id] = stamp
+        return key
 
     def _run(self, service: Any, tickets: Any, node_id: str, method: str, path: str, body: Any, upload: Any) -> Any:
         from .routes import Routes
 
         try:
-            if getattr(self.coordinator, "copy", None) is not None:
-                from .joins import admission
-
-                if admission(self.coordinator, node_id) != "admitted":
-                    raise AgentError("node_not_admitted", 403)  # Forgotten, and its agent still asks (#1531).
             if method == "POST" and path == "/uploads":
                 data = self.read_blob(upload)
                 try:

@@ -34,7 +34,8 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -148,6 +149,10 @@ DDL = (
     " CHECK (rotation IN ('', 'distribute', 'reencrypt', 'retire')),"
     " rotation_key text NOT NULL DEFAULT '', rotated_at timestamptz, epoch bigint NOT NULL)",
     "ALTER TABLE skeleton_deploy.rollout ADD COLUMN IF NOT EXISTS config_revision bigint",
+    # The proofs of ``bus_proof.py``: who asked, when, and that the primary answered. Empty outside ``replicated``.
+    "ALTER TABLE skeleton_deploy.request ADD COLUMN IF NOT EXISTS proof text NOT NULL DEFAULT ''",
+    "ALTER TABLE skeleton_deploy.request ADD COLUMN IF NOT EXISTS stamp bigint NOT NULL DEFAULT 0",
+    "ALTER TABLE skeleton_deploy.request ADD COLUMN IF NOT EXISTS answer_proof text NOT NULL DEFAULT ''",
     "ALTER TABLE skeleton_deploy.node ADD COLUMN IF NOT EXISTS config_revision bigint",
     "ALTER TABLE skeleton_deploy.node ADD COLUMN IF NOT EXISTS key_ids text NOT NULL DEFAULT ''",
     "CREATE TABLE IF NOT EXISTS skeleton_deploy.node_admitted ("
@@ -161,7 +166,7 @@ DDL = (
     " 'cancelled', 'expired')), errors integer NOT NULL DEFAULT 0, public_key text NOT NULL DEFAULT '',"
     " agent_version text NOT NULL DEFAULT '', sealed text NOT NULL DEFAULT '', stage text NOT NULL DEFAULT '',"
     " error text NOT NULL DEFAULT '', created_by text NOT NULL DEFAULT '', decided_by text NOT NULL DEFAULT '',"
-    " created_at timestamptz NOT NULL DEFAULT now(), expires_at timestamptz NOT NULL,"
+    " created_at timestamptz NOT NULL DEFAULT now(), expires_at timestamptz NOT NULL, fetched_at timestamptz,"
     " changed_at timestamptz NOT NULL DEFAULT now(), epoch bigint NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS node_join_active ON skeleton_deploy.node_join (node_id)"
     " WHERE state IN ('open', 'requested', 'approved', 'delivered')",
@@ -305,6 +310,8 @@ class Coordinator:
         self.agent_problem: tuple[str, str] | None = None
         # This node's copy of the configuration (``instance_config.LocalCopy``) in ``replicated`` mode (#1528).
         self.copy: Any = None
+        # Where this node keeps its own key (``sealing.node_private``), set with ``copy`` (#1531).
+        self.private_root: Path | None = None
 
     # ------------------------------------------------------------------ connections
 
@@ -350,6 +357,21 @@ class Coordinator:
     def fenced_update(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         """Primary write that must affect exactly one row (fenced by epoch), else ``not_primary``."""
         self.primary_execute(sql, params, expect_row=True)
+
+    @contextmanager
+    def primary_transaction(self) -> Iterator[None]:
+        """The primary's writes inside become one: all of them, or none when anything stops in between."""
+        with self._lock:
+            if not self.is_primary or self._lock_conn is None:
+                raise AgentError("not_primary", 409)
+            try:
+                with self._lock_conn.transaction():
+                    yield
+            except AgentError:
+                raise
+            except Exception:  # noqa: BLE001 - the session was lost at the BEGIN or at the COMMIT
+                self.release()
+                raise AgentError("not_primary", 409) from None
 
     def notice(self, payload: str) -> None:
         """Wake the other agents (#933); never data, best effort: they also poll."""
@@ -1014,4 +1036,8 @@ def coordinator_for(config: Any, *, agent_version: str = "", agent_protocol: str
     from .instance_config import local_copy
 
     coordinator.copy = local_copy(config)
+    if coordinator.copy is not None:
+        from .joins import private_dir
+
+        coordinator.private_root = private_dir(config)
     return coordinator

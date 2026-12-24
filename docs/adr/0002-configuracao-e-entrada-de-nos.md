@@ -43,7 +43,7 @@ O servidor novo sobe um arquivo Compose próprio, sem PostgreSQL, sem Redis e se
 4. O primário sela para aquela chave pública o que o nó precisa: chave mestra, URL runtime, URL da role `skeleton_agent`, CA do servidor de dados e interruptores de aplicativos. O pacote passa pelo web já cifrado e é apagado do banco na entrega ou no vencimento.
 5. O agente novo testa o banco, o Redis e os anexos, grava a configuração, instala o release do cluster e começa a dar sinal. Uma falha aparece nas duas telas, e a tentativa seguinte usa outro código.
 
-Toda recusa (código errado, usado, vencido ou cancelado) tem a mesma resposta. Há limite por IP, e cinco erros cancelam o código. Emissão, tentativa, aprovação, entrega e cancelamento vão para a auditoria, sem valores.
+Toda recusa (código errado, usado, vencido ou cancelado) tem a mesma resposta. Há limite por IP, e cinco erros cancelam o código. Emissão, tentativa, aprovação, busca do pacote, entrega e cancelamento vão para a auditoria, sem valores. A busca é registrada antes de o pacote sair: se a inclusão terminar sem a entrada do nó, a página avisa que alguém já tem o que ele levava.
 
 ### 5. O nó entra sempre como seguidor
 
@@ -56,6 +56,8 @@ A página **Nós** confere o que falta para receber outro nó: banco e Redis por
 ### 7. Esquecer impede a volta, mas não revoga segredos
 
 O cluster passa a manter a lista de nós admitidos. **Esquecer** tira o nó dela, e o agente de um nó fora da lista para os serviços em vez de se registrar de novo, como faz hoje no primeiro sinal. Voltar exige outro código.
+
+Todos os seguidores usam a mesma role do banco, então a linha de um pedido no barramento não prova quem o fez. Em `replicated`, cada pedido e cada resposta levam um código de autenticação calculado com a chave X25519 do nó e a chave de transporte do primário. Sem isso, um servidor esquecido que guardou a senha poderia se passar por um nó admitido e aprovar a própria volta.
 
 Isso basta para um servidor desativado. **Não basta para um servidor comprometido**, que continua conhecendo a chave mestra e as senhas compartilhadas. Nesse caso é preciso trocar as senhas das roles, girar a chave mestra e trocar os segredos que ela protegia. A tela diz isso ao esquecer um nó.
 
