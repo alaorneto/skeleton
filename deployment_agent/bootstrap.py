@@ -59,7 +59,7 @@ CORE = "django-skeleton"
 # The switches that change INSTALLED_APPS go to every profile, so the build, the migrations and the
 # runtime see the same apps. Billing only turns a feature on: its keyring (E037) exists only in the
 # runtime configuration, so it goes only there; the build and migration checks would refuse it.
-APP_VARIABLES = ("SKELETON_BUNDLED_APPS", "SKELETON_ENABLE_EXAMPLE_APP")
+APP_VARIABLES = ("SKELETON_BUNDLED_APPS", "SKELETON_BUNDLED_RETAINED", "SKELETON_ENABLE_EXAMPLE_APP")
 RUNTIME_VARIABLES = ("SKELETON_BILLING_ENABLED",)
 FEATURE_VARIABLES = APP_VARIABLES + RUNTIME_VARIABLES
 

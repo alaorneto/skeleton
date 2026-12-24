@@ -70,6 +70,18 @@ def test_the_configuration_comes_from_the_variables(tmp_path):
     assert "SKELETON_INSTANCE_DB=/instance/instance.sqlite3" in files["runtime.env"]
 
 
+def test_the_retired_first_party_apps_reach_every_profile(tmp_path, subtests):
+    """Without them the owner phases see the retired apps' tables as unclassified (#1522)."""
+    for case, mode in (("standalone", ""), ("cluster, as compose.yaml", "cluster")):
+        with subtests.test(case=case):
+            changes = {"SKELETON_INSTANCE_MODE": mode, "SKELETON_BUNDLED_RETAINED": "support"}
+            files = container_config(environ(tmp_path, **changes))[1]
+            for name in ("runtime.env", "migration.env", "build.env"):
+                assert "SKELETON_BUNDLED_RETAINED=support\n" in files[name], name
+    with subtests.test(case="unset"):
+        assert "RETAINED" not in "".join(container_config(environ(tmp_path))[1].values())
+
+
 def test_the_official_publisher_is_the_default_and_a_fork_replaces_it(tmp_path, subtests):
     from deployment_agent.bootstrap import OFFICIAL_PUBLISHER, OFFICIAL_PUBLISHER_KEY, OFFICIAL_SOURCE
 

@@ -286,6 +286,8 @@ docker compose -p no-a --env-file /srv/skeleton/no-a.env up -d   # um nó; o .en
 docker compose -p no-a exec agent python -m deployment_agent --config /agent/private/agent.json cluster status
 ```
 
+Ao [retirar uma app first-party com dados](#apps-first-party), declare `SKELETON_BUNDLED_RETAINED` no arquivo de ambiente da instância (`SKELETON_INSTANCE_ENV_FILE`), não no `.env` do projeto: o `compose.yaml` não a repassa de lá. O agente a leva a todos os perfis (`runtime`, `migration` e `build`), para que as fases de uma atualização continuem classificando as tabelas retidas.
+
 O healthcheck do `web` (`python -m skeleton.api.healthcheck`) consulta `/health/live/` localmente sem inicializar o Django, escolhendo o cabeçalho `Host` nesta ordem: `localhost` em modo setup; depois `DJANGO_HEALTH_HOST` (se definido no ambiente ou no SQLite da instância); caso contrário, o primeiro host de `DJANGO_ALLOWED_HOSTS`. Só é necessário definir `DJANGO_HEALTH_HOST` quando o primeiro item da lista não serve como host concreto (por exemplo, um curinga `.example.org`), e o valor escolhido precisa estar na allowlist. No `compose.standalone.yaml` e no `compose.sandbox.yaml`, o web usa os nomes `postgres` e `redis` da rede Compose; no `compose.yaml`, usa os endereços do servidor de dados (em um único host, `host.docker.internal` alcança o host).
 
 Por padrão, `SKELETON_BUNDLED_APPS` (`calendar,ledger,helpcenter`), `SKELETON_ENABLE_EXAMPLE_APP` e `SKELETON_BILLING_ENABLED` vêm ligados e podem ser desativados por variável de ambiente; a cobrança ligada não cobra nada sem produtos, preços e conta de provedor configurados.
