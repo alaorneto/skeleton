@@ -2,6 +2,25 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.44.0](https://github.com/alaorneto/skeleton/compare/v0.43.0...v0.44.0) — 2026-12-24
+
+### Funcionalidades
+
+- Fazer do setup a instalação padrão de produção, com um único nó ([#1520](https://github.com/alaorneto/skeleton/issues/1520)) — PR [#1525](https://github.com/alaorneto/skeleton/pull/1525)
+- **adr:** decide where nodes read the configuration and how they join (PR [#1526](https://github.com/alaorneto/skeleton/pull/1526)) — parte de [#1521](https://github.com/alaorneto/skeleton/issues/1521)
+
+### Correções
+
+- Incluir o Suporte (helpcenter) no padrão do compose.yaml ([#1515](https://github.com/alaorneto/skeleton/issues/1515)) — PR [#1516](https://github.com/alaorneto/skeleton/pull/1516)
+- Alinhar os filtros de Tarefas e mostrar as quantidades em pílulas ([#1514](https://github.com/alaorneto/skeleton/issues/1514)) — PR [#1517](https://github.com/alaorneto/skeleton/pull/1517)
+- Permitir retirar o Suporte (helpcenter) depois do migrate ([#1518](https://github.com/alaorneto/skeleton/issues/1518)) — PR [#1519](https://github.com/alaorneto/skeleton/pull/1519)
+- Repassar SKELETON_BUNDLED_RETAINED a todos os perfis do agente ([#1522](https://github.com/alaorneto/skeleton/issues/1522)) — PR [#1524](https://github.com/alaorneto/skeleton/pull/1524)
+- Limitar o código do MFA a 6 dígitos e separar o código de recuperação ([#1523](https://github.com/alaorneto/skeleton/issues/1523)) — PR [#1534](https://github.com/alaorneto/skeleton/pull/1534)
+
+### Manutenção
+
+- Montar os wheels dos testes fora do checkout, para a suíte paralela não ler a versão pela metade ([#1512](https://github.com/alaorneto/skeleton/issues/1512)) — PR [#1513](https://github.com/alaorneto/skeleton/pull/1513)
+
 ## [0.43.0](https://github.com/alaorneto/skeleton/compare/v0.42.0...v0.43.0) — 2026-12-22
 
 ### Melhorias
