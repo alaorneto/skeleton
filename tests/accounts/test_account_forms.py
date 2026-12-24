@@ -75,7 +75,7 @@ def test_the_totp_activation(subtests):
     with subtests.test("the code on a numeric keypad, drawn as six places (#1118)"):
         assert 'inputmode="numeric"' in code and 'autocomplete="one-time-code"' in code
         assert 'placeholder="___ ___"' in code and 'data-otp="6"' in code and 'class="otp-input"' in code
-        assert 'maxlength="8"' in code  # a recovery code still fits
+        assert 'maxlength="6"' in code and "data-otp-recovery" not in code  # only the app's code (#1523)
     with subtests.test("the secret can be focused and copied"):
         secret = re.search(r'<input[^>]*id="authenticator_secret"[^>]*>', html).group(0)
         assert "readonly" in secret and "disabled" not in secret

@@ -974,6 +974,8 @@ class Composer:
                 value = "Ligado"
             off = value.lower() in ("não", "desligado", "off", "false", "")
             put("Interruptor", {"Estado": "Desligado" if off else "Ligado", "Rótulo": label, **hp})
+        elif kind == "error":  # a refused value: the message takes the place of the help
+            put("Campo de texto", {"Estado": "Erro", "Rótulo": label, "Valor": value or " ", **hp})
         else:
             put(
                 "Campo de texto",
