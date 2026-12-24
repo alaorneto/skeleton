@@ -4,6 +4,7 @@ The core has no first-party app yet, so a manifest flagged ``bundled`` stands in
 (registered only in this test); the table-level retention is proven with the calendar (#84).
 """
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -101,6 +102,16 @@ def test_retained_names_come_from_the_fixed_map():
         bundled_conf.retained_snapshot_paths(["notes"], installed=("notes",), snapshots={"notes": "x.json"})
     [path] = bundled_conf.retained_snapshot_paths(["notes"], snapshots={"notes": "contrib/notes/retained.json"})
     assert path.replace("\\", "/").endswith("skeleton/contrib/notes/retained.json")
+
+
+def test_every_first_party_app_can_be_retained():
+    """A name without a snapshot could never be opted out after migrating (#1518)."""
+    assert set(bundled_conf.BUNDLED_SNAPSHOTS) == set(bundled_conf.BUNDLED_APPS)
+    for name, path in zip(
+        bundled_conf.BUNDLED_APPS, bundled_conf.retained_snapshot_paths(bundled_conf.BUNDLED_APPS), strict=True
+    ):
+        with open(path, encoding="utf-8") as stream:
+            assert json.load(stream)["app_label"] == bundled_conf.BUNDLED_LABELS[name]
 
 
 @pytest.mark.needs_example_app
