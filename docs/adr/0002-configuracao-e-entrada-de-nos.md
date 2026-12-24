@@ -1,6 +1,6 @@
 # ADR 0002: configuração da instância e entrada de nós pela tela
 
-- Situação: proposta (#1521)
+- Situação: aceita (#1521)
 - Data: 2026-12-24
 
 ## Contexto
