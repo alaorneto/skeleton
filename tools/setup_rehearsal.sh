@@ -36,6 +36,16 @@ from_email() {
     'from django.conf import settings; print(settings.DEFAULT_FROM_EMAIL)' | tail -n 1 | tr -d '\r'
 }
 
+# key_hash <one|two>: a digest of the node's keys. By line: the setup's file has no newline at its end.
+key_hash() {
+  node "$1" exec -T web cat /instance/keys/master.key | grep . | sha256sum | cut -d ' ' -f 1
+}
+
+# same <what> <got> <expected>: under set -e a bare [ ] would end the step without a word.
+same() {
+  [ "$2" = "$3" ] || { echo "$1: '$2', esperado '$3'" >&2; return 1; }
+}
+
 # watch_site / site_stayed_up: at each second, at least one of the two nodes was ready (as a balancer sees).
 watch_site() {
   : > "$RUNNER_TEMP/site-down"

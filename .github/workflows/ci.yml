@@ -1066,17 +1066,17 @@ jobs:
           public setting default_from_email changed@example.test --timeout 600
           site_stayed_up
           for name in one two; do
-            [ "$(from_email "$name")" = changed@example.test ]
+            same "remetente em $name" "$(from_email "$name")" changed@example.test
           done
           # A chave mestra nova chega aos dois sem reinício.
-          key() { node "$1" exec -T web sha256sum /instance/keys/master.key | cut -d ' ' -f 1; }
-          old=$(key one)
-          [ "$(key two)" = "$old" ]
+          old=$(key_hash one)
+          same "chave dos dois nós" "$(key_hash two)" "$old"
           watch_site
           public rotate-key --timeout 600
           site_stayed_up
-          [ "$(key one)" != "$old" ]
-          [ "$(key two)" = "$(key one)" ]
+          new=$(key_hash one)
+          [ "$new" != "$old" ] || { echo "a chave mestra não mudou" >&2; exit 1; }
+          same "chave nova dos dois nós" "$(key_hash two)" "$new"
           both_nodes
       - name: Nenhum segredo no servidor novo além do que a instância entregou, nem nos logs
         run: |
