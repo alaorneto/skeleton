@@ -479,19 +479,26 @@ class Browser:
     """A browser at the web's port, over plain HTTP behind a trusted proxy that says https.
 
     With an ``https://`` address and a ``context`` it goes through the real proxy instead (#1520), and
-    then says nothing about the scheme: that is the proxy's part.
+    then says nothing about the scheme: that is the proxy's part. With ``forwarded=False`` there is no
+    proxy at all, as at the end of an SSH tunnel (#1521).
 
     Cookies are kept by name (the ``Secure`` flag is the proxy's business, as for a browser behind
     TLS), each ``POST`` carries the ``Origin`` of the site, and redirects are followed.
     """
 
     def __init__(
-        self, base_url: str, *, host: str, timeout: float = 120.0, context: ssl.SSLContext | None = None
+        self,
+        base_url: str,
+        *,
+        host: str,
+        timeout: float = 120.0,
+        context: ssl.SSLContext | None = None,
+        forwarded: bool = True,
     ) -> None:
         split = urlsplit(base_url)
         self.context = (context or ssl.create_default_context()) if split.scheme == "https" else None
         self.address, self.port = split.hostname or "127.0.0.1", split.port or (443 if self.context else 80)
-        self.host, self.timeout = host, timeout
+        self.host, self.timeout, self.forwarded = host, timeout, forwarded
         self.origin = f"https://{host}"
         self.cookies: dict[str, str] = {}
         self.path, self.status, self.body = "/", 0, ""
@@ -505,7 +512,8 @@ class Browser:
             )
         else:
             connection = http.client.HTTPConnection(self.address, self.port, timeout=self.timeout)
-            headers["X-Forwarded-Proto"] = "https"
+            if self.forwarded:
+                headers["X-Forwarded-Proto"] = "https"
         if self.cookies:
             headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
         if method == "POST":

@@ -46,7 +46,8 @@ Os nós de aplicação são descartáveis: todo o estado persistente fica no ser
 |---|---|---|
 | Banco da instância | PostgreSQL do projeto da instância no servidor de dados (`deploy/data-server/compose.yaml`) | **Sim**: backup contínuo (PITR) e dump lógico diário |
 | Anexos | Bucket S3 (`SKELETON_FILES_BACKEND=s3`) ou volume compartilhado (`SKELETON_FILES_SHARED=true`) | **Sim**: versionamento do bucket e replicação para outro bucket ou região, ou snapshot do volume |
-| Configuração da instância | Arquivo apontado por `SKELETON_INSTANCE_ENV_FILE` (gerado por `instance export-env`), igual em todos os nós | **Sim**, no cofre, a cada alteração |
+| Configuração da instância | Com uma configuração para todos os nós (`compose.node.yaml`), o schema `skeleton_deploy` do banco, cifrada, e uma cópia no volume `instance` de cada nó. Num cluster configurado por arquivo, o arquivo de `SKELETON_INSTANCE_ENV_FILE`, igual em todos os nós | **Sim**: vai junto do banco. Exporte-a também para o cofre a cada alteração |
+| Chave mestra da instância (`compose.node.yaml`) | `/instance/keys/master.key` no volume `instance` de cada nó; nunca no banco em claro | **Sim**, no cofre, **separada do backup do banco**, depois de cada rotação |
 | Estado do agente | `storage_root`, diretório de `SKELETON_AGENT_STATE_SOURCE` compartilhado entre os candidatos. Inclui o que o [console de resgate](updates.md#console-de-resgate) guarda: o hash dos códigos (`rescue-codes.json`), a chave que assina as sessões (`rescue-signing.key`), a época de revogação (`rescue-epoch`) e o histórico (`rescue-events/`). Também os ajustes feitos pela tela (`settings.json`, #1238) e o histórico de reparos (`repairs/`, #1234) | **Sim**, diário e ao final de cada operação. Depois de restaurar uma cópia, encerre as sessões e revogue os códigos na aba "Resgate": os da cópia voltam a valer até vencerem |
 | Releases | Volume `releases` de cada nó | **Sim, apenas o do primário**, após cada operação bem-sucedida (para casos de perda total); os demais nós sincronizam a partir dele |
 | `agent_private` de cada nó | Gerado na partida pelas variáveis do nó | Não (regenerável); mantenha as variáveis no cofre |
@@ -72,7 +73,7 @@ Mantenha todos os segredos abaixo no cofre, identificados por nome, ambiente e d
 
 | Segredo | Onde vive | Ambiente | Se for perdido | Como regenerar |
 |---|---|---|---|---|
-| **Chave mestra da instância** (`/instance/keys/master.key`) | Volume `instance` | Sandbox (e toda instância fora do modo cluster) | Os segredos do SQLite ficam ilegíveis e a instância não sobe | Não se regenera: restaure o volume ou reconfigure a instância usando a [configuração exportada](#configuração-da-instância) |
+| **Chave mestra da instância** (`/instance/keys/master.key`) | Volume `instance` | Toda instância fora do modo cluster; com vários nós, a mesma em todos | Os segredos da configuração ficam ilegíveis e a instância não sobe | Não se regenera: com outro nó de pé, copie o arquivo dele; senão, restaure o volume ou reconfigure a instância usando a [configuração exportada](#configuração-da-instância) |
 | **`MFA_ENCRYPTION_KEYS`** | Configuração da instância | Ambos | Autenticadores TOTP **e códigos de recuperação** ficam ilegíveis; usuários com MFA não conseguem entrar | Gere nova chave, apague os autenticadores (`mfa_authenticator`, com a owner) e instrua cada pessoa a recadastrar o MFA no próximo login |
 | **`IDENTITY_PROVIDER_ENCRYPTION_KEYS`** | Configuração da instância | Ambos | Segredos de provedores SSO (client secrets, chaves SAML) ficam ilegíveis | Gere nova chave e reconfigure cada provedor |
 | **`INTEGRATION_ENCRYPTION_KEYS`** | Configuração da instância | Ambos | Segredos de webhooks, integrações e apps que usam esse chaveiro ficam ilegíveis | Gere nova chave e recrie os segredos de cada webhook e integração |
@@ -102,7 +103,7 @@ Boas práticas para o cofre:
 
 ### Configuração da instância
 
-Em um nó instalado pelo setup, seja a produção ou o sandbox, a configuração vive no SQLite da instância cifrado pela chave mestra. Exporte-a para o cofre logo após o setup e após cada alteração em `/platform/instance/`: o arquivo resultante traz todas as chaves com os segredos decifrados, permitindo subir uma instância nova mesmo sem o SQLite nem a chave mestra. No cluster, esse mesmo formato corresponde diretamente ao arquivo `SKELETON_INSTANCE_ENV_FILE`.
+Em um nó instalado pelo setup, seja a produção ou o sandbox, a configuração vive no SQLite da instância cifrado pela chave mestra. Exporte-a para o cofre logo após o setup e após cada alteração em `/platform/instance/`: o arquivo resultante traz todas as chaves com os segredos decifrados, permitindo subir uma instância nova mesmo sem o SQLite nem a chave mestra. Com vários nós e uma configuração só, o comando funciona igual em qualquer nó. No cluster configurado por arquivo, esse mesmo formato corresponde diretamente ao arquivo `SKELETON_INSTANCE_ENV_FILE`.
 
 ```sh
 # No servidor. O web roda o release ativo; o arquivo nasce 0600 e nunca vai ao terminal.
@@ -189,7 +190,8 @@ Anote junto de cada conjunto as versões do núcleo e das apps (consultadas em `
 | Banco (segunda linha) | Dump lógico no servidor de dados dos schemas `skeleton` e `skeleton_deploy`: `docker exec <projeto>-postgres-1 pg_dump -U postgres -d skeleton --schema=skeleton --schema=skeleton_deploy --format=custom` | Diário; 7 diários e 4 semanais |
 | Papéis do banco | `pg_dumpall -U postgres --globals-only --no-role-passwords` (as senhas ficam no cofre e `deploy/postgres/bootstrap.sql` recria as roles) | Sempre que houver mudança |
 | Anexos | Versionamento do bucket (retendo versões excluídas) com replicação para outro bucket ou região; em volume compartilhado, snapshot do sistema de arquivos | Contínuo; 30 dias de versões |
-| Configuração da instância | Arquivo de `SKELETON_INSTANCE_ENV_FILE`, versionado no cofre | A cada alteração |
+| Configuração da instância | Exportação para o cofre ([configuração da instância](#configuração-da-instância)) ou, no cluster configurado por arquivo, o arquivo de `SKELETON_INSTANCE_ENV_FILE` | A cada alteração |
+| Chave mestra (`compose.node.yaml`) | `/instance/keys/master.key` de um nó, no cofre e separada do backup do banco | Na criação e depois de cada rotação |
 | Estado do agente | Snapshot ou cópia do diretório `SKELETON_AGENT_STATE_SOURCE` (journal, `uploads/` com pacotes do core e das apps, planos, `sources.json` e `publishers.json`) | Diário e após cada operação; 30 dias |
 | Releases do primário | Arquivo `tar` do volume `releases` do nó indicado como primário em `cluster status` | Após cada operação bem-sucedida; manter os 2 últimos |
 | Artefatos do cluster e servidor de dados | CA, certificados, segredo do canal, `server.crt`, `server.key` e arquivos `.env` dos projetos do servidor de dados | No cofre, a cada troca |

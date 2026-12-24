@@ -1,18 +1,64 @@
-# Shell helpers of the CI single-node rehearsal (#1520), sourced by each step of the job "Stack de um nó
+# Shell helpers of the CI production rehearsal (#1520, #1521), sourced by each step of the job "Stack de um nó
 # pelo setup" in .github/workflows/ci.yml. HOST is the public address of the instance (in /etc/hosts of
-# the runner), and the instance keeps one project name, "one", from the setup to the cluster.
+# the runner), and the instance keeps one project name, "one", from the setup to the second node.
 
 one() {
   docker compose -p one --env-file "$RUNNER_TEMP/one.env" -f compose.standalone.yaml -f compose.proxy.yaml \
     -f "$RUNNER_TEMP/compose.ci.yaml" -f "$RUNNER_TEMP/compose.one.yaml" "$@"
 }
 
-# node <one|two>: the same instance as a cluster; "one" is the node the setup installed.
+# node <one|two>: the same instance with one configuration for its nodes. "one" is the node the setup
+# installed, still behind its proxy; "two" gets nothing of the rehearsal, not even the package.
 node() {
-  name=$1
+  node_name=$1
   shift
-  docker compose -p "$name" --env-file "$RUNNER_TEMP/node-$name.env" -f compose.yaml \
-    -f "$RUNNER_TEMP/compose.ci.yaml" "$@"
+  set -- -f "$RUNNER_TEMP/compose.hosts.yaml" "$@"
+  if [ "$node_name" = one ]; then
+    set -- -f compose.proxy.yaml -f "$RUNNER_TEMP/compose.ci.yaml" -f "$RUNNER_TEMP/compose.one.yaml" "$@"
+  fi
+  docker compose -p "$node_name" --env-file "$RUNNER_TEMP/node-$node_name.env" -f compose.node.yaml "$@"
+}
+
+# both_nodes: the accounts and the old attachment open on each node, whose configuration passes the checks.
+both_nodes() {
+  for port in 8000 8001; do
+    python tools/setup_rehearsal.py login --url "http://127.0.0.1:$port" --host "$HOST"
+  done
+  for project in one two; do
+    [ "$(node "$project" exec -T web cat /files/ci-probe)" = kept ]
+    node "$project" exec -T web sh -c "$in_release" sh manage.py check --deploy --fail-level ERROR
+  done
+}
+
+# from_email <one|two>: the sender the settings of this node resolve now.
+from_email() {
+  node "$1" exec -T web sh -c "$in_release" sh manage.py shell -c \
+    'from django.conf import settings; print(settings.DEFAULT_FROM_EMAIL)' | tail -n 1 | tr -d '\r'
+}
+
+# watch_site / site_stayed_up: at each second, at least one of the two nodes was ready (as a balancer sees).
+watch_site() {
+  : > "$RUNNER_TEMP/site-down"
+  (
+    while :; do
+      up=no
+      for port in 8000 8001; do
+        if curl -fsS -m 5 -o /dev/null -H "Host: $HOST" "http://127.0.0.1:$port/health/ready/" 2>/dev/null; then up=yes; fi
+      done
+      [ "$up" = yes ] || date >> "$RUNNER_TEMP/site-down"
+      sleep 1
+    done
+  ) &
+  watcher=$!
+}
+
+site_stayed_up() {
+  kill "$watcher"
+  if [ -s "$RUNNER_TEMP/site-down" ]; then
+    echo "nenhum nó atendia em:" >&2
+    cat "$RUNNER_TEMP/site-down" >&2
+    return 1
+  fi
 }
 
 data() {
@@ -39,7 +85,8 @@ public() {
 }
 
 # release <web command...>: a command of the active release, as docs/backup-recovery.md runs it.
-in_release='cd /releases/current && SKELETON_PROJECT_ROOT=$PWD SKELETON_DEPLOYMENT_INVENTORY=$PWD/inventory.json PYTHONPATH=$PWD exec .venv/bin/python "$@"'
+# With several nodes the switches of the apps come from the agent, in the control volume (#1528).
+in_release='[ ! -f /control/node.env ] || { set -a; . /control/node.env; set +a; }; cd /releases/current && SKELETON_PROJECT_ROOT=$PWD SKELETON_DEPLOYMENT_INVENTORY=$PWD/inventory.json PYTHONPATH=$PWD exec .venv/bin/python "$@"'
 
 # The root of the proxy's own authority, once it has made one.
 proxy_ca() {
