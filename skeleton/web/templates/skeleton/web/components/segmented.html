@@ -1,4 +1,4 @@
 {% comment %}
-Troca de vista dentro da mesma aba (#472, #1258): `options=[{label, url, current}]` e `label`.
+Troca de vista dentro da mesma aba (#472, #1258): `options=[{label, url, current, count?}]` e `label`.
 Setas do teclado andam entre as opções (site.js); a forma vem dos tokens --segmented-* do tema.
-{% endcomment %}<nav class="segmented" aria-label="{{ label }}" data-segmented>{% for option in options %}<a href="{{ option.url }}"{% if option.current %} aria-current="true"{% endif %}>{{ option.label }}</a>{% endfor %}</nav>
+{% endcomment %}<nav class="segmented" aria-label="{{ label }}" data-segmented>{% for option in options %}<a href="{{ option.url }}"{% if option.current %} aria-current="true"{% endif %}>{{ option.label }}{% if option.count is not None and option.count != "" %} <span class="counter">{{ option.count }}</span>{% endif %}</a>{% endfor %}</nav>
