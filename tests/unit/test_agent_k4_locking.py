@@ -16,20 +16,20 @@ from deployment_agent.storage import AgentError
 
 
 def test_cluster_restart_acquires_deployment_lock_and_journals_operation(tmp_path, monkeypatch):
-    locks = []
+    locks, announced = [], []
 
     @contextmanager
     def tracking_lock(root, *, blocking=False):
         locks.append((Path(root), blocking))
         yield
 
+    def begin(cls, service, op, record, *, mode="window", phase="prepare"):
+        announced.append((mode, phase))
+        return SimpleNamespace(nodes=[], phase=lambda _p: None)
+
     monkeypatch.setattr(storage, "deployment_lock", tracking_lock)
     monkeypatch.setattr(rollout, "roll_local", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        rollout.Rollout,
-        "begin",
-        classmethod(lambda cls, service, op, record, mode="window": SimpleNamespace(nodes=[], phase=lambda _p: None)),
-    )
+    monkeypatch.setattr(rollout.Rollout, "begin", classmethod(begin))
 
     stored = {}
     root = tmp_path / "journal"
@@ -54,6 +54,7 @@ def test_cluster_restart_acquires_deployment_lock_and_journals_operation(tmp_pat
     result = rollout.restart_cluster(service)
     assert result["state"] == "restarted"
     assert locks == [(root, False)]
+    assert announced == [("rolling", "restart")]  # Nothing to prepare: a node acts only on its turn (#1540).
     op = stored[result["operation_id"]]
     assert op["action"] == "cluster_restart"
     assert op["state"] == "succeeded"

@@ -257,6 +257,7 @@ def test_rolling_switches_one_node_at_a_time_and_only_on_its_turn(cluster, monke
     monkeypatch.setattr(rollout.time, "sleep", lambda seconds: None)  # The drain grace of the test.
     service.config["drain_marker"] = str(Path(service.config["releases_root"]).parent / "node-b.drain")
     install = rollout.begin(PrimaryService(primary), {"id": "op-r"}, plan_record(new, release_digest), mode="rolling")
+    assert primary.rollout_state("op-r")["phase"] == "prepare"  # Unlike a restart, every node prepares first.
     follower = rollout.Follower(service)
     install.phase("prepare")
     follower.tick()
