@@ -537,19 +537,25 @@ class Coordinator:
         target_generation: int,
         nodes_json: str,
         base_applied_json: str | None = None,
+        phase: str = "prepare",
     ) -> None:
-        """Announce a rollout row fenced by the primary's lock connection and epoch."""
+        """Announce a rollout row fenced by the primary's lock connection and epoch.
+
+        The followers act on ``phase`` at once: announce only one whose answers the primary waits for,
+        or a phase that acts on a node's turn.
+        """
         with self._lock:
             self.assert_primary()
             self.fenced_update(
                 "INSERT INTO skeleton_deploy.rollout (operation_id, epoch, mode, phase, release, release_digest,"
                 " base_generation, target_generation, nodes, base_applied)"
-                " VALUES (%s, %s, %s, 'prepare', %s, %s, %s, %s, %s, %s)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
                 " ON CONFLICT (operation_id) DO UPDATE SET epoch = excluded.epoch, nodes = excluded.nodes",
                 (
                     operation_id,
                     self.epoch,
                     mode,
+                    phase,
                     release_name,
                     release_digest,
                     base_generation,
