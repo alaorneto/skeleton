@@ -2,6 +2,16 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.45.1](https://github.com/alaorneto/skeleton/compare/v0.45.0...v0.45.1) — 2026-12-25
+
+### Correções
+
+- Proteger o formulário guardado enquanto a confirmação de identidade é pedida ([#1537](https://github.com/alaorneto/skeleton/issues/1537)) — PR [#1538](https://github.com/alaorneto/skeleton/pull/1538)
+
+### Manutenção
+
+- **agent:** agent-v1.1.0 ([94329d2](https://github.com/alaorneto/skeleton/commit/94329d2c20f4bc79c3ad5dfc15f48abbe5733e1a))
+
 ## [0.45.0](https://github.com/alaorneto/skeleton/compare/v0.44.0...v0.45.0) — 2026-12-24
 
 ### Funcionalidades
