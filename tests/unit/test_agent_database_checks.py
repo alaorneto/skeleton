@@ -27,18 +27,23 @@ class Store:
 
 
 class Database(Backend):
-    """``psql`` answers ``server``, ``tables``, ``relations`` and ``capacity``; ``pg_dump`` its version."""
+    """``psql`` answers the numbers of ``DATABASE_QUERY``; ``pg_dump`` its version.
 
-    def __init__(self, tmp_path, *, server=160015, tables=10_000, relations=500, capacity=6400, client=18, **config):
+    By default a schema like the core's, on a PostgreSQL with its own defaults (64 locks, 122 sessions).
+    """
+
+    def __init__(self, tmp_path, *, client=18, **config):
+        answers = {"server": 160015, "tables": 10_000, "relations": 836, "locks": 64, "sessions": 122}
+        answers |= {"drop": 3990, "create": 2079}
+        answers.update({name: config.pop(name) for name in tuple(config) if name in answers})
         super().__init__(Config(storage_root=str(tmp_path), **config), Store(tmp_path))
-        self.answers = {"server": server, "tables": tables, "relations": relations, "capacity": capacity}
+        self.answers = answers
         self.client, self.runs, self.schema_only = client, [], None
 
     def capture(self, arguments, *, env=None, cwd=None, code="command_failed"):
         if arguments[-1] == "--version":
             return f"pg_dump (PostgreSQL) {self.client}.7\n".encode()
-        values = self.answers
-        return f"{values['server']} {values['tables']} {values['relations']} {values['capacity']}\n".encode()
+        return (" ".join(str(value) for value in self.answers.values()) + "\n").encode()
 
     def run(self, arguments, *, env=None, cwd=None, code="command_failed"):
         self.runs.append([str(argument) for argument in arguments])
@@ -67,7 +72,7 @@ def test_a_sound_environment_adds_no_refusal_and_says_what_it_read(tmp_path, fre
     [
         ({"client": 15}, None, "backup_client_older_than_server"),
         ({"tables": 2_000_000}, 1_000_000, "insufficient_backup_space"),
-        ({"relations": 4000, "capacity": 6400}, None, "restore_lock_capacity"),
+        ({"relations": 4000, "drop": 19_000, "create": 10_000}, None, "restore_lock_capacity"),
     ],
 )
 def test_each_condition_that_would_fail_later_refuses_now(tmp_path, free, answers, space, code):
@@ -76,6 +81,39 @@ def test_each_condition_that_would_fail_later_refuses_now(tmp_path, free, answer
     with pytest.raises(AgentError) as refused:
         Database(tmp_path, **answers).database_checks(tmp_path)
     assert (refused.value.code, refused.value.status) == (code, 409)
+
+
+def test_the_restore_is_measured_against_the_schema_the_plan_leaves(tmp_path, free):
+    """#1542: today's schema fits in the lock table, and the one after the migrations does not."""
+    backend = Database(tmp_path)
+    result = backend.database_checks(tmp_path)
+    assert (result["lock_capacity"], result["locks_needed"]) == (7808, 6101)
+    with pytest.raises(AgentError, match="restore_lock_capacity") as refused:
+        backend.database_checks(tmp_path, 600)
+    # 600 relations, five locks each: what the refusal shows, and the setting that would do.
+    assert refused.value.details == [
+        {
+            "code": "restore_lock_capacity",
+            "setting": "max_locks_per_transaction",
+            "required": "9101",
+            "found": "7808",
+            "suggested": "128",
+        }
+    ]
+    assert Database(tmp_path, locks=128).database_checks(tmp_path, 600)["locks_needed"] == 9101
+
+
+def test_a_schema_with_more_triggers_and_policies_costs_more_for_each_new_table(tmp_path, free):
+    backend = Database(tmp_path, relations=100, drop=1000, create=300, locks=1024)
+    assert backend.database_checks(tmp_path, 10)["locks_needed"] == 1000 + 300 + 10 * 10 + 32
+
+
+def test_an_empty_schema_and_an_external_backup_are_not_refused(tmp_path, free):
+    empty = Database(tmp_path, relations=0, drop=0, create=0)
+    assert empty.database_checks(tmp_path)["locks_needed"] == 32
+    # The agent never restores an external backup: its tool does (#683).
+    external = Database(tmp_path, drop=90_000, backup={"mode": "external"})
+    assert external.database_checks(tmp_path)["locks_needed"] > 90_000
 
 
 def test_the_owner_dump_of_the_schema_must_work(tmp_path, free):

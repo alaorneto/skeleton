@@ -125,7 +125,9 @@ class RecordingBackend(Backend):
         self.effects.append("backup")
         return str(self.tmp_path / "backup.json")
 
-    def database_checks(self, release):  # Against a real PostgreSQL in test_agent_database_checks.py (#1007).
+    def database_checks(
+        self, release, added_relations=0
+    ):  # Against a real PostgreSQL in test_agent_database_checks.py (#1007).
         return {"warnings": []}
 
     def open_sessions(self, release):

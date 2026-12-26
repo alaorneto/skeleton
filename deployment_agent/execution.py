@@ -95,7 +95,7 @@ def execute(service: "DeploymentService", operation_id: str) -> None:
                 # Configuration checked before any effect: no marker, no drain on a typo (#246).
                 service.backend.preflight(state["release"])
                 # Database, backup space and locks again, right before the maintenance (#1007).
-                service.backend.database_checks(state["release"])
+                service.backend.database_checks(state["release"], int(graph.get("added_relations", 0)))
                 if operation.get("rollout_mode") == "rolling":
                     execute_rolling(service, operation, record, state)
                     return

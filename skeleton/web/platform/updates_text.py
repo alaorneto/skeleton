@@ -23,7 +23,8 @@ ERROR_TEXT = {
         "Não há espaço livre no armazenamento do agente para o backup desta atualização. Libere espaço ou aumente o volume."
     ),
     "restore_lock_capacity": gettext_lazy(
-        "O banco não tem travas suficientes para restaurar o backup numa transação só: aumente max_locks_per_transaction."
+        "Se esta operação falhasse, o banco não teria travas suficientes para restaurar o backup. Nada foi alterado: "
+        "aumente max_locks_per_transaction no PostgreSQL, reinicie-o e confira de novo."
     ),
     "backup_rehearsal_failed": gettext_lazy(
         "O teste de backup do schema com a credencial do agente falhou (conexão, privilégios ou versões). Veja o log da operação."
@@ -636,6 +637,9 @@ PROBLEM_TEXT = {
     ),
     "project_local_incompatible": gettext_lazy(
         "{component} é uma app do código do projeto e não aceita o núcleo {required}: ajuste o projeto antes."
+    ),
+    "restore_lock_capacity": gettext_lazy(
+        "A restauração precisa de {required} travas e o PostgreSQL garante {found}. Use {setting} = {suggested}."
     ),
     "resolution_too_complex": gettext_lazy(
         "Há combinações demais para escolher as versões das apps; atualize algumas apps antes do núcleo."

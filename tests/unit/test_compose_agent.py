@@ -254,3 +254,10 @@ def test_the_web_serves_the_maintenance_page_on_its_own_port_while_stopped(name)
     assert '"--maintenance-bind", "0.0.0.0:8000"' in services["web"] and '"--bind", "0.0.0.0:8000"' in services["web"]
     for service in ("worker", "scheduler"):
         assert "--maintenance-bind" not in services[service]
+
+
+@pytest.mark.parametrize("name", (*SINGLE, "deploy/data-server/compose.yaml"))
+def test_the_postgresql_of_the_repository_holds_the_locks_of_a_restore(name):
+    """#1542: with the default of 64, the rollback of an installation with many apps does not fit."""
+    _, services = compose_blocks(name)
+    assert "max_locks_per_transaction=${POSTGRES_MAX_LOCKS:-1024}" in services["postgres"]

@@ -453,7 +453,7 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
             plan["deployment"] = deployment  # Part of the approved digest: what the agent will run.
             plan["migration_mode"], plan["migration_mode_reason"] = migration_mode(graph, target, deployment)
             # What would fail the backup or the restore, before any maintenance (#1007).
-            plan["preflight"] = service.backend.database_checks(source)
+            plan["preflight"] = service.backend.database_checks(source, int(graph.get("added_relations", 0)))
             plan["rehearsal"] = rehearsal(service, release, source, plan)  # A failure refuses the plan (#1010).
             plan["dropped_dependencies"] = dropped_dependencies(source, release)
             if skipped_versions:
