@@ -2,6 +2,24 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.46.0](https://github.com/alaorneto/skeleton/compare/v0.45.1...v0.46.0) — 2026-12-26
+
+### Funcionalidades
+
+- Gerar pela tela a chave de cifra que falta na configuração da instância ([#1544](https://github.com/alaorneto/skeleton/issues/1544)) — PR [#1548](https://github.com/alaorneto/skeleton/pull/1548)
+- Declarar no manifesto os requisitos da instância e conferi-los antes da operação ([#1546](https://github.com/alaorneto/skeleton/issues/1546)) — PR [#1548](https://github.com/alaorneto/skeleton/pull/1548)
+
+### Correções
+
+- Recusar antes da manutenção o plano cuja restauração não cabe na tabela de locks ([#1542](https://github.com/alaorneto/skeleton/issues/1542)) — PR [#1548](https://github.com/alaorneto/skeleton/pull/1548)
+- Manter saudável o container em manutenção para o proxy não esconder a página de resgate ([#1543](https://github.com/alaorneto/skeleton/issues/1543)) — PR [#1548](https://github.com/alaorneto/skeleton/pull/1548)
+- Mostrar na prévia os erros de configuração que hoje só aparecem depois das migrations ([#1545](https://github.com/alaorneto/skeleton/issues/1545)) — PR [#1548](https://github.com/alaorneto/skeleton/pull/1548)
+- Instalar uma suíte com muitas apps sem falhar em state_sync_failed ([#1549](https://github.com/alaorneto/skeleton/issues/1549)) — PR [#1548](https://github.com/alaorneto/skeleton/pull/1548)
+
+### Manutenção
+
+- **agent:** agent-v1.2.0 ([f52aab4](https://github.com/alaorneto/skeleton/commit/f52aab41cbe1b41f649bf6289e31964983b0b9ee))
+
 ## [0.45.1](https://github.com/alaorneto/skeleton/compare/v0.45.0...v0.45.1) — 2026-12-25
 
 ### Correções
