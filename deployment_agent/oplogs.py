@@ -21,7 +21,7 @@ size) but no text leaves. Only the closed name ``NN-<code>`` of a step is expose
 
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +29,7 @@ from .storage import AgentError, identifier
 from .types import JSON
 
 if TYPE_CHECKING:
+    from .backends import Backend
     from .service import DeploymentService
 
 TAIL_BYTES = 64 * 1024
@@ -99,7 +100,30 @@ def _read_environment(path: Any) -> dict[str, str]:
     return read_environment(path)
 
 
-def secret_values(service: "DeploymentService") -> list[str]:
+def _instance_secrets(runtime: Mapping[str, str]) -> set[str]:
+    """The secrets an instance configured by the setup keeps in its own store, and in no file (#1545)."""
+    database, key = runtime.get("SKELETON_INSTANCE_DB"), runtime.get("SKELETON_INSTANCE_KEY_FILE")
+    if not database or not key:
+        return set()
+    from skeleton_protocol.instance import crypto
+    from skeleton_protocol.instance.store import InstanceStore
+
+    values: set[str] = set()
+    try:
+        tokens = [value for value, secret in InstanceStore(Path(database)).settings().values() if secret]
+        if not tokens:
+            return values
+        master = crypto.load_key(Path(key))
+        for token in tokens:
+            value = crypto.decrypt(master, token)
+            # A keyring is a list, and a message may name one key of it.
+            values.update(part for part in (value, *value.split(",")) if len(part.strip()) >= MIN_SECRET_VALUE)
+    except Exception as error:  # noqa: BLE001 - unreadable store or key: nothing is shown
+        raise RedactionUnavailable from error
+    return values
+
+
+def secret_values(service: "DeploymentService | Backend") -> list[str]:
     """Every literal the redaction replaces, longest first; ``RedactionUnavailable`` if one cannot be read."""
     config = service.config
     values: set[str] = set()
@@ -112,6 +136,8 @@ def secret_values(service: "DeploymentService") -> list[str]:
                     values.add(value)
                 elif len(value) >= MIN_VALUE and not value.startswith("/"):
                     values.add(value)
+        if config.get("runtime_env_file"):
+            values |= _instance_secrets(_read_environment(config["runtime_env_file"]))
         files = [config.get(key) for key in TOKEN_FILE_KEYS]
         files.append((config.get("github") or {}).get("token_file"))
         files += [

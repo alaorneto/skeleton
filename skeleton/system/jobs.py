@@ -181,11 +181,12 @@ def register_package_jobs():
     )
     register_periodic(DEFAULT_APPS_JOB, DEFAULT_APPS_JOB, every=timedelta(hours=1), per_organization=False)
     # Enqueued by the inventory sync when a suite gains or loses members (#1142): app labels only.
+    # "text", since every member enters at once when a suite is installed (#1549).
     register_job_type(
         JobType(
             SUITE_COMPOSITION_JOB,
             suite_composition,
-            {"suite_id": "str", "entering": "str", "leaving": "str"},
+            {"suite_id": "str", "entering": "text", "leaving": "text"},
             run_as="system",
             max_attempts=3,
             scope="global",

@@ -123,11 +123,15 @@ class InstanceStore:
                 raise InstanceStoreError(f"Armazém da instância ilegível em {self.path}.") from exc
         return {key: (value, bool(secret)) for key, value, secret in rows}
 
-    def put(self, key: str, value: str, *, secret: bool, source: str) -> None:
+    def put(self, key: str, value: str, *, secret: bool, source: str, only_new: bool = False) -> bool:
+        """Store a setting; with ``only_new`` (#1544) an existing one stays and False is returned."""
         self.initialize()
         with closing(self._connect(create=False)) as connection:
             connection.execute("BEGIN IMMEDIATE")
             existed = connection.execute("SELECT 1 FROM setting WHERE key = ?", (key,)).fetchone()
+            if existed and only_new:
+                connection.execute("ROLLBACK")
+                return False
             connection.execute(
                 "INSERT INTO setting (key, value, secret, updated_at) VALUES (?, ?, ?, ?)"
                 " ON CONFLICT(key) DO UPDATE SET value = excluded.value, secret = excluded.secret,"
@@ -139,6 +143,7 @@ class InstanceStore:
                 (key, "update" if existed else "create", source, _now()),
             )
             connection.execute("COMMIT")
+        return True
 
     def delete(self, key: str, *, source: str) -> bool:
         if not self.exists():

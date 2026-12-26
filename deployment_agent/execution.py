@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin
 from urllib.request import Request, build_opener
 
-from . import recipe, rollout
+from . import recipe, requirements, rollout
 from .catalogue import NoRedirect
 
 # The versions the legacy recipe goes by live in recipe.py (#1143); these names stay importable.
@@ -92,10 +92,21 @@ def execute(service: "DeploymentService", operation_id: str) -> None:
                     raise AgentError("migration_plan_changed", 409)
                 # The deployment steps the plan approved, still those of the release (#1143).
                 check_document(graph, plan, record)
+                # The configuration may have changed since the preview (#1545, #1546).
+                requirements.refuse_unmet(
+                    requirements.evaluate(service.config, requirements.installed(record["inventory"])),
+                    service.backend,
+                    plan["release"],
+                )
                 # Configuration checked before any effect: no marker, no drain on a typo (#246).
                 service.backend.preflight(state["release"])
                 # Database, backup space and locks again, right before the maintenance (#1007).
-                service.backend.database_checks(state["release"])
+                service.backend.database_checks(
+                    state["release"],
+                    int(graph.get("added_relations", 0)),
+                    restores=operation.get("rollout_mode") != "rolling",
+                )
+                service.backend.configuration_checks(plan["release"])  # Seconds: last of the checks.
                 if operation.get("rollout_mode") == "rolling":
                     execute_rolling(service, operation, record, state)
                     return

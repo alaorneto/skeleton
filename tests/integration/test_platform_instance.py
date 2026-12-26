@@ -165,6 +165,88 @@ def test_invalid_keyring_is_refused_with_400(store, platform, caplog):
     assert refused not in repr(store.changes())
 
 
+KEYRING = "app_secret_encryption_keys"
+
+
+def generate(client, key=KEYRING, value=""):
+    return change(client, key, value, action="generate")
+
+
+def test_an_empty_keyring_is_generated_once_and_never_shown(store, platform, settings, monkeypatch, caplog):
+    """A keyring born after the setup is empty in an old instance: the page creates its first key (#1544)."""
+    from skeleton.instance.crypto import decrypt, load_key
+    from skeleton.instance.resolve import instance_paths
+
+    user, client = platform
+    monkeypatch.delenv("APP_SECRET_ENCRYPTION_KEYS", raising=False)
+    row = client.get(reverse("platform:instance")).content.decode().split(f'id="setting-{KEYRING}"', 1)[1]
+    assert 'value="generate"' in row.split('class="setting-row"', 1)[0]
+    with caplog.at_level(logging.INFO):
+        assert generate(client).status_code == 302
+    stored, secret = store.settings()[KEYRING]
+    key = decrypt(load_key(instance_paths(settings.BASE_DIR)[1]), stored)
+    assert secret and len(key) == 44
+    html = client.get(reverse("platform:instance")).content.decode()
+    assert key not in html and key not in caplog.text and key not in repr(store.changes())
+    assert (KEYRING, "create", f"platform:{user.pk}") in [entry[:3] for entry in store.changes()]
+    assert f"generate:{KEYRING}" in [getattr(record, "reason_code", None) for record in caplog.records]
+    # The key that exists stays: a new one would leave what it ciphered unreadable.
+    row = html.split(f'id="setting-{KEYRING}"', 1)[1].split('class="setting-row"', 1)[0]
+    assert 'value="generate"' not in row
+    again = generate(client)
+    assert again.status_code == 409 and "tornaria ilegível" in again.content.decode()
+    assert store.settings()[KEYRING][0] == stored
+
+
+def test_of_two_requests_at_once_only_one_creates_the_key(store, platform, settings, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from skeleton.instance.writer import KeyringExists, generate_keyring
+
+    monkeypatch.delenv("APP_SECRET_ENCRYPTION_KEYS", raising=False)
+    barrier = Barrier(4)
+
+    def attempt(number):
+        barrier.wait()
+        try:
+            generate_keyring(settings.BASE_DIR, KEYRING, source=f"test:{number}")
+        except KeyringExists:
+            return False
+        return True
+
+    with ThreadPoolExecutor(4) as pool:
+        assert sorted(pool.map(attempt, range(4))) == [False, False, False, True]
+    assert [entry[:2] for entry in store.changes()].count((KEYRING, "create")) == 1
+
+
+def test_only_an_empty_keyring_of_the_instance_is_generated(store, platform, monkeypatch):
+    _, client = platform
+    assert generate(client, "secret_key").status_code in (400, 409)
+    assert generate(client, "default_from_email").status_code == 400  # Not a keyring.
+    monkeypatch.delenv("APP_SECRET_ENCRYPTION_KEYS", raising=False)
+    assert generate(client, value="a-key-somebody-pasted").status_code == 400  # Never dropped in silence.
+    monkeypatch.setenv("APP_SECRET_ENCRYPTION_KEYS", "")
+    row = client.get(reverse("platform:instance")).content.decode().split(f'id="setting-{KEYRING}"', 1)[1]
+    assert 'value="generate"' not in row.split('class="setting-row"', 1)[0]
+    assert generate(client).status_code == 409  # The environment rules, even with an empty value.
+    monkeypatch.delenv("APP_SECRET_ENCRYPTION_KEYS")
+    monkeypatch.setenv("SKELETON_INSTANCE_MODE", "cluster")
+    refused = generate(client)
+    assert refused.status_code == 409 and b"instance_cluster_mode" in refused.content
+    assert KEYRING not in store.settings()
+
+
+def test_generating_a_key_needs_a_recent_authentication(store, platform, monkeypatch):
+    _, client = platform
+    monkeypatch.delenv("APP_SECRET_ENCRYPTION_KEYS", raising=False)
+    session = client.session
+    session["account_authentication_methods"][-1]["at"] = 0
+    session.save()
+    assert generate(client)["Location"].startswith(reverse("account_reauthenticate"))
+    assert KEYRING not in store.settings()
+
+
 def test_cluster_mode_makes_the_page_read_only(store, platform, monkeypatch):
     """Cluster mode (#673): every node reads the environment; nothing writes the SQLite here."""
     _, client = platform

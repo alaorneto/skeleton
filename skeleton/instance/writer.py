@@ -80,6 +80,45 @@ def agent_client() -> Any:
     return AgentClient(os.environ.get("SKELETON_AGENT_SOCKET", ""), os.environ.get("SKELETON_AGENT_TOKEN_FILE", ""))
 
 
+class KeyringExists(ValueError):
+    """The keyring already has a key: a generated one would leave what it ciphered unreadable (#1544)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Já existe uma chave gravada. Trocá-la por outra tornaria ilegível o que ela cifrou; para girar a chave, "
+            "informe a nova seguida da atual, separadas por vírgula."
+        )
+
+
+def generate_keyring(base_dir: Path, key: str, *, source: str, expected_revision: int | None = None) -> SettingSpec:
+    """Create the Fernet key of an empty keyring (#1544); one that has a key is never touched.
+
+    The setup generates every keyring, but a keyring born in a later release is empty in an instance
+    that already existed. The key is written encrypted and never returned, shown nor logged. The refusal
+    is decided inside the write, so of two requests at once only one creates the key.
+    """
+    from cryptography.fernet import Fernet
+
+    refuse_in_cluster()
+    spec = spec_for(key)
+    if not spec.keyring:
+        raise ValueError("Esta configuração não é um chaveiro: informe o valor.")
+    if spec.env in os.environ:
+        raise ValueError("Esta chave vem do ambiente e não pode ser gerada aqui.")
+    generated = Fernet.generate_key().decode()
+    if is_replicated():
+        # The revision settles two writes at once: the second one is refused by the agent.
+        state = agent_client().instance_config()
+        if spec.key in state["settings"]:
+            raise KeyringExists
+        revision = state["revision"] if expected_revision is None else expected_revision
+        write_replicated(base_dir, {spec.key: generated}, source=source, expected_revision=revision)
+        return spec
+    if not _put(base_dir, spec, generated, source=source, only_new=True):
+        raise KeyringExists
+    return spec
+
+
 def write_setting(
     base_dir: Path, key: str, raw: str, *, source: str, expected_revision: int | None = None
 ) -> SettingSpec:
@@ -89,6 +128,11 @@ def write_setting(
     if is_replicated():
         write_replicated(base_dir, {spec.key: raw}, source=source, expected_revision=expected_revision)
         return spec
+    _put(base_dir, spec, raw, source=source)
+    return spec
+
+
+def _put(base_dir: Path, spec: SettingSpec, raw: str, *, source: str, only_new: bool = False) -> bool:
     value = spec.clean(raw)
     store, key_path = open_store(base_dir)
     if spec.secret:
@@ -98,8 +142,7 @@ def write_setting(
                 "antes de gravar outro segredo."
             )
         value = crypto.encrypt(crypto.load_key(key_path, create=True), value)
-    store.put(spec.key, value, secret=spec.secret, source=source)
-    return spec
+    return store.put(spec.key, value, secret=spec.secret, source=source, only_new=only_new)
 
 
 def _quoted(name: str, value: str) -> str:

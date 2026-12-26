@@ -64,6 +64,10 @@ services:
       context: .
       dockerfile: deploy/coolify/postgres.Dockerfile
     restart: unless-stopped
+    # A failed operation is taken back by restoring the backup in one transaction, which locks every
+    # object of the schema (#1542). The default of PostgreSQL, 64, does not hold the apps of a suite;
+    # 1024 costs about 45 MB of shared memory. Read when the container starts.
+    command: ["postgres", "-c", "max_locks_per_transaction=${POSTGRES_MAX_LOCKS:-1024}"]
     environment:
       POSTGRES_DB: skeleton
       POSTGRES_USER: postgres

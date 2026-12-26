@@ -81,7 +81,8 @@ def approved_deployment(tmp_path, monkeypatch):
         backup=lambda *args: str(tmp_path / "backup.json"),
         logging_to=lambda operation_id: nullcontext(),
         preflight=lambda *args: None,
-        database_checks=lambda *args: {"warnings": []},
+        database_checks=lambda *args, **kwargs: {"warnings": []},
+        configuration_checks=lambda *args: None,
         open_sessions=lambda *args: 0,
     )
     pending = []
@@ -125,8 +126,13 @@ class RecordingBackend(Backend):
         self.effects.append("backup")
         return str(self.tmp_path / "backup.json")
 
-    def database_checks(self, release):  # Against a real PostgreSQL in test_agent_database_checks.py (#1007).
+    def database_checks(
+        self, release, added_relations=0, *, restores=True
+    ):  # Against a real PostgreSQL in test_agent_database_checks.py (#1007).
         return {"warnings": []}
+
+    def configuration_checks(self, release):  # Against a real configuration in test_agent_requirements.py (#1545).
+        return None
 
     def open_sessions(self, release):
         return 0

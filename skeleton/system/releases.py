@@ -1265,7 +1265,9 @@ def _composition_changes(components, previous, generation):
     """Enqueue ``system.suite_composition`` for each suite whose members changed (#1142).
 
     In the sync's own transaction: the job carries only the suite id and app labels, and spreads
-    the change to the organizations whose packages cite the suite, one transaction each.
+    the change to the organizations whose packages cite the suite, one transaction each. One job
+    with the whole lists, never one per part: the members that leave go dependents first, and an app
+    withdrawn before the ones that need it would be refused and stay (#1549).
     """
     from skeleton.jobs.services import enqueue
 
