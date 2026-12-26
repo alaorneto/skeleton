@@ -4,11 +4,13 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
 from deployment_agent import execution
-from deployment_agent.launcher import MaintenanceServer
+from deployment_agent.control import write_json
+from deployment_agent.launcher import Launcher, MaintenanceServer
 from deployment_agent.storage import AgentError
 from skeleton.api import healthcheck
 from skeleton.api.healthcheck import health_host
@@ -99,6 +101,32 @@ def answering(code):
 def test_a_container_in_maintenance_stays_healthy(probe, maintenance):
     """#1543: unhealthy, the proxy of a panel drops the container and the rescue console with it."""
     assert probe(maintenance) == 0
+
+
+def test_a_service_that_still_waits_for_its_first_release_is_not_healthy(probe, tmp_path):
+    """#1543: whoever waits for a healthy container after the first ``up`` waits for the application."""
+    options = SimpleNamespace(
+        service="web",
+        control=str(tmp_path / "control/services"),
+        state=str(tmp_path / "state"),
+        active=str(tmp_path / "releases/current"),
+        releases_root=str(tmp_path / "releases"),
+        grace=1,
+        command=["never"],
+        wait_for_agent=True,
+        maintenance_bind="127.0.0.1:0",
+    )
+    launcher = Launcher(options)
+    try:
+        launcher.step()
+        port = launcher.maintenance.server.server_address[1]
+        assert launcher.status == "waiting" and probe(port) == 1
+        request = {"id": uuid4().hex, "action": "stop"}
+        write_json(launcher.requests, request)
+        launcher.step()
+        assert launcher.status == "stopped" and probe(port) == 0  # The maintenance of an operation.
+    finally:
+        launcher.maintenance.stop()
 
 
 @pytest.mark.parametrize(("code", "expected"), [(200, 0), (503, 1), (500, 1), (404, 1)])

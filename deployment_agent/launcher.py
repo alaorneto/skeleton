@@ -116,20 +116,23 @@ class MaintenanceServer:
     The page is 503 for everyone who asks whether the application is up, the agent and a balancer
     included. Its :data:`MAINTENANCE_HEADER` tells it from the 503 of a broken application: the
     healthcheck of the container (``skeleton.api.healthcheck``) takes it as a live process, or the
-    proxy of a panel would drop the container and hide this page and the rescue console (#1543).
+    proxy of a panel would drop the container and hide this page and the rescue console (#1543). Not
+    while ``waiting``: a service that has not had a release yet is still starting, for whoever waits
+    for a healthy container after the first ``up``.
     """
 
     def __init__(self, bind: str, status_path: Path):
         host, _, port = bind.rpartition(":")
         self.address = (host or "0.0.0.0", int(port))  # noqa: S104 - the port the web serves
         self.status_path = status_path
+        self.waiting = False
         self.server: Any = None
         self.thread: threading.Thread | None = None
 
     def handler(self) -> Any:
         from http.server import BaseHTTPRequestHandler
 
-        status_path = self.status_path
+        status_path, page = self.status_path, self
 
         class Handler(BaseHTTPRequestHandler):
             server_version = "skeleton-maintenance"
@@ -172,7 +175,7 @@ class MaintenanceServer:
                 self.send_header("Content-Length", str(len(payload)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Retry-After", "30")
-                if code == 503:
+                if code == 503 and not page.waiting:
                     self.send_header(MAINTENANCE_HEADER, "1")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
@@ -327,6 +330,8 @@ class Launcher:
         self.terminating = False
         bind = getattr(options, "maintenance_bind", "") or ""
         self.maintenance = MaintenanceServer(bind, Path(options.control) / STATUS_FILE) if bind else None
+        if self.maintenance is not None:
+            self.maintenance.waiting = True  # Until a state other than "waiting" is published.
         self._state_lock = threading.Lock()
         self._published: dict[str, Any] | None = None
         self._beat_stop = threading.Event()
@@ -337,6 +342,8 @@ class Launcher:
         if (state, reason) == (self.status, self.reason) and state != "running":
             return
         self.status, self.reason = state, reason
+        if self.maintenance is not None:
+            self.maintenance.waiting = state == "waiting"
         value: dict[str, Any] = {
             "id": self.applied,
             "state": state,
