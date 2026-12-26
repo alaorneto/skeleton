@@ -50,7 +50,8 @@ def app_secret_keyring_checks(app_configs=None, **kwargs):
         Error(
             f"A app {manifest.app_label} declara segredos ou webhooks recebidos, mas APP_SECRET_ENCRYPTION_KEYS "
             "está vazia.",
-            hint="Gere uma chave Fernet e defina APP_SECRET_ENCRYPTION_KEYS; veja docs/deployment.md.",
+            hint="Em Configuração da instância, use Gerar chave em APP_SECRET_ENCRYPTION_KEYS e reinicie; no modo "
+            "cluster ou com a variável no ambiente, defina uma chave Fernet lá.",
             obj=manifest.app_label,
             id="skeleton.E066",
         )
