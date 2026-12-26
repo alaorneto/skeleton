@@ -86,6 +86,7 @@ def test_text_search_build_requires_core_with_fragment_migration(tmp_path):
     manifest = root / "manifest.json"
     source = load_manifest(manifest)
     source["runtime"].pop("public_links", None)
+    source["runtime"].pop("requirements", None)  # And from what it asks of the instance (#1546).
     manifest.write_bytes(canonical_json(source))
     private, public = private_key(tmp_path / "publisher.pem")
     artifact = build_package(root, manifest, tmp_path / "notes.skapp", private)

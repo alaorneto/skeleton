@@ -66,11 +66,12 @@ def validate_payload(job_type: JobType, payload: Any) -> dict[str, Any]:
                 raise ValidationError({"payload": gettext("%(key)s: booleano obrigatório.") % {"key": key}})
             clean[key] = value
         else:
-            if not isinstance(value, str) or len(value) > MAX_TEXT:
+            limit = MAX_PAYLOAD_BYTES if kind == "text" else MAX_TEXT
+            if not isinstance(value, str) or len(value) > limit:
                 raise ValidationError(
                     {
                         "payload": gettext("%(key)s: texto de até %(MAX_TEXT)s caracteres.")
-                        % {"key": key, "MAX_TEXT": MAX_TEXT}
+                        % {"key": key, "MAX_TEXT": limit}
                     }
                 )
             clean[key] = value

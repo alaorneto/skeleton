@@ -255,6 +255,11 @@ class SettingSpec:
         """The closed ``(value, label)`` options of the key, or ``()`` when any valid text goes."""
         return tuple(getattr(self.validate, "choices", ()))
 
+    @property
+    def keyring(self) -> bool:
+        """A list of Fernet keys: the instance can generate the first one (#1544)."""
+        return self.validate is _fernet_keys
+
 
 _SPECS = (
     SettingSpec("secret_key", "DJANGO_SECRET_KEY", "secret", "Chave secreta do Django", _secret_key, True, True),

@@ -635,3 +635,110 @@ def test_the_plan_summary_says_what_happens_to_each_suite(admin, monkeypatch):
     assert "Suíte Acme Core" in body and "todos os membros passam de 1.3.0 para 1.4.0" in body
     assert "opcionais: acme_c" in body and "Continuam instalados fora da suíte: acme_b" in body
     assert "Suíte Outra" in body and "retirada com todos os membros" in body and "explode" not in body
+
+
+KEYRING_DETAIL = {
+    "code": "requirement_setting_missing",
+    "component": "Mensagens, Teleconsulta",
+    "kind": "setting",
+    "setting": "APP_SECRET_ENCRYPTION_KEYS",
+    "level": "required",
+    "state": "missing",
+    "reason": "Cifra o token de cada conta.",
+}
+CHECK_DETAIL = {
+    "code": "configuration_error",
+    "component": "skeleton.E066",
+    "message": "Sem chave {para} cifrar.",
+    "hint": "Use Gerar chave.",
+}
+
+
+def refused_plan(error, *details, **request):
+    return {"id": PLAN_ID, "state": "failed", "error": error, "details": list(details), "request": request}
+
+
+def test_what_the_instance_lacks_is_told_before_the_approval(admin, monkeypatch, subtests):
+    """#1545, #1546: the reason on the screen, the page that solves it and the same set asked again."""
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    url = reverse("platform:updates-preview", args=[PLAN_ID])
+    suite = {"kind": "suite_install", "suite_id": "io.acme.suite", "version": "1.0.0", "source_id": "acme"}
+    with subtests.test("a requirement of the apps"):
+        set_agent(
+            monkeypatch,
+            plan=refused_plan(
+                "instance_requirements_unmet",
+                KEYRING_DETAIL,
+                action="install",
+                artifacts=["a" * 64],
+                set={**suite, "optional": ["acme_b", "acme_c"]},
+            ),
+        )
+        response = client.get(url)
+        body = response.content.decode()
+        assert response.status_code == 409 and "Falta preparar a instância" in body
+        assert "Falta APP_SECRET_ENCRYPTION_KEYS, exigida por Mensagens, Teleconsulta." in body
+        assert "Cifra o token de cada conta." in body
+        assert f"{reverse('platform:instance')}?q=APP_SECRET_ENCRYPTION_KEYS" in body
+        assert "Nenhuma fonte verificada" not in body
+        # A suite only exists as its set: its packages alone would be refused.
+        assert f'action="{reverse("platform:updates-set")}"' in body
+        for name, value in [*suite.items(), ("optional", "acme_b"), ("optional", "acme_c"), ("optional_sent", "1")]:
+            assert f'name="{name}" value="{value}"' in body
+    with subtests.test("asking again sends the same set"):
+        double = set_agent(monkeypatch)
+        client.post(reverse("platform:updates-set"), {**suite, "optional": ["acme_b", "acme_c"], "optional_sent": "1"})
+        (sent,) = sets(double)
+        assert sent["kind"] == "suite_install" and sent["optional"] == ["acme_b", "acme_c"]
+    with subtests.test("an error of the checks of the new version"):
+        set_agent(
+            monkeypatch,
+            plan=refused_plan("configuration_checks_failed", CHECK_DETAIL, action="install", artifacts=["a" * 64]),
+        )
+        body = client.get(url).content.decode()
+        assert "Sem chave {para} cifrar. · Use Gerar chave. · skeleton.E066" in body
+        assert "Falta preparar a instância" in body and f'action="{reverse("platform:updates-plan")}"' in body
+
+
+def test_who_only_operates_updates_is_told_who_changes_the_configuration(admin, monkeypatch):
+    from allauth.account.models import EmailAddress
+
+    with system_context(reason="test:only-updates"):
+        operator = create_identity(email="only-updates@example.test", password=PASSWORD)
+        EmailAddress.objects.create(user=operator, email=operator.email, verified=True, primary=True)
+    with request_context(actor=admin, request_id=uuid4(), source="test:only-updates"):
+        grant_platform_role(actor=admin, user=operator, role="operator")
+    client = support.login(operator, password=PASSWORD, csrf=False)
+    set_agent(
+        monkeypatch,
+        plan=refused_plan("instance_requirements_unmet", KEYRING_DETAIL, action="install", artifacts=["a" * 64]),
+    )
+    body = client.get(reverse("platform:updates-preview", args=[PLAN_ID])).content.decode()
+    assert "Quem administra a plataforma muda essa configuração." in body
+    assert reverse("platform:instance") not in body and "Abrir Configuração da instância" not in body
+
+
+def test_the_plan_lists_what_the_apps_ask_and_nothing_else():
+    from django.template.loader import render_to_string
+
+    from skeleton.web.platform.updates import plan_requirements
+
+    apps = [{"app_id": "acme_a", "name": "Mensagens"}]
+    plan = {
+        "requirements": [
+            {"kind": "setting", "setting": "APP_SECRET_ENCRYPTION_KEYS", "state": "met", "apps": apps, "reason": "x"},
+            {"kind": "setting", "setting": "EMAIL_URL", "state": "missing", "apps": apps, "reason": "Lembretes."},
+            {"kind": "secret", "setting": "client_id", "state": "pending", "apps": apps, "reason": "<b>Provedor</b>"},
+            {"kind": "setting", "setting": "OTHER", "state": "anything", "apps": apps, "value": "private"},
+            "not-a-row",
+        ]
+    }
+    rows = plan_requirements(plan)
+    assert [row["setting"] for row in rows["met"]] == ["APP_SECRET_ENCRYPTION_KEYS"]
+    assert [row["setting"] for row in rows["open"]] == ["EMAIL_URL", "client_id"] and "private" not in str(rows)
+    body = render_to_string(
+        "skeleton/web/platform/updates/plan-summary.html", {"summary": {"requirements": rows}, "announce": False}
+    )
+    assert "É recomendada" in body and "informe na página do aplicativo depois de instalar" in body
+    assert "&lt;b&gt;Provedor" in body
+    assert plan_requirements({}) == plan_requirements(None) == {"open": [], "met": []}

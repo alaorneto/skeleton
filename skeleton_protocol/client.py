@@ -35,9 +35,18 @@ _DETAIL_FIELDS = (
     "log_id",
     # Why an agent build failed (#1236): a closed vocabulary, never the command's text.
     "cause",
+    # What the instance lacks (#1542, #1546): the setting, what would do, and how the agent sees it.
+    "setting",
+    "suggested",
+    "kind",
+    "level",
+    "state",
 )
 _CAUSE = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _LOG_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+# Longer sentences (#1545, #1546): the reason an app gives, the text and the hint of a check.
+_TEXT_FIELDS = ("reason", "message", "hint")
+MAX_DETAIL_TEXT = 600
 _SUGGESTION_FIELDS = ("source_id", "component_id", "version", "digest")
 
 
@@ -259,6 +268,9 @@ def sanitize_details(raw):
         if not isinstance(item, dict) or _bounded_text(item.get("code"), 100) is None:
             continue
         detail = {key: item[key] for key in _DETAIL_FIELDS if _bounded_text(item.get(key)) is not None}
+        detail.update(
+            {key: item[key] for key in _TEXT_FIELDS if _bounded_text(item.get(key), MAX_DETAIL_TEXT) is not None}
+        )
         for key in ("expected_digest", "found_digest"):
             if key in detail and not DIGEST.fullmatch(detail[key]):
                 del detail[key]

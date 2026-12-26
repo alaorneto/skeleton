@@ -182,6 +182,76 @@ def test_the_sync_enqueues_a_composition_change(setup):
     assert [job.payload for job in jobs] == [{"suite_id": SUITE, "entering": NEW, "leaving": TWO}]
 
 
+def _inventory(generation, members):
+    """What the agent reports after an operation: the suite and its members, as in ``inventory.json``."""
+    notes = app_registry.get_app(NOTES)
+    return {
+        "generation": generation,
+        "core": {"version": notes.version, "digest": "", "origin": "installed"},
+        "suites": {SUITE: {"version": notes.version, "publisher": "example"}} if members else {},
+        "apps": [
+            {
+                "manifest": {"app_id": f"com.example.{label}", "app_label": label, "version": notes.version},
+                "state": "installed",
+                "digest": "a" * 64,
+                "suite_id": SUITE,
+            }
+            for label in members
+        ],
+    }
+
+
+@pytest.mark.parametrize(("count", "width"), [(18, 24), (64, 60)])
+def test_a_large_suite_enters_and_leaves_through_the_sync(setup, monkeypatch, count, width):
+    """#1549: every member enters at once, and the labels together pass 200 characters."""
+    from skeleton.jobs.models import Job
+    from skeleton.system.jobs import SUITE_COMPOSITION_JOB
+    from skeleton.system.releases import synchronize_inventory
+    from skeleton.testing.jobs import run_pending_jobs
+
+    platform, org_a, org_b = setup
+    labels = [f"suite_member_{number:02}".ljust(width, "x") for number in range(count)]
+    for label in labels:
+        monkeypatch.setitem(app_registry._manifests, label, _stand_in(label))
+    monkeypatch.setattr(app_registry, "_suites", {})
+    app_registry.register_suite(_suite(labels, ()))
+
+    def composition():
+        with system_context(reason="test:package-suites-sync"):
+            jobs = Job.objects.filter(job_type=SUITE_COMPOSITION_JOB).order_by("created_at", "sysid")
+            return [(job.payload["entering"].split(), job.payload["leaving"].split(), job.state) for job in jobs]
+
+    package = save(
+        platform,
+        {"code": "grande", "kind": "base", "label": "Grande", "suites": [{"suite_id": SUITE, "optional": []}]},
+    )
+    with system_context(reason="test:package-suites", organization_id=org_a.pk):
+        product_packages.record_bundle(org_a, package)  # The organization has the package; no app moved yet.
+    with system_context(reason="deployment:reconcile"):
+        synchronize_inventory(_inventory(2, labels))
+    assert composition() == [(labels, [], Job.State.QUEUED)]
+    assert effective(org_a) & set(labels) == set()
+    run_pending_jobs()
+    assert composition() == [(labels, [], Job.State.SUCCEEDED)]
+    assert set(labels) <= effective(org_a) and effective(org_b) & set(labels) == set()  # A/B.
+    with system_context(reason="deployment:reconcile"):
+        synchronize_inventory(_inventory(3, []))
+    assert composition()[1] == ([], labels, Job.State.QUEUED)
+
+
+def test_only_the_text_type_passes_two_hundred_characters():
+    from skeleton.jobs.registry import JobType
+    from skeleton.jobs.services import validate_payload
+
+    def check(kind, value):
+        return validate_payload(JobType("test.kind", print, {"value": kind}), {"value": value})
+
+    assert check("text", "x" * 4000) == {"value": "x" * 4000}
+    for kind, value in (("str", "x" * 201), ("text", "x" * 4096), ("text", "x" * 5000), ("text", 1), ("text", None)):
+        with pytest.raises(ValidationError):
+            check(kind, value)
+
+
 def login(user):
     client = Client(enforce_csrf_checks=True)
     assert client.get(reverse("account_login")).status_code == 200

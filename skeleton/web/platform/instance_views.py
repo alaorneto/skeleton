@@ -27,7 +27,7 @@ from skeleton.accounts.reauthentication import recent_authentication_required
 from skeleton.common.logging import security_event
 from skeleton.instance.resolve import ORIGIN_ENV, is_cluster, is_replicated, resolve_instance_settings
 from skeleton.instance.schema import CATALOG, SETTING_GROUPS
-from skeleton.instance.writer import can_clear, clear_setting, write_setting
+from skeleton.instance.writer import KeyringExists, can_clear, clear_setting, generate_keyring, write_setting
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
 from skeleton.web.fragments import deferred_region_html, render_fragment
 
@@ -39,7 +39,13 @@ MASK = "••••••••"
 
 class SettingForm(forms.Form):
     key = forms.ChoiceField(choices=[(key, key) for key in CATALOG])
-    action = forms.ChoiceField(choices=(("set", gettext_lazy("Gravar")), ("clear", gettext_lazy("Voltar ao padrão"))))
+    action = forms.ChoiceField(
+        choices=(
+            ("set", gettext_lazy("Gravar")),
+            ("clear", gettext_lazy("Voltar ao padrão")),
+            ("generate", gettext_lazy("Gerar chave")),
+        )
+    )
     value = forms.CharField(required=False, max_length=2000, strip=False)
     # The revision the page showed (#1528); only with several nodes.
     expected_revision = forms.IntegerField(required=False, min_value=1)
@@ -115,6 +121,8 @@ def _rows(locked: bool, form=None, state=None):
                 "value": shown,
                 "pending": item.key in pending,
                 "editable": not locked and origin != ORIGIN_ENV,
+                # A keyring that has no key yet (#1544): the only case in which one can be generated.
+                "generable": not locked and spec.keyring and origin == "default",
                 "clearable": not locked and origin == "instance" and can_clear(spec),
                 "group": spec.group,
                 "error": " ".join(str(e) for errors in form.errors.values() for e in errors)
@@ -268,6 +276,12 @@ def instance_setting(request):
     if origin == ORIGIN_ENV:
         form.add_error("key", gettext("Esta chave vem do ambiente e não pode ser alterada aqui."))
         return _page(request, form=form, status=409)
+    if action == "generate" and not CATALOG[key].keyring:
+        form.add_error("key", gettext("Só um chaveiro pode ter a chave gerada: informe o valor."))
+        return _page(request, form=form, status=400)
+    if action == "generate" and value:
+        form.add_error("value", gettext("Há um valor digitado: grave-o ou apague-o antes de gerar a chave."))
+        return _page(request, form=form, status=400)
     if action == "clear" and not can_clear(CATALOG[key]):
         form.add_error("key", gettext("Esta chave é obrigatória: grave um novo valor em vez de voltar ao padrão."))
         return _page(request, form=form, status=409)
@@ -275,6 +289,9 @@ def instance_setting(request):
     try:
         if action == "clear":
             changed = clear_setting(settings.BASE_DIR, key, source=source, expected_revision=revision)
+        elif action == "generate":
+            generate_keyring(settings.BASE_DIR, key, source=source, expected_revision=revision)
+            changed = True
         else:
             if CATALOG[key].secret and value == "":
                 form.add_error("value", gettext("Informe o novo valor; o atual nunca é exibido."))
@@ -282,6 +299,9 @@ def instance_setting(request):
             _validate(key, value)
             write_setting(settings.BASE_DIR, key, value, source=source, expected_revision=revision)
             changed = True
+    except KeyringExists as error:
+        form.add_error("value", str(error))
+        return _page(request, form=form, status=409)
     except ValueError as error:
         refused = agent_error(error)
         form.add_error("value", refused or str(error))

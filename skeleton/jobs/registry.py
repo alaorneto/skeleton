@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-PAYLOAD_TYPES = frozenset({"uuid", "int", "bool", "str"})
+PAYLOAD_TYPES = frozenset({"uuid", "int", "bool", "str", "text"})
 RUN_AS = frozenset({"system", "actor"})
 SCOPES = frozenset({"organization", "global"})
 
@@ -15,8 +15,8 @@ SCOPES = frozenset({"organization", "global"})
 class JobType:
     """A registered kind of job.
 
-    ``payload_schema`` maps each key to ``uuid``, ``int``, ``bool`` or ``str``
-    (at most 200 characters). Every declared key is required and no other key is
+    ``payload_schema`` maps each key to ``uuid``, ``int``, ``bool``, ``str`` (at most 200
+    characters) or ``text`` (bounded only by the 4 KB of the whole payload, #1549). Every declared key is required and no other key is
     accepted. ``run_as="system"`` runs in ``system_context`` of the job
     organization; ``run_as="actor"`` re-enters ``tenant_context`` as the actor,
     which revalidates the membership. ``scope="global"`` jobs have no organization.
@@ -82,7 +82,7 @@ def job_type_problems() -> list[str]:
         if not job_type.transactional and job_type.run_as != "system":
             problems.append(f"{job_type.code}: non-transactional jobs must run_as=system")
         if any(kind not in PAYLOAD_TYPES for kind in job_type.payload_schema.values()):
-            problems.append(f"{job_type.code}: payload types must be uuid, int, bool or str")
+            problems.append(f"{job_type.code}: payload types must be uuid, int, bool, str or text")
         if not 1 <= job_type.max_attempts <= 100 or job_type.backoff <= 0 or job_type.timeout_s <= 0:
             problems.append(f"{job_type.code}: invalid retry or timeout settings")
     return problems

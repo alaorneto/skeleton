@@ -260,15 +260,50 @@ class Backend:
     # client may write one it does not know, which the server of the restore would refuse.
     KNOWN_CLIENT_MAJOR = 18
     BACKUP_SPACE_MARGIN = 1.1  # The custom format is compressed; the tables' size is an upper bound.
-    DATABASE_QUERY = (
-        "SELECT current_setting('server_version_num'),"
-        " (SELECT coalesce(sum(pg_table_size(c.oid)), 0) FROM pg_class c JOIN pg_namespace n"
-        " ON n.oid = c.relnamespace WHERE n.nspname = 'skeleton' AND c.relkind IN ('r', 'm', 'p')),"
-        " (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
-        " WHERE n.nspname = 'skeleton'),"
-        " current_setting('max_locks_per_transaction')::int * (current_setting('max_connections')::int"
-        " + current_setting('max_prepared_transactions')::int)"
-    )
+    # What a restore locks in its one transaction, counted from the catalog (#1542). A lock lives until
+    # the commit, on every object and not only on the relations. ``DROP ... CASCADE`` takes the tables,
+    # indexes and sequences, each TOAST table and its index, the constraints, defaults, policies,
+    # triggers (four of the system per foreign key), routines and types; the dump then takes the new
+    # relations, keys, routines and types. Measured on the schema of the core (836 relations): 5,959
+    # locks held at the end, 6,069 by this count. Twice the relations would say 1,672.
+    DATABASE_QUERY = """
+WITH rel AS (
+    SELECT oid, relkind, reltoastrelid FROM pg_class WHERE relnamespace = to_regnamespace('skeleton')
+), counted AS (
+    SELECT (SELECT count(*) FROM rel) AS relations,
+        (SELECT 2 * count(*) FROM rel WHERE reltoastrelid <> 0) AS toast,
+        (SELECT count(*) FROM pg_constraint WHERE connamespace = to_regnamespace('skeleton')) AS constraints,
+        (SELECT count(*) FROM pg_constraint
+            WHERE connamespace = to_regnamespace('skeleton') AND contype IN ('p', 'u', 'f', 'x')) AS keys,
+        (SELECT count(*) FROM pg_attrdef JOIN rel ON rel.oid = adrelid)
+        + (SELECT count(*) FROM pg_policy JOIN rel ON rel.oid = polrelid)
+        + (SELECT count(*) FROM pg_trigger JOIN rel ON rel.oid = tgrelid) AS attached,
+        (SELECT count(*) FROM pg_proc WHERE pronamespace = to_regnamespace('skeleton'))
+        + (SELECT count(*) FROM pg_type WHERE typnamespace = to_regnamespace('skeleton')) AS named
+)
+SELECT current_setting('server_version_num'),
+    (SELECT coalesce(sum(pg_table_size(oid)), 0) FROM rel WHERE relkind IN ('r', 'm', 'p')),
+    relations,
+    current_setting('max_locks_per_transaction'),
+    current_setting('max_connections')::int + current_setting('max_prepared_transactions')::int
+    + coalesce(current_setting('autovacuum_worker_slots', true), current_setting('autovacuum_max_workers'))::int
+    + 1 + current_setting('max_worker_processes')::int + current_setting('max_wal_senders')::int,
+    relations + toast + constraints + attached + named,
+    relations + toast + keys + named
+FROM counted
+"""
+    # What each relation the plan adds costs the DROP when the schema has nothing to compare with.
+    LOCKS_PER_RELATION = 5
+    CATALOG_LOCKS = 32  # The catalogs both halves read, once each.
+
+    def restore_locks(self, relations: int, drop: int, create: int, added: int) -> int:
+        """The locks a rollback needs after the migrations: it drops their schema, then recreates today's.
+
+        A table of the plan is assumed to carry as many constraints, triggers and policies as the
+        ones already there, and never fewer than :data:`LOCKS_PER_RELATION`.
+        """
+        per_relation = max(self.LOCKS_PER_RELATION, -(-drop // relations) if relations else 0)
+        return drop + create + added * per_relation + self.CATALOG_LOCKS
 
     def client_major(self) -> int:
         """The major version of this image's ``pg_dump``, from ``pg_dump --version``."""
@@ -282,7 +317,7 @@ class Backend:
             raise AgentError("database_check_failed", 409)
         return int(match.group(1))
 
-    def database_checks(self, release: StrPath) -> JSON:
+    def database_checks(self, release: StrPath, added_relations: int = 0, *, restores: bool = True) -> JSON:
         """What would make the backup, the migrations or the restore fail, found before any maintenance (#1007).
 
         The preview puts the result in the plan and refuses with the reason; the execution runs it
@@ -292,6 +327,10 @@ class Backend:
         transaction (``restore_lock_capacity``) and a ``pg_dump --schema-only`` with the owner that
         fails (``backup_rehearsal_failed``: connection, privileges or versions). A client newer than
         the restore knows is a warning. Never prints a value of the configuration.
+
+        ``added_relations`` is what the plan's migrations add to the schema (``probe``): the restore
+        that takes a failed operation back drops the schema they left, not today's (#1542). A rolling
+        operation never restores (``restores`` False): the short lock table is then only a warning.
         """
         env = self.pg_environment(release)
         output = self.capture(
@@ -300,7 +339,8 @@ class Backend:
             code="database_check_failed",
         )
         try:
-            server_num, table_bytes, relations, capacity = (int(part) for part in output.decode().split())
+            values = [int(part) for part in output.decode().split()]
+            server_num, table_bytes, relations, per_transaction, sessions, drop, create = values
         except ValueError:
             raise AgentError("database_check_failed", 409) from None
         server_major = server_num // 10000
@@ -313,9 +353,24 @@ class Backend:
                 warnings.append("backup_client_newer_than_known")
         else:
             client = None
-        # The restore drops and creates every relation of the schema in one transaction (#989).
-        if 2 * relations > capacity:
-            raise AgentError("restore_lock_capacity", 409)
+        # The restore drops and creates every object of the schema in one transaction (#989, #1542).
+        capacity = per_transaction * sessions
+        locks_needed = self.restore_locks(relations, drop, create, added_relations)
+        # An external backup is restored by its own tool, never by this transaction (#683).
+        if self.backup_mode() != "external" and locks_needed > capacity:
+            suggested = per_transaction
+            while suggested * sessions < locks_needed:
+                suggested *= 2
+            detail = {
+                "code": "restore_lock_capacity",
+                "setting": "max_locks_per_transaction",
+                "required": str(locks_needed),
+                "found": str(capacity),
+                "suggested": str(suggested),
+            }
+            if restores:
+                raise AgentError("restore_lock_capacity", 409, details=[detail])
+            warnings.append("restore_lock_capacity")
         resources = sum(
             path.stat().st_size for source in self.config.get("recovery_paths", []) for path in _files(Path(source))
         )
@@ -345,6 +400,7 @@ class Backend:
             "backup_bytes_free": free,
             "relations": relations,
             "lock_capacity": capacity,
+            "locks_needed": locks_needed,
             "warnings": warnings,
         }
 
@@ -546,19 +602,49 @@ class Backend:
         self.python(release, ["manage.py", *arguments], profile, code=code)
 
     def probe(self, release: StrPath) -> Any:
+        return self._script(release, "probe.py", "migration", code="migration_graph_failed")
+
+    def _script(self, release: StrPath, script: str, profile: str, *arguments: str, code: str) -> Any:
+        """The JSON a script of the agent writes when it runs in ``release``."""
         path = self.store.root / f"probe-{uuid4()}.json"
         try:
             # Keep sys.path rooted in the release, not beside the agent's config.py.
             runner = "import runpy,sys; script=sys.argv.pop(1); runpy.run_path(script, run_name='__main__')"
-            self.python(
-                release,
-                ["-c", runner, Path(__file__).with_name("probe.py"), path],
-                "migration",
-                code="migration_graph_failed",
-            )
+            self.python(release, ["-c", runner, Path(__file__).with_name(script), path, *arguments], profile, code=code)
             return load_json(path)
         finally:
             path.unlink(missing_ok=True)
+
+    CHECK_TEXT = 600  # What the screen shows of the message of a check.
+
+    def configured_settings(self, release: StrPath, names: Sequence[str]) -> set[str]:
+        """Which of ``names`` have a value in the settings of ``release``, whoever gave it (#1546)."""
+        result = self._script(release, "configuration_probe.py", "runtime", *names, code="configuration_check_failed")
+        return set(result["configured"]) & set(names)
+
+    def configuration_checks(self, release: StrPath) -> None:
+        """What ``check --deploy`` will refuse after the migrations, refused before the maintenance (#1545).
+
+        Same release, same runtime profile and same checks, so nothing is refused here that the
+        operation would accept. The reasons go in the details, one for each error, without any secret.
+        """
+        from .oplogs import RedactionUnavailable, redact, secret_values
+
+        result = self._script(release, "configuration_probe.py", "runtime", code="configuration_check_failed")
+        if not result["errors"]:
+            return
+        details = []
+        for error in result["errors"]:
+            detail = {"code": "configuration_error", "component": error["id"] or "check"}
+            try:
+                secrets = secret_values(self)
+                detail.update(
+                    {key: redact(error[key], secrets)[: self.CHECK_TEXT] for key in ("message", "hint") if error[key]}
+                )
+            except RedactionUnavailable:
+                pass  # The identifier alone: docs/checks.md explains it.
+            details.append(detail)
+        raise AgentError("configuration_checks_failed", 409, details=details)
 
     def export_schema(self, release: StrPath, app_label: str, destination: StrPath, profile: str = "runtime") -> None:
         temporary = self.store.root / "probe" / f"schema-{uuid4()}.json"

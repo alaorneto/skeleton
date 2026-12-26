@@ -13,7 +13,7 @@ from skeleton_protocol.deployment import protocol_supported
 from skeleton_protocol.errors import PackageError
 from skeleton_protocol.versioning import release_line
 
-from . import recipe, selfupdate
+from . import recipe, requirements, selfupdate
 from .releases import (
     check_drift,
     check_plan_dependencies,
@@ -240,6 +240,12 @@ def check_preview(
         core_digest=core_digest,
         suites=target_suites,
     )
+    # What the apps need from the instance (#1546): nothing is prepared for a plan that cannot run.
+    requirements.refuse_unmet(
+        requirements.evaluate(service.config, requirements.target(inventory, manifests, app_ids)),
+        service.backend,
+        source,
+    )
     return state, source, inventory
 
 
@@ -391,6 +397,7 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
 
             # The deployment steps of the release, checked before the plan exists (#1143).
             deployment = recipe.resolve(graph, target["core"]["version"])
+            service.backend.configuration_checks(release)  # Before the person approves, not after (#1545).
             infrastructure = release / "infrastructure.json"
             service.backend.export_infrastructure(release, infrastructure)
             target["frozen_infrastructure"] = {"path": str(infrastructure), "sha256": file_hash(infrastructure)}
@@ -453,9 +460,18 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
             plan["deployment"] = deployment  # Part of the approved digest: what the agent will run.
             plan["migration_mode"], plan["migration_mode_reason"] = migration_mode(graph, target, deployment)
             # What would fail the backup or the restore, before any maintenance (#1007).
-            plan["preflight"] = service.backend.database_checks(source)
+            # Only a cluster rolls; whoever then chooses the window is still refused before it.
+            rolls = plan["rollout_mode"] == "rolling" and getattr(service, "coordinator", None) is not None
+            plan["preflight"] = service.backend.database_checks(
+                source, int(graph.get("added_relations", 0)), restores=not rolls
+            )
             plan["rehearsal"] = rehearsal(service, release, source, plan)  # A failure refuses the plan (#1010).
             plan["dropped_dependencies"] = dropped_dependencies(source, release)
+            # What the apps need and how the instance stands (#1546); the required ones are all met here.
+            rows = requirements.evaluate(service.config, requirements.installed(target))
+            plan["requirements"] = requirements.plan_rows(
+                requirements.confirm(rows, service.backend, release), inventory
+            )
             if skipped_versions:
                 plan["skipped_versions"] = skipped_versions
             if suite_plan:  # What the plan does with each suite (#1140): part of the approved digest.

@@ -107,6 +107,20 @@ class ConnectionStep:
 
 
 @dataclass(frozen=True)
+class InstanceRequirement:
+    """What the app needs from the instance (runtime.requirements, #1546); the agent checks it before it starts.
+
+    ``kind`` is ``setting`` (the catalog of the instance), ``environment`` (a variable of the app) or
+    ``secret`` (one of its ``secret_fields`` of the instance); ``name`` never comes with a value.
+    """
+
+    kind: str
+    name: str
+    level: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class ServiceAPIDeclaration:
     """Module and class names an app publishes to other apps (runtime.service_api)."""
 
@@ -228,6 +242,8 @@ class AppManifest:
     posting_public_links: tuple[tuple[str, int], ...] = ()
     # What who manages the apps does to connect this one to its provider, in order (#1486).
     connection_steps: tuple[ConnectionStep, ...] = ()
+    # What the instance must have for the app to work, the implied keyring included (#1546).
+    requirements: tuple[InstanceRequirement, ...] = ()
     # Absolute and resolved package directory of the app; never shown, logged or put in a URL.
     root: str | None = None
 
@@ -242,6 +258,7 @@ class AppManifest:
             load_manifest,
         )
         from skeleton.system.packaging.manifest import outbound_host_port
+        from skeleton.system.packaging.requirements import declared as declared_requirements
 
         contract = load_manifest(path)
         if contract["kind"] not in ("app", *BUNDLED_KINDS):
@@ -396,6 +413,10 @@ class AppManifest:
             connection_steps=tuple(
                 ConnectionStep(step["title"], step.get("detail", ""), step.get("webhook", ""), step.get("secret", ""))
                 for step in runtime.get("connection_steps", ())
+            ),
+            requirements=tuple(
+                InstanceRequirement(entry["kind"], entry["setting"], entry["level"], entry["reason"])
+                for entry in declared_requirements(contract)
             ),
             root=str(root),
         )

@@ -107,7 +107,7 @@ def test_each_injected_problem_names_its_remedy(service, tmp_path, monkeypatch, 
         service.backend.database_checks = refused
         row = checks(service)["database"]
         assert (row["code"], row["remedy"]) == ("backup_client_older_than_server", "infrastructure")
-        service.backend.database_checks = lambda release: {"warnings": []}
+        service.backend.database_checks = lambda release, *args, **kwargs: {"warnings": []}
     with subtests.test("an unavailable source"):
         atomic_json(service.store.root / "catalogue-status.json", {"sources": [{"id": "x", "state": "unavailable"}]})
         row = checks(service)["sources"]

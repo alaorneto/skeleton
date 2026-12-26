@@ -404,4 +404,8 @@ class Config:
         result["PYTHONPATH"] = str(release)
         if profile == "migration":
             result["PYTHONPATH"] += os.pathsep + str(release / "archives")
+        if profile == "runtime":
+            from .requirements import declared_environment
+
+            result.update(declared_environment(release, result))  # What its apps say they read (#1546).
         return result

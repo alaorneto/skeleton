@@ -115,6 +115,23 @@ def test_a_write_is_a_revision_of_the_one_the_page_showed(agent, admin):
     assert len(agent.calls) == 1
 
 
+def test_a_generated_key_is_a_revision_and_never_replaces_one(agent, admin, monkeypatch):
+    """#1544: the key goes to the agent encrypted, from the revision the page showed."""
+    monkeypatch.delenv("APP_SECRET_ENCRYPTION_KEYS", raising=False)
+    key = "app_secret_encryption_keys"
+    assert 'value="generate"' in keys_of(admin)
+    assert write(admin, key, "", revision="3", action="generate").status_code == 409
+    assert write(admin, key, "", revision="", action="generate").status_code == 400
+    assert agent.calls == []
+    assert write(admin, key, "", action="generate").status_code == 302
+    ((verb, changes, actor),) = agent.calls
+    assert (verb, list(changes), actor) == ("set", [key], f"platform:{admin.user.pk}")
+    assert changes[key].startswith("gAAAA")  # A Fernet token, never the key itself.
+    agent.state["settings"][key] = None  # Saved on another page: set, value never told.
+    assert write(admin, key, "", action="generate").status_code == 409
+    assert len(agent.calls) == 1
+
+
 def test_the_saved_change_is_shown_applied_and_discarded(agent, admin):
     agent.state.update(revision=5, pending=["default_from_email"])
     agent.state["settings"]["default_from_email"] = "b@example.test"

@@ -29,6 +29,7 @@ from .limits import (
 )
 from .manifest import (
     CONNECTION_STEPS_CORE_MINIMUM,
+    INSTANCE_REQUIREMENTS_CORE_MINIMUM,
     MANY_OUTBOUND_HOSTS_CORE_MINIMUM,
     PERMANENT_PUBLIC_LINKS_CORE_MINIMUM,
     POSTING_PUBLIC_LINKS_CORE_MINIMUM,
@@ -104,6 +105,9 @@ def build_artifact(manifest, payloads, output_path, private_key_path):
         # The steps to connect the app (#1486): only a core that shows them.
         if "connection_steps" in m["runtime"]:
             minimum = max(minimum, CONNECTION_STEPS_CORE_MINIMUM, key=Version)
+        # What the app needs from the instance (#1546): only a core that reads it.
+        if "requirements" in m["runtime"]:
+            minimum = max(minimum, INSTANCE_REQUIREMENTS_CORE_MINIMUM, key=Version)
         m["compatibility"]["skeleton"] = _specifier(m["compatibility"]["skeleton"] + ",>=" + minimum)
     m["files"] = []
     contents = {}

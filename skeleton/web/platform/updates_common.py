@@ -10,6 +10,7 @@ from django.utils.html import format_html
 from django.utils.translation import gettext, gettext_lazy
 from packaging.version import InvalidVersion, Version
 
+from skeleton.accounts.platform import is_platform_admin
 from skeleton.system.models import DeploymentOperation
 from skeleton.system.releases import (
     UPSTREAM_REPOSITORY,
@@ -218,6 +219,7 @@ ERROR_REMEDY_LINKS = {
     "sources": ("platform:updates-sources", gettext_lazy("Ver as fontes")),
     "publishers": ("platform:updates-publishers", gettext_lazy("Ver os publicadores")),
     "settings": ("platform:updates-agent-settings", gettext_lazy("Ver os ajustes do agente")),
+    "instance": ("platform:instance", gettext_lazy("Abrir Configuração da instância")),
     "nodes": ("platform:nodes", gettext_lazy("Ver os nós")),
     "upload_package": ("platform:updates-upload", gettext_lazy("Enviar pacote")),
 }
@@ -237,6 +239,8 @@ def _error(request, exc):
         url = reverse("platform:updates-logs", kwargs={"run_id": log_id})
         text = format_html('{} <a href="{}">{}</a>', text, url, gettext("Ver o log"))
     remedy = error_remedy(exc)
+    if remedy is not None and remedy["url"] == reverse("platform:instance") and not is_platform_admin(request.user):
+        remedy = None  # The page of the instance is only of who administers the platform (#1546).
     if remedy is not None and not notice:
         text = format_html('{} <a href="{}">{}</a>', text, remedy["url"], remedy["label"])
     (messages.info if notice else messages.error)(request, text)

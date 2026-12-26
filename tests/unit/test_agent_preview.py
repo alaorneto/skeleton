@@ -23,6 +23,7 @@ pytestmark = pytest.mark.posix
 PLAN_KEYS = {
     "id",
     "dropped_dependencies",  # #495
+    "requirements",  # #1546
     "rollout_mode",  # #682
     "rollout_reason",
     "migration_mode",
@@ -112,7 +113,8 @@ def approved_deployment(tmp_path, monkeypatch):
         backup=lambda *args: str(tmp_path / "backup.json"),
         logging_to=lambda operation_id: nullcontext(),
         preflight=lambda *args: None,
-        database_checks=lambda *args: {"warnings": []},
+        database_checks=lambda *args, **kwargs: {"warnings": []},
+        configuration_checks=lambda *args: None,
         open_sessions=lambda *args: 0,
     )
     pending = []
@@ -227,6 +229,31 @@ def test_failed_preparation_is_recorded_and_leaves_no_release(agent):
     assert status["state"] == "failed" and status["error"] == "wheel_set_conflict"
     assert not list(agent.releases.iterdir())
     agent.service.ensure_available()  # A failed plan does not block the next preview.
+
+
+@pytest.mark.parametrize(
+    ("check", "code", "detail"),
+    [
+        (
+            "configuration_checks",
+            "configuration_checks_failed",
+            {"code": "configuration_error", "component": "acme.E1"},
+        ),
+        ("database_checks", "restore_lock_capacity", {"code": "restore_lock_capacity", "suggested": "1024"}),
+    ],
+)
+def test_what_would_stop_the_operation_later_fails_the_preparation(agent, check, code, detail):
+    """#1542, #1545: the reason reaches the plan before anybody can approve it, and nothing was touched."""
+
+    def refuse(*args, **kwargs):
+        raise AgentError(code, 409, details=[detail])
+
+    setattr(agent.service.backend, check, refuse)
+    summary, worker = start(agent)
+    assert run(worker) is None
+    status = agent.service.plan_status(summary["id"])
+    assert (status["state"], status["error"], status["details"]) == ("failed", code, [detail])
+    assert not list(agent.releases.iterdir()) and not Path(agent.service.config["maintenance_marker"]).exists()
 
 
 def test_unexpected_preparation_error_records_class_without_message(agent, capsys):

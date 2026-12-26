@@ -61,6 +61,7 @@ class Plan(TypedDict, total=False):
     deployment: JSON  # the steps of the release (#1143): its document or the legacy recipe
     preflight: JSON  # database_checks (#1007)
     rehearsal: JSON  # the migrations over a copy of the data (#1010)
+    requirements: list[JSON]  # what the apps need from the instance (#1546)
     digest: str
 
 

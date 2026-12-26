@@ -28,6 +28,7 @@ REMEDIES = frozenset(
         "nodes",
         "upload_package",
         "publisher",
+        "instance",
         "infrastructure",
         "none",
     }
@@ -52,6 +53,15 @@ _SUITE_PACKAGE = (
 )
 
 REMEDY_CODES = {
+    # What the instance lacks (#1545, #1546): /platform/instance/ has the settings.
+    "instance": frozenset(
+        {
+            "configuration_check_failed",
+            "configuration_checks_failed",
+            "deployment_checks_failed",
+            "instance_requirements_unmet",
+        }
+    ),
     "retry": frozenset(
         {
             "agent_unavailable",

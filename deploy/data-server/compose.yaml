@@ -16,6 +16,7 @@
 #   POSTGRES_PORT, REDIS_PORT (and PGBOUNCER_PORT with the "pooler" profile): ports of this instance
 #   POSTGRES_PASSWORD, SKELETON_OWNER_DB_PASSWORD, SKELETON_RUNTIME_DB_PASSWORD, REDIS_PASSWORD;
 #   SKELETON_AGENT_DB_PASSWORD only with followers (#678). Letters and digits only.
+#   POSTGRES_MAX_LOCKS  optional: max_locks_per_transaction, 1024 unless set (#1542)
 #
 # This is not PostgreSQL high availability by itself: a replica with failover (a managed service,
 # streaming replication with Patroni or repmgr) and Redis with Sentinel behind a stable address are
@@ -44,6 +45,10 @@ services:
       - ssl_key_file=/var/lib/postgresql/skeleton/server.key
       - -c
       - password_encryption=scram-sha-256
+      # The rollback of a failed operation restores the backup in one transaction, which locks every
+      # object of the schema (#1542): the default, 64, does not hold the apps of a suite.
+      - -c
+      - max_locks_per_transaction=${POSTGRES_MAX_LOCKS:-1024}
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-skeleton}
       POSTGRES_USER: postgres

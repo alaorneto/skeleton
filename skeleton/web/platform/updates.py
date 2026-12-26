@@ -28,6 +28,7 @@ from packaging.version import InvalidVersion, Version
 
 from skeleton.accounts.reauthentication import recent_authentication_required
 from skeleton.common.exceptions import ConcurrentUpdate
+from skeleton.instance.resolve import is_replicated
 from skeleton.system.deployment_client import AgentError, sanitize_details
 from skeleton.system.models import ComponentInstallation, DeploymentOperation
 from skeleton.system.releases import (
@@ -295,6 +296,7 @@ def _plan_page(
     plan_artifacts="",
     agent_offer=None,
     manual=None,
+    selection=None,
 ):
     """The plan before its preview (#823): a summary and one button when the plan came prefilled.
 
@@ -320,12 +322,34 @@ def _plan_page(
             artifact=artifact,
             problems=problems,
             problem_suggestions=any(problem.get("suggestions") for problem in problems),
+            # What is missing is of the instance, not a package (#1545, #1546): solved on another page.
+            instance_problems=bool(problems) and all(_of_the_instance(problem) for problem in problems),
+            instance_replicated=is_replicated(),
+            plan_selection=_selection_fields(selection),
             plan_action=plan_action,
             plan_artifacts=plan_artifacts,
             agent_offer=agent_offer,
         ),
         status=status,
     )
+
+
+def _of_the_instance(problem):
+    code = problem.get("code") or ""
+    return code.startswith("requirement_") or code in ("configuration_error", "restore_lock_capacity")
+
+
+def _selection_fields(selection):
+    """``(name, value)`` of the hidden fields that ask for the same catalogue set again (#1546).
+
+    A plan of a suite only exists from its set: sent again as packages, its members would be refused.
+    """
+    fields = []
+    for name, value in (selection or {}).items():
+        fields += [(name, item) for item in value] if isinstance(value, list) else [(name, value)]
+        if name == "optional":
+            fields.append(("optional_sent", "1"))
+    return fields
 
 
 def _prepare_plan(request, *, action, artifacts, artifact=None, agent_offer=None):
@@ -987,7 +1011,7 @@ def plan(request):
     return _plan_page(request, form, status=400)
 
 
-def _preview_failure(request, form, exc):
+def _preview_failure(request, form, exc, *, selection=None):
     _error(request, exc)
     cleaned = getattr(form, "cleaned_data", {}) or {}
     return _plan_page(
@@ -997,6 +1021,7 @@ def _preview_failure(request, form, exc):
         problems=selectable_problems(describe_problems(getattr(exc, "details", ()))),
         plan_action=cleaned.get("action", ""),
         plan_artifacts=" ".join(cleaned.get("artifacts", ())),
+        selection=selection,
     )
 
 
@@ -1078,6 +1103,36 @@ def plan_suites(plan, names=None):
     return result
 
 
+REQUIREMENT_STATES = ("met", "missing", "invalid", "pending", "unknown")
+
+
+def plan_requirements(plan):
+    """What the apps of the plan ask of the instance and how it stands (#1546), in a closed shape.
+
+    ``open`` has what the person still has to do or know: a recommended one that is missing, a secret to
+    fill once the app is installed, a setting only the new version knows. ``met`` has the rest.
+    """
+    result = {"open": [], "met": []}
+    for raw in ((plan.get("requirements") if isinstance(plan, dict) else None) or ())[:128]:
+        if (
+            not isinstance(raw, dict)
+            or raw.get("state") not in REQUIREMENT_STATES
+            or not _text(raw.get("setting"), 100)
+        ):
+            continue
+        apps = [_text(app.get("name"), 200) for app in raw.get("apps") or () if isinstance(app, dict)]
+        result["met" if raw["state"] == "met" else "open"].append(
+            {
+                "kind": raw.get("kind"),
+                "setting": raw["setting"],
+                "state": raw["state"],
+                "reason": _text(raw.get("reason"), 300) or "",
+                "apps": ", ".join(name for name in apps[:8] if name),
+            }
+        )
+    return result
+
+
 def plan_summary(plan, inventory):
     """The plain-language summary that opens the preview and the approval (#823)."""
     migrations = [item for item in (plan.get("migrations") or ()) if isinstance(item, dict)]
@@ -1099,6 +1154,7 @@ def plan_summary(plan, inventory):
         "recovery": RECOVERY_TEXT.get(recovery, recovery) if isinstance(recovery, str) else None,
         "dropped": [name for name in plan.get("dropped_dependencies") or () if isinstance(name, str)],
         "skipped_versions": _skipped_versions(plan.get("skipped_versions")),
+        "requirements": plan_requirements(plan),
         "suites": plan_suites(plan, _component_names(inventory) if isinstance(inventory, dict) else None),
         "counts": {
             "files": len(plan.get("files") or ()),
@@ -1151,7 +1207,7 @@ def preview(request, plan_id):
             }
         )
         form.is_valid()
-        return _preview_failure(request, form, _PreparationFailed(status, log_id=str(plan_id)))
+        return _preview_failure(request, form, _PreparationFailed(status, log_id=str(plan_id)), selection=selection)
     plan_data = status.get("plan") or {}
     ready = status["state"] == "ready"
     if ready and isinstance(plan_data.get("digest"), str):
