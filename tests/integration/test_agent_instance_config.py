@@ -14,7 +14,7 @@ import psycopg
 import pytest
 from cryptography.fernet import Fernet
 
-from deployment_agent import execution, instance_config, rollout
+from deployment_agent import assembly, execution, instance_config, rollout
 from deployment_agent.coordination import ClusterSettings, Coordinator
 from deployment_agent.storage import AgentError, atomic_json
 from skeleton_protocol.instance import crypto
@@ -230,6 +230,53 @@ def test_a_failure_on_the_second_node_takes_the_first_one_back(nodes, following)
     save(first, {"default_from_email": "right"})
     rollout.restart_cluster(first)
     assert second.copy.store.settings()["default_from_email"][0] == "right"
+    assert instance_config.overview(first)["failure"] is None
+
+
+def test_a_node_does_nothing_in_a_restart_before_its_turn(nodes, following, monkeypatch):
+    """The answer to what it did before its turn arrived after it, and passed for the restart's failure (#1540)."""
+    first, second, _ = nodes
+    instance_config.converge(second, rollout.Follower(second))
+    turn, ticks, early, answers = threading.Event(), threading.Semaphore(0), [], []
+    acknowledge, set_phase = second.coordinator.acknowledge, first.coordinator.set_rollout_phase
+    restart_here, tick = rollout._restart_here, rollout.Follower.tick
+
+    def check(service, name, release_digest):  # Its answer leaves only after the primary named the turn.
+        early.append(name)
+        turn.wait(10)
+        raise AgentError("invalid_state", 409)
+
+    def answered(operation_id, phase, *args, **kwargs):
+        answers.append(phase)
+        acknowledge(operation_id, phase, *args, **kwargs)
+
+    def ticked(follower):
+        ticks.release()
+        tick(follower)
+
+    def here(*args):
+        """The primary's own restart, only after the node read the announced row (or is held in its check)."""
+        while ticks.acquire(blocking=False):
+            pass
+        for _ in range(2):
+            ticks.acquire(timeout=1)
+        restart_here(*args)
+
+    def named(operation_id, phase, *, current_node=None):
+        set_phase(operation_id, phase, current_node=current_node)
+        if current_node:
+            turn.set()
+
+    monkeypatch.setattr(assembly, "local_release", check)
+    monkeypatch.setattr(second.coordinator, "acknowledge", answered)
+    monkeypatch.setattr(first.coordinator, "set_rollout_phase", named)
+    monkeypatch.setattr(rollout, "_restart_here", here)
+    monkeypatch.setattr(rollout.Follower, "tick", ticked)
+    save(first, {"default_language": "en"})
+    following(second)
+    rollout.restart_cluster(first)
+    assert early == [] and answers == ["restarted"]
+    assert second.copy.store.settings()["default_language"][0] == "en"
     assert instance_config.overview(first)["failure"] is None
 
 

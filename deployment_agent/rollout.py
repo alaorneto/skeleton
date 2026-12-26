@@ -153,7 +153,13 @@ class Rollout:
 
     @classmethod
     def begin(
-        cls, service: DeploymentService, operation: JSON, record: JSON, *, mode: str = "window"
+        cls,
+        service: DeploymentService,
+        operation: JSON,
+        record: JSON,
+        *,
+        mode: str = "window",
+        phase: str = "prepare",
     ) -> Rollout | None:
         coordinator = getattr(service, "coordinator", None)
         if coordinator is None:
@@ -173,6 +179,7 @@ class Rollout:
             target_generation=record["inventory"]["generation"],
             nodes_json=json.dumps(nodes),
             base_applied_json=json.dumps(applied) if applied is not None else None,
+            phase=phase,
         )
         return cls(service, operation["id"], nodes)
 
@@ -413,7 +420,8 @@ def _begin_restart(service: Any, operation_id: str, record: JSON, revision: Any)
 
     with getattr(service.coordinator, "_lock", None) or nullcontext():
         instance_config.revision_to_apply(service, revision)
-        run = Rollout.begin(service, {"id": operation_id}, record, mode="rolling")
+        # Never ``prepare``: nobody waits for that answer, and a late failure would pass for the restart's (#1540).
+        run = Rollout.begin(service, {"id": operation_id}, record, mode="rolling", phase="restart")
         if run is None:
             raise AgentError("cluster_not_configured")
         try:
