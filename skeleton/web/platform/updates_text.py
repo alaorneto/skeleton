@@ -26,6 +26,21 @@ ERROR_TEXT = {
         "Se esta operação falhasse, o banco não teria travas suficientes para restaurar o backup. Nada foi alterado: "
         "aumente max_locks_per_transaction no PostgreSQL, reinicie-o e confira de novo."
     ),
+    # What the instance lacks, said before anything starts (#1545, #1546).
+    "instance_requirements_unmet": gettext_lazy(
+        "Falta na instância algo que os aplicativos deste plano exigem. Nada foi alterado: resolva o que falta e "
+        "confira de novo."
+    ),
+    "configuration_checks_failed": gettext_lazy(
+        "A versão nova recusa a configuração atual da instância. Nada foi alterado: corrija os itens e confira de novo."
+    ),
+    "configuration_check_failed": gettext_lazy(
+        "A versão nova não conseguiu ler a configuração da instância. Nada foi alterado: o log mostra onde parou."
+    ),
+    "deployment_checks_failed": gettext_lazy(
+        "A versão nova recusou a configuração da instância depois das mudanças no banco. O log diz qual conferência "
+        "falhou; corrija-a antes de preparar de novo."
+    ),
     "backup_rehearsal_failed": gettext_lazy(
         "O teste de backup do schema com a credencial do agente falhou (conexão, privilégios ou versões). Veja o log da operação."
     ),
@@ -641,6 +656,15 @@ PROBLEM_TEXT = {
     "restore_lock_capacity": gettext_lazy(
         "A restauração precisa de {required} travas e o PostgreSQL garante {found}. Use {setting} = {suggested}."
     ),
+    # What an app asks of the instance (#1546); ``reason`` is the app's own sentence.
+    "requirement_setting_missing": gettext_lazy("Falta {setting}, exigida por {component}. {reason}"),
+    "requirement_setting_invalid": gettext_lazy(
+        "O valor de {setting} não é aceito, e ela é exigida por {component}. {reason}"
+    ),
+    "requirement_environment_missing": gettext_lazy(
+        "Falta a variável de ambiente {setting}, exigida por {component}. {reason} Defina-a nos serviços da "
+        "aplicação e do agente e recrie os containers."
+    ),
     "resolution_too_complex": gettext_lazy(
         "Há combinações demais para escolher as versões das apps; atualize algumas apps antes do núcleo."
     ),
@@ -652,6 +676,12 @@ class _Missing(dict):
         return "—"
 
 
+def _check_sentence(detail):
+    """The message and the hint of a check of the new version (#1545), and its code for docs/checks.md."""
+    said = [detail[key] for key in ("message", "hint", "component") if detail.get(key)]
+    return " · ".join(said) or gettext("O log diz qual conferência falhou.")
+
+
 def describe_problems(details):
     """Operator-facing text for the agent's closed problem shape; values stay autoescaped."""
     problems = []
@@ -661,7 +691,9 @@ def describe_problems(details):
         text = PROBLEM_TEXT.get(detail["code"], gettext("Problema de dependência: {code} em {component}."))
         problems.append(
             {
-                "text": text.format_map(values),
+                "code": detail["code"],
+                "setting": detail.get("setting") if detail["code"].startswith("requirement_setting_") else None,
+                "text": _check_sentence(detail) if detail["code"] == "configuration_error" else text.format_map(values),
                 "suggestions": detail.get("suggestions", ()),
                 # An out-of-range installed dependency is replaced by an update, not installed.
                 # So is an installed app the target core no longer runs (#1091).
@@ -718,7 +750,9 @@ LOG_STEP_TEXT = {
     "bundled_map_unavailable": gettext_lazy("Aplicativos do núcleo"),
     "catalogue_sync_failed": gettext_lazy("Catálogo de tabelas"),
     "collectstatic_failed": gettext_lazy("Arquivos estáticos"),
+    "configuration_check_failed": gettext_lazy("Conferência da configuração"),
     "database_check_failed": gettext_lazy("Conferência do banco"),
+    "deployment_checks_failed": gettext_lazy("Conferência da configuração da versão nova"),
     "dependencies_failed": gettext_lazy("Instalação das bibliotecas"),
     "dependency_conflict": gettext_lazy("Conferência das bibliotecas"),
     "infrastructure_export_failed": gettext_lazy("Conferência das regras do banco"),

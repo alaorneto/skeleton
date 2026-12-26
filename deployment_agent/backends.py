@@ -317,7 +317,7 @@ FROM counted
             raise AgentError("database_check_failed", 409)
         return int(match.group(1))
 
-    def database_checks(self, release: StrPath, added_relations: int = 0) -> JSON:
+    def database_checks(self, release: StrPath, added_relations: int = 0, *, restores: bool = True) -> JSON:
         """What would make the backup, the migrations or the restore fail, found before any maintenance (#1007).
 
         The preview puts the result in the plan and refuses with the reason; the execution runs it
@@ -329,7 +329,8 @@ FROM counted
         the restore knows is a warning. Never prints a value of the configuration.
 
         ``added_relations`` is what the plan's migrations add to the schema (``probe``): the restore
-        that takes a failed operation back drops the schema they left, not today's (#1542).
+        that takes a failed operation back drops the schema they left, not today's (#1542). A rolling
+        operation never restores (``restores`` False): the short lock table is then only a warning.
         """
         env = self.pg_environment(release)
         output = self.capture(
@@ -367,7 +368,9 @@ FROM counted
                 "found": str(capacity),
                 "suggested": str(suggested),
             }
-            raise AgentError("restore_lock_capacity", 409, details=[detail])
+            if restores:
+                raise AgentError("restore_lock_capacity", 409, details=[detail])
+            warnings.append("restore_lock_capacity")
         resources = sum(
             path.stat().st_size for source in self.config.get("recovery_paths", []) for path in _files(Path(source))
         )
@@ -599,19 +602,49 @@ FROM counted
         self.python(release, ["manage.py", *arguments], profile, code=code)
 
     def probe(self, release: StrPath) -> Any:
+        return self._script(release, "probe.py", "migration", code="migration_graph_failed")
+
+    def _script(self, release: StrPath, script: str, profile: str, *arguments: str, code: str) -> Any:
+        """The JSON a script of the agent writes when it runs in ``release``."""
         path = self.store.root / f"probe-{uuid4()}.json"
         try:
             # Keep sys.path rooted in the release, not beside the agent's config.py.
             runner = "import runpy,sys; script=sys.argv.pop(1); runpy.run_path(script, run_name='__main__')"
-            self.python(
-                release,
-                ["-c", runner, Path(__file__).with_name("probe.py"), path],
-                "migration",
-                code="migration_graph_failed",
-            )
+            self.python(release, ["-c", runner, Path(__file__).with_name(script), path, *arguments], profile, code=code)
             return load_json(path)
         finally:
             path.unlink(missing_ok=True)
+
+    CHECK_TEXT = 600  # What the screen shows of the message of a check.
+
+    def configured_settings(self, release: StrPath, names: Sequence[str]) -> set[str]:
+        """Which of ``names`` have a value in the settings of ``release``, whoever gave it (#1546)."""
+        result = self._script(release, "configuration_probe.py", "runtime", *names, code="configuration_check_failed")
+        return set(result["configured"]) & set(names)
+
+    def configuration_checks(self, release: StrPath) -> None:
+        """What ``check --deploy`` will refuse after the migrations, refused before the maintenance (#1545).
+
+        Same release, same runtime profile and same checks, so nothing is refused here that the
+        operation would accept. The reasons go in the details, one for each error, without any secret.
+        """
+        from .oplogs import RedactionUnavailable, redact, secret_values
+
+        result = self._script(release, "configuration_probe.py", "runtime", code="configuration_check_failed")
+        if not result["errors"]:
+            return
+        details = []
+        for error in result["errors"]:
+            detail = {"code": "configuration_error", "component": error["id"] or "check"}
+            try:
+                secrets = secret_values(self)
+                detail.update(
+                    {key: redact(error[key], secrets)[: self.CHECK_TEXT] for key in ("message", "hint") if error[key]}
+                )
+            except RedactionUnavailable:
+                pass  # The identifier alone: docs/checks.md explains it.
+            details.append(detail)
+        raise AgentError("configuration_checks_failed", 409, details=details)
 
     def export_schema(self, release: StrPath, app_label: str, destination: StrPath, profile: str = "runtime") -> None:
         temporary = self.store.root / "probe" / f"schema-{uuid4()}.json"

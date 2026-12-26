@@ -12,7 +12,7 @@ from skeleton.system.presentation import (
     required_presentation_core,
     validate_runtime_presentation,
 )
-from skeleton_protocol import limits
+from skeleton_protocol import limits, requirements
 from skeleton_protocol.archive import required_documents  # noqa: F401 - historical location
 from skeleton_protocol.envelope import (
     APPLICATION_KINDS,
@@ -169,6 +169,8 @@ def _runtime_fields(m, bundled):
             "public_links",
             # The steps to connect the app to its provider, shown on the app's page (#1486).
             "connection_steps",
+            # What the app needs from the instance, checked before any operation (#1546).
+            "requirements",
         )
         if not _core_floor_at_least(m["compatibility"]["skeleton"], MANIFEST_V2_CORE_MINIMUM):
             _fail("Manifest v2 requires a core minimum of " + MANIFEST_V2_CORE_MINIMUM + ".")
@@ -237,6 +239,8 @@ SETTINGS_AREAS_CORE_MINIMUM = "0.42.0"
 # The steps to connect an app to its provider, shown on its page in the organization (#1486).
 CONNECTION_STEPS_CORE_MINIMUM = "0.42.0"
 MAX_CONNECTION_STEPS = 8
+# What the app needs from the instance, checked before any operation (runtime.requirements, #1546).
+INSTANCE_REQUIREMENTS_CORE_MINIMUM = "0.46.0"
 MAX_NAVIGATION_VARIANTS = 10
 MAX_NAVIGATION_ORDER = 10_000
 
@@ -768,6 +772,10 @@ def _validate_runtime(m, label, prefix, bundled):
     if "access_profiles" in r or "access_profile_contributions" in r:
         _validate_access_profiles(m, r, label)
     _validate_integrations(m, r)
+    if "requirements" in r:
+        problem = requirements.problem(r["requirements"], r.get("secret_fields", ()))
+        if problem:
+            _fail(problem)
 
 
 def _validate_manifest(value):

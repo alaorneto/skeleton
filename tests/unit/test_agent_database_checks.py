@@ -83,6 +83,11 @@ def test_each_condition_that_would_fail_later_refuses_now(tmp_path, free, answer
     assert (refused.value.code, refused.value.status) == (code, 409)
 
 
+def test_a_rolling_operation_never_restores_so_the_locks_only_warn(tmp_path, free):
+    result = Database(tmp_path).database_checks(tmp_path, 600, restores=False)
+    assert result["warnings"] == ["restore_lock_capacity"] and result["locks_needed"] > result["lock_capacity"]
+
+
 def test_the_restore_is_measured_against_the_schema_the_plan_leaves(tmp_path, free):
     """#1542: today's schema fits in the lock table, and the one after the migrations does not."""
     backend = Database(tmp_path)
