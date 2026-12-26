@@ -4,6 +4,18 @@ Versões do agente (`skeleton-deployment-agent`) e da biblioteca de protocolo (`
 publicadas à parte do núcleo com a tag `agent-v<versão>`. Este arquivo é escrito apenas pelo
 workflow "Versão do agente" (`tools/agent_release.py apply`); não o edite à mão.
 
+## 1.2.0 — 2026-12-26
+
+### Funcionalidades
+
+- generate the first key of an empty keyring on the page (4365589)
+- check what the apps need from the instance before anything starts (5cc2a8c)
+
+### Correções
+
+- keep the container healthy while it serves the maintenance page (7f7a734)
+- refuse a plan whose rollback does not fit in the lock table (ab0b83d)
+- keep a service that waits for its release out of the healthy state (2a8b76d)
 ## 1.1.0 — 2026-12-24
 
 ### Funcionalidades
