@@ -101,6 +101,10 @@ def rescue_relay() -> Any:
     return rescue_proxy
 
 
+# The same name in skeleton/api/healthcheck.py, which reads it.
+MAINTENANCE_HEADER = "X-Skeleton-Maintenance"
+
+
 class MaintenanceServer:
     """While the child is not running, the port it serves answers 503 with the maintenance page (#1006).
 
@@ -108,6 +112,11 @@ class MaintenanceServer:
     error code, a path or a secret. ``/deployment-rescue/`` is handed to the agent's rescue console
     (#1229) and ``/node-entry/`` to its entry of a new server (#1530): the only places a ``POST`` goes
     anywhere; every other request gets the page. No request is logged.
+
+    The page is 503 for everyone who asks whether the application is up, the agent and a balancer
+    included. Its :data:`MAINTENANCE_HEADER` tells it from the 503 of a broken application: the
+    healthcheck of the container (``skeleton.api.healthcheck``) takes it as a live process, or the
+    proxy of a panel would drop the container and hide this page and the rescue console (#1543).
     """
 
     def __init__(self, bind: str, status_path: Path):
@@ -163,6 +172,8 @@ class MaintenanceServer:
                 self.send_header("Content-Length", str(len(payload)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Retry-After", "30")
+                if code == 503:
+                    self.send_header(MAINTENANCE_HEADER, "1")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
                 if body:
