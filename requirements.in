@@ -1,11 +1,11 @@
 Django==6.1.4
-django-allauth[socialaccount,mfa,saml]==65.23.0
+django-allauth[socialaccount,mfa,saml]==65.23.3
 django-crispy-forms==2.7
 djangorestframework==3.18.3
 django-environ==0.14.0
-psycopg[binary]>=3.3.9,<4
+psycopg[binary]>=3.3.11,<4
 cryptography>=51.0.0
-redis>=8.2.0,<9
+redis>=8.2.1,<9
 gunicorn>=27.0.0
 # Brotli: collectstatic also writes .br next to .gz (#1225).
 whitenoise[brotli]==6.12.0
@@ -13,17 +13,17 @@ packaging>=24.2,<27
 # Calendar recurrence (skeleton/contrib/calendar, #70).
 python-dateutil>=4.0.0,<5
 # Calendar export and feed (skeleton/contrib/calendar, #76).
-icalendar>=7.3.2,<8
+icalendar>=7.3.3,<8
 # Verified email domains: TXT challenge lookups (skeleton/tenancy/domains.py, #28).
 dnspython>=2.7,<3
 # LDAP login and directory sync (skeleton/accounts/ldap, #32, #33).
 ldap3>=2.9.1,<3
 # Formatted text: the closed Markdown dialect rendered by the server (skeleton/common/markdown.py, #824).
-markdown-it-py>=4.0,<5
+markdown-it-py>=4.4.0,<5
 # Busca em memória com o mesmo radical do PostgreSQL (#1365).
 snowballstemmer>=3,<4
 # QR code of a link as inline SVG for the apps (skeleton/web/qr.py, #1410); allauth[mfa] needs it too.
-qrcode>=8.2,<9
+qrcode>=8.3.1,<9
 # Printable documents: HTML+CSS paginated into PDF (skeleton/documents, extra "pdf", #1183).
 # Locked in the runtime so the official image prints; it needs Pango and HarfBuzz from the system.
 weasyprint>=70,<71
