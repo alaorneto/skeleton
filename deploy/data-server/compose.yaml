@@ -102,7 +102,7 @@ services:
   # entrypoint). It reads server.crt and server.key of DATA_TLS_DIR as its own user (uid 70): make
   # the key readable to it. Pin the image to the version you validated.
   pgbouncer:
-    image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+    image: edoburu/pgbouncer:v1.26.2-p0@sha256:001ba8507c02529935f25116d7ca678b95a1112c7b1d8b682f6d986b8c76f28c
     profiles: ["pooler"]
     restart: unless-stopped
     environment:
