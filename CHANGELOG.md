@@ -2,6 +2,30 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.46.1](https://github.com/alaorneto/skeleton/compare/v0.46.0...v0.46.1) — 2026-12-28
+
+### Correções
+
+- Não tratar a conferência antes da vez do nó como falha do reinício em rolagem ([#1540](https://github.com/alaorneto/skeleton/issues/1540)) — PR [#1541](https://github.com/alaorneto/skeleton/pull/1541)
+- Corrija o ícone de Anotações no menu lateral ([#1582](https://github.com/alaorneto/skeleton/issues/1582)) — PR [#1583](https://github.com/alaorneto/skeleton/pull/1583)
+
+### Documentação
+
+- Registrar a decisão da captura de desempenho sob demanda (ADR 0003) ([#1553](https://github.com/alaorneto/skeleton/issues/1553)) — PR [#1584](https://github.com/alaorneto/skeleton/pull/1584)
+- Registrar a decisão da atualização agendada da instância (ADR 0004) ([#1562](https://github.com/alaorneto/skeleton/issues/1562)) — PR [#1584](https://github.com/alaorneto/skeleton/pull/1584)
+
+### Manutenção
+
+- **deps:** Bump keycloak/keycloak from 26.8.3-0 to 26.8.4-2 (PR [#1574](https://github.com/alaorneto/skeleton/pull/1574))
+- **deps:** Bump postgres from `ce81150` to `8c56a5f` in /deploy/coolify (PR [#1577](https://github.com/alaorneto/skeleton/pull/1577))
+- **deps:** Bump actions/create-github-app-token from 3.4.0 to 3.5.0 (PR [#1579](https://github.com/alaorneto/skeleton/pull/1579))
+- **deps:** Bump redis from 8.12.1 to 8.12.2 in /deploy/data-server (PR [#1578](https://github.com/alaorneto/skeleton/pull/1578))
+- **deps:** Bump redis from 8.12.1 to 8.12.2 (PR [#1575](https://github.com/alaorneto/skeleton/pull/1575))
+- **deps:** Bump edoburu/pgbouncer from v1.26.1-p0 to v1.26.2-p0 in /deploy/data-server (PR [#1576](https://github.com/alaorneto/skeleton/pull/1576))
+- **deps:** Bump python from 3.14.10-slim to 3.14.11-slim (PR [#1573](https://github.com/alaorneto/skeleton/pull/1573))
+- **deps-dev:** Bump the frontend group in /frontend with 6 updates (PR [#1580](https://github.com/alaorneto/skeleton/pull/1580)) — parte de [#1073](https://github.com/alaorneto/skeleton/issues/1073)
+- **deps:** Bump the python group with 13 updates (PR [#1581](https://github.com/alaorneto/skeleton/pull/1581))
+
 ## [0.46.0](https://github.com/alaorneto/skeleton/compare/v0.45.1...v0.46.0) — 2026-12-26
 
 ### Funcionalidades
