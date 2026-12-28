@@ -22,7 +22,7 @@
     "api_urls": "applications.notes.api_urls",
     "default_enabled": false,
     "configuration_fields": [{"name": "heading", "type": "str", "default": "Anotações", "max_length": 200, "label": "Título da aplicação", "help_text": "Título exibido na página de anotações desta organização.", "section_id": "general"}],
-    "navigation": [{"label": "Anotações", "url_name": "example_notes:home", "table_key": "example_notes.note", "action": "read"}],
+    "navigation": [{"label": "Anotações", "icon": "files", "url_name": "example_notes:home", "table_key": "example_notes.note", "action": "read"}],
     "documentation_root": "docs",
     "service_api": {"module": "applications.notes.service_api", "classes": ["NoteService"]},
     "outbound_hosts": ["api.notes-provider.example"],
